@@ -296,7 +296,8 @@ void MapRenderer::set_instance(std::uint32_t object, const Scene& scene) {
     Instance& out = instances_[instance_of(object)];
     out = {};
     const bool box = !source.primitive && geometry_[object] == box_;
-    const Transform transform = source.primitive ? Transform{} : box ? Transform{{{{8, 0, 0}, {0, 8, 0}, {0, 0, 8}}}, source.transform.origin} : source.transform;
+    const Vec3 half = source.bounds.size() * 0.5;
+    const Transform transform = source.primitive ? Transform{} : box ? Transform{{{{half.x, 0, 0}, {0, half.y, 0}, {0, 0, half.z}}}, source.bounds.center()} : source.transform;
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c) out.rows[r][c] = static_cast<float>(transform.rows[r][c]);
         out.rows[r][3] = static_cast<float>(transform.origin[static_cast<int>(r)]);

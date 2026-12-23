@@ -153,6 +153,7 @@ struct MapContent {
     std::string_view newline = "\n";
     FaceFormat brush_format = FaceFormat::quake; // used for new brushes
     bool renumber = false; // objects were added or removed, so "// brush 12" comments need new numbers
+    bool layers_changed = false; // the definitions in the original text are out of date
     ObjectId next_id = 1;
 };
 

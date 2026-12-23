@@ -4,7 +4,9 @@
 #include "core/result.h"
 #include "core/undo.h"
 #include "map/document.h"
+#include "map/texture.h"
 
+#include <functional>
 #include <span>
 
 namespace spline {
@@ -55,7 +57,15 @@ public:
 
     ShaderId shader(std::string_view name) { return document_.content_.shaders.intern(name); }
     Result<ObjectId> add_primitive(ObjectId entity, std::variant<Brush, Patch, RawBlock> data, int layer = 0);
+    // Many at once, which is much faster than one by one.
+    Result<std::vector<ObjectId>> add_primitives(ObjectId entity, std::vector<std::variant<Brush, Patch, RawBlock>> data, int layer = 0);
     Status remove_primitives(std::span<const ObjectId> ids);
+    Status remove(std::span<const ObjectId> ids); // entities and primitives mixed. Entities that lose their last brush go too.
+    // Copies everything of another map, except its world settings, into this one.
+    // Names that link the copied entities to each other get new, unused ones.
+    Result<std::vector<ObjectId>> insert(const MapContent& other, Vec3 offset);
+    // One primitive becomes several others in the same place.
+    Result<std::vector<ObjectId>> replace(ObjectId primitive, std::vector<std::variant<Brush, Patch, RawBlock>> data);
     Status move_to_entity(std::span<const ObjectId> primitives, ObjectId entity);
 
     // These accept entities too, and then change everything inside them.
@@ -63,17 +73,29 @@ public:
     Status set_shader(std::span<const ObjectId> ids, std::string_view name);
     Status set_face_shader(ObjectId brush, std::size_t face, std::string_view name);
     Status set_layer(std::span<const ObjectId> ids, int layer);
+    // Moves, turns, scales or mirrors. With lock the textures move along.
+    Status transform(std::span<const ObjectId> ids, const Transform& change, bool lock);
+    using Change = std::function<Status(Primitive&)>;
+    Status change(std::span<const ObjectId> ids, const Change& change); // brushes and patches, one by one
+
+    int add_layer(std::string name, std::array<int, 3> color); // its number
+    Status edit_layer(int layer, Layer value);
+    Status remove_layer(int layer); // its objects go to the first layer
 
     bool changed() const;
     void commit();
 
 private:
-    template <class Change>
-    Status change_primitives(std::span<const ObjectId> ids, const Change& change);
+    template <class Function>
+    Status change_primitives(std::span<const ObjectId> ids, const Function& change);
     Result<MapDocument::Location> need(ObjectId id, bool entity) const;
+    Status check_new(const std::variant<Brush, Patch, RawBlock>& data) const;
 
     MapDocument& document_;
     std::unique_ptr<MapCommand> command_;
 };
+
+// These objects alone, as a small map. The clipboard uses it.
+MapContent copy_objects(const MapContent& map, std::span<const ObjectId> ids);
 
 } // namespace spline

@@ -2,10 +2,13 @@
 
 #include "core/profile.h"
 #include "map/scene.h"
+#include "map/shapes.h"
 
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace spline {
 
@@ -42,7 +45,11 @@ public:
         Entity entity;
         bool insert;
     };
-    using Op = std::variant<Replace, Splice, Keys, LayerChange, EntityChange>;
+    struct Layers {
+        std::vector<Layer> before, after;
+        bool changed_before;
+    };
+    using Op = std::variant<Replace, Splice, Keys, LayerChange, EntityChange, Layers>;
 
     void run(Op op) {
         apply(op, true);
@@ -83,6 +90,9 @@ private:
             else map.entities.erase(at);
             document_.index_valid_ = false;
             map.renumber = true;
+        } else if (const auto* layers = std::get_if<Layers>(&op)) {
+            map.layers = forward ? layers->after : layers->before;
+            map.layers_changed = forward || layers->changed_before;
         }
     }
 
@@ -284,13 +294,10 @@ Status MapEdit::remove_key(ObjectId id, std::string_view key) {
     return {};
 }
 
-Result<ObjectId> MapEdit::add_primitive(ObjectId entity, std::variant<Brush, Patch, RawBlock> data, int layer) {
-    const auto at = need(entity, true);
-    if (!at) return at.error();
-    MapContent& map = document_.content_;
+Status MapEdit::check_new(const std::variant<Brush, Patch, RawBlock>& data) const {
     if (const Brush* brush = std::get_if<Brush>(&data)) {
         // q3map2 reads every brush in the format of the first one.
-        if (brush->format != map.brush_format) {
+        if (brush->format != document_.content_.brush_format) {
             return Error{ErrorCode::invalid_argument, "the brush uses another texture format than the rest of the map.", "", ""};
         }
         if (brush->faces.size() < 4) return Error{ErrorCode::invalid_argument, "a brush needs at least four sides.", "", ""};
@@ -299,7 +306,18 @@ Result<ObjectId> MapEdit::add_primitive(ObjectId entity, std::variant<Brush, Pat
                 return Error{ErrorCode::invalid_argument, "a coordinate is not a number.", "", ""};
             }
         }
+    } else if (const Patch* patch = std::get_if<Patch>(&data)) {
+        if (patch->points.size() != static_cast<std::size_t>(patch->width) * static_cast<std::size_t>(patch->height)) return Error{ErrorCode::invalid_argument, "the patch has the wrong number of points.", "", ""};
+        if (!std::all_of(patch->points.begin(), patch->points.end(), [](const PatchPoint& p) { return is_finite(p.position); })) return Error{ErrorCode::invalid_argument, "a coordinate is not a number.", "", ""};
     }
+    return {};
+}
+
+Result<ObjectId> MapEdit::add_primitive(ObjectId entity, std::variant<Brush, Patch, RawBlock> data, int layer) {
+    const auto at = need(entity, true);
+    if (!at) return at.error();
+    MapContent& map = document_.content_;
+    if (auto s = check_new(data); !s) return s.error();
     auto primitive = std::make_shared<Primitive>();
     primitive->id = map.next_id++;
     primitive->layer = layer;
@@ -308,6 +326,73 @@ Result<ObjectId> MapEdit::add_primitive(ObjectId entity, std::variant<Brush, Pat
     const std::size_t end = map.entities[at->entity].primitives.size();
     command_->run(MapCommand::Splice{at->entity, {}, {{end, std::move(primitive)}}});
     return id;
+}
+
+Result<std::vector<ObjectId>> MapEdit::add_primitives(ObjectId entity, std::vector<std::variant<Brush, Patch, RawBlock>> data, int layer) {
+    const auto at = need(entity, true);
+    if (!at) return at.error();
+    MapContent& map = document_.content_;
+    std::vector<ObjectId> ids;
+    MapCommand::Splice splice{at->entity, {}, {}};
+    std::size_t end = map.entities[at->entity].primitives.size();
+    for (auto& item : data) {
+        if (auto s = check_new(item); !s) return s.error();
+        auto primitive = std::make_shared<Primitive>();
+        primitive->id = map.next_id++;
+        primitive->layer = layer;
+        primitive->data = std::move(item);
+        ids.push_back(primitive->id);
+        splice.inserted.push_back({end++, std::move(primitive)});
+    }
+    if (!ids.empty()) command_->run(std::move(splice));
+    return ids;
+}
+
+Result<std::vector<ObjectId>> MapEdit::replace(ObjectId id, std::vector<std::variant<Brush, Patch, RawBlock>> data) {
+    const auto at = need(id, false);
+    if (!at) return at.error();
+    MapContent& map = document_.content_;
+    const PrimitivePtr old = map.entities[at->entity].primitives[at->primitive];
+    std::vector<ObjectId> ids;
+    MapCommand::Splice splice{at->entity, {{at->primitive, old}}, {}};
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        if (auto s = check_new(data[i]); !s) return s.error();
+        auto primitive = std::make_shared<Primitive>();
+        // The first one takes the place of the old one, so that a selection stays valid.
+        primitive->id = i == 0 ? id : map.next_id++;
+        primitive->layer = old->layer;
+        primitive->data = std::move(data[i]);
+        ids.push_back(primitive->id);
+        splice.inserted.push_back({at->primitive + i, std::move(primitive)});
+    }
+    command_->run(std::move(splice));
+    return ids;
+}
+
+Status MapEdit::remove(std::span<const ObjectId> ids) {
+    std::vector<ObjectId> primitives;
+    std::vector<ObjectId> owners;
+    for (const ObjectId id : ids) {
+        const auto at = document_.locate(id);
+        if (!at.found()) return no_object(id, "object");
+        if (at.is_primitive()) {
+            primitives.push_back(id);
+            owners.push_back(document_.content_.entities[at.entity].id);
+        }
+    }
+    if (auto s = remove_primitives(primitives); !s) return s;
+    std::sort(owners.begin(), owners.end());
+    owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+    for (const ObjectId id : owners) {
+        const auto at = document_.locate(id);
+        if (at.entity == 0 || !document_.content_.entities[at.entity].primitives.empty()) continue;
+        if (auto s = remove_entity(id); !s) return s;
+    }
+    for (const ObjectId id : ids) {
+        if (!document_.locate(id).found() || document_.locate(id).is_primitive()) continue;
+        if (auto s = remove_entity(id); !s) return s;
+    }
+    return {};
 }
 
 Status MapEdit::remove_primitives(std::span<const ObjectId> ids) {
@@ -348,8 +433,8 @@ Status MapEdit::move_to_entity(std::span<const ObjectId> ids, ObjectId entity) {
     return {};
 }
 
-template <class Change>
-Status MapEdit::change_primitives(std::span<const ObjectId> ids, const Change& change) {
+template <class Function>
+Status MapEdit::change_primitives(std::span<const ObjectId> ids, const Function& change) {
     const MapContent& map = document_.content_;
     std::vector<MapDocument::Location> places;
     for (const ObjectId id : ids) {
@@ -452,6 +537,245 @@ Status MapEdit::set_layer(std::span<const ObjectId> ids, int layer) {
         p.layer = layer;
         return {};
     });
+}
+
+Status MapEdit::change(std::span<const ObjectId> ids, const Change& change) {
+    return change_primitives(ids, [&](Primitive& p) -> Status {
+        if (auto s = change(p); !s) return s;
+        p.raw = {};
+        return {};
+    });
+}
+
+namespace {
+
+// Pitch, yaw and roll of a rotation, the reverse of AngleVectors in q_math.c.
+Vec3 angles_of(const Transform& t) {
+    const Vec3 forward = normalized(t.column(0)), left = normalized(t.column(1)), up = normalized(t.column(2));
+    const double degrees = 180 / 3.14159265358979323846;
+    const double flat = std::hypot(forward.x, forward.y);
+    Vec3 out;
+    out.x = -std::atan2(forward.z, flat) * degrees;
+    if (flat > 1e-6) {
+        out.y = std::atan2(forward.y, forward.x) * degrees;
+        out.z = std::atan2(left.z, up.z) * degrees;
+    } else {
+        out.y = std::atan2(-left.x, left.y) * degrees;
+    }
+    for (int i = 0; i < 3; ++i) {
+        const double near = std::round(out[i] * 1000) / 1000;
+        out[i] = near < 0 ? near + 360 : near + 0.0;
+        if (out[i] >= 360) out[i] -= 360;
+    }
+    return out;
+}
+
+} // namespace
+
+Status MapEdit::transform(std::span<const ObjectId> ids, const Transform& change, bool lock) {
+    SPLINE_ZONE("MapEdit::transform");
+    if (!is_finite(change.origin) || !(std::abs(change.determinant()) > 1e-9)) return Error{ErrorCode::invalid_argument, "the result would have no size.", "", ""};
+    Transform plain = change;
+    plain.origin = {};
+    const bool only_moves = plain.rows == Transform{}.rows;
+    const bool turns = !only_moves && std::abs(plain.determinant() - 1) < 1e-6 && std::abs(length(plain.column(0)) - 1) < 1e-6 && std::abs(length(plain.column(1)) - 1) < 1e-6;
+    std::vector<ObjectId> entities(ids.begin(), ids.end());
+    std::sort(entities.begin(), entities.end());
+    entities.erase(std::unique(entities.begin(), entities.end()), entities.end());
+    for (const ObjectId id : entities) {
+        const auto at = document_.locate(id);
+        if (!at.found()) return no_object(id, "object");
+        if (at.is_primitive() || at.entity == 0) continue;
+        const Entity& entity = document_.content_.entities[at.entity];
+        const std::string* text = entity.find("origin");
+        if (!text) continue;
+        const Transform old = entity_transform(entity);
+        Vec3 origin;
+        if (!parse_vector(*text, origin)) return Error{ErrorCode::corrupt, "the origin \"" + *text + "\" is not three numbers.", "object " + std::to_string(id), "Correct the origin first."};
+        const Vec3 moved = change.apply(origin);
+        const bool point = entity.primitives.empty();
+        Vec3 rounded = moved;
+        for (int i = 0; i < 3; ++i) rounded[i] = std::round(moved[i] * 1000) / 1000 + 0.0;
+        if (auto s = set_key(id, "origin", format_vector(rounded)); !s) return s;
+        if (!turns || !point) continue;
+        Transform both;
+        for (std::size_t c = 0; c < 3; ++c) {
+            const Vec3 column = plain.direction(old.column(c));
+            for (std::size_t r = 0; r < 3; ++r) both.rows[r][c] = column[static_cast<int>(r)];
+        }
+        const Vec3 angles = angles_of(both);
+        const Entity& now = document_.content_.entities[at.entity];
+        const bool has_angles = now.find("angles") != nullptr;
+        if (!has_angles && angles.x == 0 && angles.z == 0) {
+            const Vec3 yaw{angles.y, 0, 0};
+            const std::string all = format_vector(yaw);
+            if (auto s = set_key(id, "angle", all.substr(0, all.find(' '))); !s) return s;
+        } else {
+            if (auto s = set_key(id, "angles", format_vector(angles)); !s) return s;
+        }
+    }
+    return change_primitives(ids, [&](Primitive& p) -> Status {
+        if (auto* brush = std::get_if<Brush>(&p.data)) spline::transform(*brush, change, lock);
+        else if (auto* patch = std::get_if<Patch>(&p.data)) spline::transform(*patch, change);
+        else return Error{ErrorCode::unsupported, "this block type cannot be moved.", "object " + std::to_string(p.id), "Edit it in a text editor."};
+        p.raw = {};
+        return {};
+    });
+}
+
+// ---- Layers
+
+int MapEdit::add_layer(std::string name, std::array<int, 3> color) {
+    const MapContent& map = document_.content_;
+    std::vector<Layer> layers = map.layers;
+    // Objects without a layer belong to number 0, so that one needs a name first.
+    if (layers.empty()) layers.push_back({"Main", -1, {200, 200, 200}});
+    std::erase_if(name, [](char c) { return c == '"' || static_cast<unsigned char>(c) < 32; });
+    layers.push_back({name.empty() ? "Layer" : std::move(name), -1, color});
+    const int number = static_cast<int>(layers.size()) - 1;
+    command_->run(MapCommand::Layers{map.layers, std::move(layers), map.layers_changed});
+    return number;
+}
+
+Status MapEdit::edit_layer(int layer, Layer value) {
+    const MapContent& map = document_.content_;
+    if (layer < 0 || static_cast<std::size_t>(layer) >= map.layers.size()) return Error{ErrorCode::not_found, "there is no layer " + std::to_string(layer) + ".", "", ""};
+    if (auto s = check_text(value.name, "The layer name", false); !s) return s;
+    std::vector<Layer> layers = map.layers;
+    layers[static_cast<std::size_t>(layer)] = std::move(value);
+    command_->run(MapCommand::Layers{map.layers, std::move(layers), map.layers_changed});
+    return {};
+}
+
+Status MapEdit::remove_layer(int layer) {
+    const MapContent& map = document_.content_;
+    if (layer <= 0 || static_cast<std::size_t>(layer) >= map.layers.size()) {
+        return Error{ErrorCode::invalid_argument, layer == 0 ? "the first layer cannot be removed, because it holds everything that has no other layer." : "there is no layer " + std::to_string(layer) + ".", "", ""};
+    }
+    const auto renumber = [&](int old) { return old == layer ? 0 : old > layer ? old - 1 : old; };
+    std::vector<ObjectId> changed;
+    for (std::size_t e = 0; e < map.entities.size(); ++e) {
+        if (const int now = renumber(map.entities[e].layer); now != map.entities[e].layer) command_->run(MapCommand::LayerChange{e, map.entities[e].layer, now});
+        for (const PrimitivePtr& p : map.entities[e].primitives) {
+            if (p->layer >= layer) changed.push_back(p->id);
+        }
+    }
+    if (auto s = change_primitives(changed, [&](Primitive& p) -> Status {
+            p.layer = renumber(p.layer);
+            return {};
+        }); !s) return s;
+    std::vector<Layer> layers = map.layers;
+    layers.erase(layers.begin() + layer);
+    for (Layer& l : layers) l.parent = l.parent == layer ? -1 : l.parent > layer ? l.parent - 1 : l.parent;
+    command_->run(MapCommand::Layers{map.layers, std::move(layers), map.layers_changed});
+    return {};
+}
+
+// ---- Copies
+
+MapContent copy_objects(const MapContent& map, std::span<const ObjectId> ids) {
+    MapContent out;
+    out.text = map.text; // the copies point into it
+    out.shaders = map.shaders;
+    out.brush_format = map.brush_format;
+    out.renumber = true;
+    out.next_id = map.next_id;
+    const std::unordered_set<ObjectId> wanted(ids.begin(), ids.end());
+    const auto add = [&](Entity& to, const PrimitivePtr& p) {
+        auto copy = std::make_shared<Primitive>(*p);
+        copy->lead.reset();
+        copy->layer = 0;
+        to.primitives.push_back(std::move(copy));
+    };
+    for (std::size_t e = 0; e < map.entities.size(); ++e) {
+        const Entity& entity = map.entities[e];
+        const bool whole = e != 0 && wanted.contains(entity.id);
+        Entity copy;
+        copy.id = entity.id;
+        for (const KeyValue& kv : entity.keys) {
+            if (e != 0 || kv.key == "classname") copy.keys.push_back({kv.key, kv.value, {}, {}, {}});
+        }
+        for (const PrimitivePtr& p : entity.primitives) {
+            if (whole || wanted.contains(p->id)) add(copy, p);
+        }
+        // A single brush of a door is copied as a plain brush.
+        if (e == 0) out.entities.push_back(std::move(copy));
+        else if (whole) out.entities.push_back(std::move(copy));
+        else for (const PrimitivePtr& p : copy.primitives) out.entities[0].primitives.push_back(p);
+    }
+    return out;
+}
+
+Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offset) {
+    MapContent& map = document_.content_;
+    std::vector<ObjectId> made;
+    // Names used on both ends inside the copy.
+    const auto is_link = [](std::string_view key) { return key.starts_with("target") && key != "targetname" && key != "targetShaderName" && key != "targetShaderNewName" && key != "targetshadername" && key != "targetshadernewname"; };
+    std::unordered_set<std::string_view> defined, taken;
+    std::unordered_map<std::string, std::string> renamed;
+    for (const Entity& entity : other.entities) {
+        if (const std::string* name = entity.find("targetname")) defined.insert(*name);
+    }
+    for (const Entity& entity : map.entities) {
+        if (const std::string* name = entity.find("targetname")) taken.insert(*name);
+    }
+    std::unordered_set<std::string> fresh;
+    for (const Entity& entity : other.entities) {
+        for (const KeyValue& kv : entity.keys) {
+            if (!(is_link(kv.key) || kv.key.starts_with("control")) || !defined.contains(kv.value) || !taken.contains(kv.value) || renamed.contains(kv.value)) continue;
+            std::string base = kv.value;
+            if (const std::size_t digits = base.find_last_not_of("0123456789"); digits != std::string::npos && digits + 1 < base.size() && base[digits] == '_') base.resize(digits);
+            std::string name;
+            for (int n = 2;; ++n) {
+                name = base + "_" + std::to_string(n);
+                if (!taken.contains(name) && !defined.contains(name) && !fresh.contains(name)) break;
+            }
+            fresh.insert(name);
+            renamed[kv.value] = name;
+        }
+    }
+    std::vector<ShaderId> shaders(other.shaders.size());
+    for (ShaderId i = 0; i < shaders.size(); ++i) shaders[i] = shader(other.shaders.name(i));
+    for (std::size_t e = 0; e < other.entities.size(); ++e) {
+        const Entity& entity = other.entities[e];
+        std::vector<std::variant<Brush, Patch, RawBlock>> data;
+        for (const PrimitivePtr& p : entity.primitives) {
+            if (p->brush()) {
+                Brush brush = *p->brush();
+                for (Face& face : brush.faces) face.shader = shaders[face.shader];
+                if (brush.format != map.brush_format) {
+                    // Both of these count in pixels, so one can become the other.
+                    if (brush.format == FaceFormat::brush_primitives || map.brush_format == FaceFormat::brush_primitives) return Error{ErrorCode::unsupported, "these brushes store their textures in another way than this map.", "", "Copy them between maps of the same format."};
+                    for (Face& face : brush.faces) set_projection(face, map.brush_format, texture_projection(face, brush.format), face.points[0]);
+                    brush.format = map.brush_format;
+                }
+                data.emplace_back(std::move(brush));
+            } else if (p->patch()) {
+                Patch patch = *p->patch();
+                patch.shader = shaders[patch.shader];
+                data.emplace_back(std::move(patch));
+            }
+        }
+        ObjectId owner = map.entities[0].id;
+        if (e != 0 && entity.classname() != "worldspawn") {
+            const auto id = add_entity(entity.classname());
+            if (!id) return id.error();
+            owner = *id;
+            for (const KeyValue& kv : entity.keys) {
+                const auto it = renamed.find(kv.value);
+                const bool rename = it != renamed.end() && (kv.key == "targetname" || is_link(kv.key) || kv.key.starts_with("control"));
+                if (auto s = set_key(owner, kv.key, rename ? it->second : kv.value); !s) return s.error();
+            }
+            made.push_back(owner);
+        }
+        const auto ids = add_primitives(owner, std::move(data));
+        if (!ids) return ids.error();
+        if (owner == map.entities[0].id) made.insert(made.end(), ids->begin(), ids->end());
+    }
+    if (offset != Vec3{}) {
+        if (auto s = transform(made, Transform::move(offset), true); !s) return s.error();
+    }
+    return made;
 }
 
 } // namespace spline

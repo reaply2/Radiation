@@ -12,7 +12,7 @@ target_link_libraries(spline_vfs PUBLIC spline_core
 
 add_library(spline_map STATIC
     map/asset_check.cpp map/brush_geometry.cpp map/bvh.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/io.cpp
-    map/mesh.cpp map/parser.cpp map/scene.cpp map/tokenizer.cpp map/writer.cpp)
+    map/mesh.cpp map/parser.cpp map/scene.cpp map/shapes.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs)
 
 add_library(spline_mcp_lib STATIC
@@ -49,3 +49,7 @@ if(SPLINE_EDITOR)
     add_custom_command(TARGET SplineEditor POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/data $<TARGET_FILE_DIR:SplineEditor>/data VERBATIM)
 endif()
+
+# Makes data/catalogue from the game sources. Run by hand when they change.
+add_executable(spline_catalogue ${PROJECT_SOURCE_DIR}/tools/make_catalogue.cpp)
+target_link_libraries(spline_catalogue PRIVATE spline_core nlohmann_json::nlohmann_json)

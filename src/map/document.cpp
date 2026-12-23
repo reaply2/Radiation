@@ -78,11 +78,12 @@ int layer_number(std::string_view comment) {
 
 namespace {
 
-std::vector<std::string> own_comments(const std::optional<std::string_view>& trivia) {
+// Layer definitions at the top are compared as layers, not as comments.
+std::vector<std::string> own_comments(const std::optional<std::string_view>& trivia, bool top = false) {
     std::vector<std::string> out;
     if (trivia) {
         out = collect_comments(*trivia);
-        std::erase_if(out, [](const std::string& c) { return is_number_comment(c) || layer_number(c) >= 0; });
+        std::erase_if(out, [top](const std::string& c) { return is_number_comment(c) || layer_number(c) >= 0 || (top && c.starts_with("//@$& layerdef")); });
     }
     return out;
 }
@@ -126,7 +127,7 @@ bool same_meaning(const MapContent& a, const MapContent& b, std::string* reason)
         const Entity &x = a.entities[i], &y = b.entities[i];
         const std::string name = "entity " + std::to_string(i);
         if (x.layer != y.layer) return differ("the layer of " + name);
-        if (own_comments(x.lead) != own_comments(y.lead) || own_comments(x.tail) != own_comments(y.tail)) {
+        if (own_comments(x.lead, i == 0) != own_comments(y.lead, i == 0) || own_comments(x.tail) != own_comments(y.tail)) {
             return differ("the comments of " + name);
         }
         if (!std::equal(x.keys.begin(), x.keys.end(), y.keys.begin(), y.keys.end(), [](const KeyValue& p, const KeyValue& q) {

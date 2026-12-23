@@ -75,4 +75,44 @@ struct Aabb {
     }
 };
 
+// Rotation and scale in rows, then the position.
+struct Transform {
+    std::array<std::array<double, 3>, 3> rows{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    Vec3 origin;
+
+    Vec3 apply(Vec3 p) const { return direction(p) + origin; }
+    Vec3 direction(Vec3 d) const {
+        return {rows[0][0] * d.x + rows[0][1] * d.y + rows[0][2] * d.z, rows[1][0] * d.x + rows[1][1] * d.y + rows[1][2] * d.z,
+                rows[2][0] * d.x + rows[2][1] * d.y + rows[2][2] * d.z};
+    }
+    Vec3 column(std::size_t i) const { return {rows[0][i], rows[1][i], rows[2][i]}; }
+    double determinant() const { return dot(column(0), cross(column(1), column(2))); }
+
+    static Transform move(Vec3 offset) {
+        Transform t;
+        t.origin = offset;
+        return t;
+    }
+    static Transform scale(Vec3 factor, Vec3 center) {
+        Transform t;
+        for (std::size_t i = 0; i < 3; ++i) t.rows[i][i] = factor[static_cast<int>(i)];
+        t.origin = center - t.direction(center);
+        return t;
+    }
+    // Counter-clockwise when the axis points at you. Quarter turns are exact.
+    static Transform rotate(Vec3 axis, double degrees, Vec3 center) {
+        const Vec3 a = normalized(axis);
+        const double turn = std::remainder(degrees, 360.0), angle = turn * 3.14159265358979323846 / 180;
+        const double s = turn == 90 ? 1 : turn == -90 ? -1 : std::abs(turn) == 180 ? 0 : std::sin(angle);
+        const double c = std::abs(turn) == 90 ? 0 : std::abs(turn) == 180 ? -1 : std::cos(angle);
+        const double k = 1 - c;
+        Transform t;
+        t.rows = {{{c + a.x * a.x * k, a.x * a.y * k - a.z * s, a.x * a.z * k + a.y * s},
+                   {a.y * a.x * k + a.z * s, c + a.y * a.y * k, a.y * a.z * k - a.x * s},
+                   {a.z * a.x * k - a.y * s, a.z * a.y * k + a.x * s, c + a.z * a.z * k}}};
+        t.origin = center - t.direction(center);
+        return t;
+    }
+};
+
 } // namespace spline

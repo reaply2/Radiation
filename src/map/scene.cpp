@@ -25,6 +25,8 @@ double number_key(const Entity& entity, const char* key, double otherwise) {
     return text && parse_number(*text, value) ? value : otherwise;
 }
 
+} // namespace
+
 // ModelGetTransform in q3map2/model.cpp: scale, then roll, pitch and yaw.
 Transform entity_transform(const Entity& entity) {
     Transform out;
@@ -44,6 +46,8 @@ Transform entity_transform(const Entity& entity) {
                  {-sp * scale.x, cp * sr * scale.y, cp * cr * scale.z}}};
     return out;
 }
+
+namespace {
 
 // Until entity definitions come with milestone 3, names give the colour.
 std::array<float, 3> entity_color(std::string_view name) {
@@ -96,12 +100,13 @@ void Scene::clear() {
     bvh_.build({});
 }
 
-const Scene::Changes& Scene::sync(const MapContent& map) {
+const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
     SPLINE_ZONE("Scene::sync");
     changes_.updated.clear();
     changes_.removed.clear();
     ++stamp_;
     bool structure = false;
+    const bool filter = hidden && hidden->any();
     const auto slot_for = [&](ObjectId id, bool& fresh) {
         const auto [it, inserted] = slots_.try_emplace(id, 0);
         fresh = inserted;
@@ -127,10 +132,15 @@ const Scene::Changes& Scene::sync(const MapContent& map) {
         // cannot be used again while the scene holds the object.
         LastEntity& last = last_[e];
         if (last.id != entity.id) last = {entity.id, {}, {}};
+        const bool entity_hidden = filter && e != 0 && (hidden->objects.contains(entity.id) || (entity.primitives.empty() && hidden->layer(entity.layer)));
         last.primitives.resize(entity.primitives.size());
         last.slots.resize(entity.primitives.size());
         for (std::size_t i = 0; i < entity.primitives.size(); ++i) {
             const PrimitivePtr& p = entity.primitives[i];
+            if (filter && (entity_hidden || hidden->layer(p->layer) || hidden->objects.contains(p->id))) {
+                last.primitives[i] = nullptr;
+                continue;
+            }
             if (last.primitives[i] == p.get()) {
                 seen_[last.slots[i]] = stamp_;
                 continue;
@@ -148,7 +158,7 @@ const Scene::Changes& Scene::sync(const MapContent& map) {
             if (moved || fresh) update_bounds(object);
             changes_.updated.push_back(slot);
         }
-        if (e == 0 || !entity.primitives.empty()) continue;
+        if (e == 0 || !entity.primitives.empty() || entity_hidden) continue;
         bool fresh = false;
         const std::uint32_t slot = slot_for(entity.id, fresh);
         auto& known = entity_keys_[entity.id];
@@ -173,6 +183,7 @@ const Scene::Changes& Scene::sync(const MapContent& map) {
         }
         const std::string* model = entity.find("model");
         object.model = model && !model->starts_with('*') ? normalize_asset_name(*model) : std::string();
+        object.box = sizes_ ? sizes_(entity.classname()) : Aabb{};
         update_bounds(object);
         changes_.updated.push_back(slot);
     }
@@ -217,8 +228,9 @@ void Scene::update_bounds(SceneObject& object) const {
         }
         return;
     }
-    object.bounds.add(object.transform.origin - Vec3{8, 8, 8});
-    object.bounds.add(object.transform.origin + Vec3{8, 8, 8});
+    const Aabb box = object.box.empty() ? Aabb{{-8, -8, -8}, {8, 8, 8}} : object.box;
+    object.bounds.add(object.transform.origin + box.min);
+    object.bounds.add(object.transform.origin + box.max);
 }
 
 std::optional<std::uint32_t> Scene::find(ObjectId id) const {

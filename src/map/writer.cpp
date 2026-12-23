@@ -14,7 +14,7 @@ public:
     explicit Writer(const MapContent& map) : map_(map) { out_.reserve(map.text->file.size() + 4096); }
 
     std::string run() {
-        if (map_.entities.empty() || !map_.entities[0].lead) {
+        if (map_.layers_changed || map_.entities.empty() || !map_.entities[0].lead) {
             for (const Layer& layer : map_.layers) write_layer(layer);
         }
         for (std::size_t i = 0; i < map_.entities.size(); ++i) write_entity(map_.entities[i], i);
@@ -87,9 +87,10 @@ private:
             });
         }
         const bool strip = wanted >= 0 && last != wanted;
+        const auto definition = [&](std::string_view body) { return map_.layers_changed && index == 0 && body.starts_with("//@$&") && layer_number(body) < 0; };
         each_line(*text, [&](std::string_view line, std::string_view body) {
             const std::size_t indent = static_cast<std::size_t>(body.data() - line.data());
-            if (strip && layer_number(body) >= 0) return;
+            if ((strip && layer_number(body) >= 0) || definition(body)) return;
             if (numbers && is_number_comment(body)) {
                 out_.append(line.substr(0, indent)).append(body.substr(0, body.rfind(' ') + 1));
                 out_.append(std::to_string(index)).append(line.substr(indent + body.size()));

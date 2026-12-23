@@ -5,25 +5,16 @@
 #include "map/document.h"
 #include "vfs/model.h"
 
+#include <algorithm>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace spline {
-
-// Rotation and scale in rows, then the position.
-struct Transform {
-    std::array<std::array<double, 3>, 3> rows{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-    Vec3 origin;
-
-    Vec3 apply(Vec3 p) const { return direction(p) + origin; }
-    Vec3 direction(Vec3 d) const {
-        return {rows[0][0] * d.x + rows[0][1] * d.y + rows[0][2] * d.z, rows[1][0] * d.x + rows[1][1] * d.y + rows[1][2] * d.z,
-                rows[2][0] * d.x + rows[2][1] * d.y + rows[2][2] * d.z};
-    }
-};
 
 struct SceneObject {
     ObjectId id = 0;     // the brush, patch or point entity. 0 for a free slot
@@ -32,6 +23,7 @@ struct SceneObject {
     // Point entities:
     std::string model; // file name, or empty
     Transform transform;
+    Aabb box; // around the origin
     std::array<float, 3> color{1, 1, 1};
     // For lights. The preview follows the rules q3map2 has for ET.
     double light = 0, light_fade = 1;
@@ -54,7 +46,17 @@ public:
         std::vector<std::uint32_t> removed;
         bool any() const { return !updated.empty() || !removed.empty(); }
     };
-    const Changes& sync(const MapContent& map);
+    // Objects that the user hid are not part of the scene at all.
+    struct Hidden {
+        std::unordered_set<ObjectId> objects; // an entity stands for all its brushes
+        std::vector<bool> layers;
+        bool any() const { return !objects.empty() || std::find(layers.begin(), layers.end(), true) != layers.end(); }
+        bool layer(int n) const { return n >= 0 && static_cast<std::size_t>(n) < layers.size() && layers[static_cast<std::size_t>(n)]; }
+    };
+    const Changes& sync(const MapContent& map, const Hidden* hidden = nullptr);
+    // How large the boxes of point entities are, by class name.
+    using Sizes = std::function<Aabb(std::string_view)>;
+    void set_sizes(Sizes sizes) { sizes_ = std::move(sizes); }
     void clear();
 
     const std::vector<SceneObject>& objects() const { return objects_; }
@@ -90,10 +92,14 @@ private:
     std::vector<Aabb> boxes_;
     Bvh bvh_;
     int refits_ = 0;
+    Sizes sizes_;
     Changes changes_;
 };
 
 // "1 2 3" as a vector. False when it is not three numbers.
 bool parse_vector(std::string_view text, Vec3& out);
+
+// Where a point entity stands and how it is turned.
+Transform entity_transform(const Entity& entity);
 
 } // namespace spline
