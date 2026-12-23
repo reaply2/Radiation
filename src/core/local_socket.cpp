@@ -3,6 +3,8 @@
 #include "core/platform.h"
 
 #include <atomic>
+#include <cstdlib>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)

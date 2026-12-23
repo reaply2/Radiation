@@ -1,7 +1,7 @@
 # Builds q3map2, the program that turns a .map into a .bsp, from the source of
 # NetRadiant-custom. It is a program of its own and never part of the editor.
 #
-#   cmake -S tools/q3map2 -B build/q3map2 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<its source folder>
+#   cmake -S tools/q3map2 -B build/q3map2 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<its source folder> -DSTB=<folder with stb_image.h>
 #   cmake --build build/q3map2 -j 8
 #
 # The usual build of NetRadiant needs glib, libxml2, libpng and libjpeg. q3map2

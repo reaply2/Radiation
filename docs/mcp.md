@@ -2,7 +2,10 @@
 
 `spline-mcp` is an MCP server. It lets an AI agent open and edit maps, check files, run the self-test and measure speed. It speaks MCP over standard input and output, revision 2026-07-28, and also answers clients that use `initialize` (2025-11-25 and 2025-06-18).
 
-Only headless mode exists so far. Attaching to a running editor comes with milestone 4.
+It works in two ways:
+
+- `--headless` works on files, without a window.
+- `--attach` works in the editor that you have open. The agent sees your map, changes it in front of you and takes pictures. You can undo everything it does. First turn on **Edit > Preferences > AI assistants may connect to this window**.
 
 ## Set it up
 
@@ -19,11 +22,18 @@ Replace the two paths and paste this into the configuration of your MCP client:
 }
 ```
 
+To work in the open editor, use these arguments instead. `--root` is only needed for other files, such as pictures:
+
+```json
+"args": ["--attach", "--root", "C:/path/to/my-map-project"]
+```
+
 | Option | Meaning |
 |---|---|
 | `--root <folder>` | Tools may read and save here. Can be repeated. Relative paths start at the first one |
 | `--assets <folder>` | Tools may only read here. Can be repeated |
-| `--config <file>` | Game profiles, needed for `validate_assets` |
+| `--config <file>` | Game profiles, needed for `validate_assets`, `compile_map` and `launch_game`. An attached editor uses its own |
+| `--allow-launch` | Allows `launch_game`. With `--attach`, the preferences of the editor decide |
 | `--verbose` | More log messages. The log always goes to stderr |
 
 A profile file:
@@ -46,7 +56,7 @@ A profile file:
 }
 ```
 
-`game` is `etlegacy` or `et260b`. The two search their files in a different order. The last three are not used yet. The editor writes the same file, see [editor.md](editor.md).
+`game` is `etlegacy` or `et260b`. The two search their files in a different order. `compiler` is q3map2. When it is empty, the one beside the program is used. `omnibot_path` is optional. The editor writes the same file, see [editor.md](editor.md).
 
 ## How to use it
 
@@ -56,7 +66,23 @@ A profile file:
    Besides single brushes it can build: `add_shape` makes rooms, blocks, ramps, stairs, round shapes and curves. `carve` cuts an opening, `split`, `hollow` and `join` change brushes, `duplicate`, `turn`, `mirror` and `resize` do what they say, `make_entity` turns brushes into a door or a trigger, and `connect` links two entities.
 4. `save_map` writes the file. It reads the new text back first, keeps five backups in `.spline-backup`, and refuses to replace a file that another program changed unless `overwrite` is set.
 
-`validate_assets`, `run_self_test` and `run_benchmark` return a `job_id`. Ask `get_job` for the result, and stop one with `cancel_job`.
+## Compile and play
+
+`compile_map` runs q3map2 and copies the finished map to the home folder of the profile. The result says whether the map has a hole, and lists problems with the `object_id` they are about. `launch_game` starts the game in that map. The job runs as long as the game does, and `cancel_job` stops the game. `make_playable` adds a spawn point and a spawn area to the compiled copy if the map has none.
+
+## In the open editor
+
+- The map in the window has the `document_id` `"editor"`. All map tools work with it. Each `apply_edits` is one step in the user's history.
+- `get_status` also tells the selection, the camera and the chosen game.
+- `take_screenshot` returns a picture of the 3D view or the window. With `from`, `yaw` and `pitch` it looks from anywhere, without moving the user's camera. With `save_as` it saves a new `.png` file.
+- `compare_screenshot` tells how much two pictures differ, and can draw the difference.
+- `list_editor_actions` and `invoke_editor_action` use the commands of the menus.
+- `capture_frame_stats` measures how long the current view takes to draw.
+- `open_map` with `in_editor` opens a file in the window, unless the map there has unsaved changes.
+
+## Jobs
+
+`validate_assets`, `compile_map`, `launch_game`, `run_self_test` and `run_benchmark` return a `job_id`. Ask `get_job` for the result, and stop one with `cancel_job`.
 
 To check a change for speed, call `run_benchmark` with `save_as` before and after it, then `compare_benchmarks` with the two files. Use a release build.
 
@@ -64,5 +90,6 @@ To check a change for speed, call `run_benchmark` with `save_as` before and afte
 
 - The server only touches the folders you name, also when a path contains `..` or a link.
 - It never writes inside the game folder of a profile, unless you chose a folder inside it as `--root`, such as `etmain/maps`.
-- It saves only `.map` files, and `.json` files for benchmark results. A benchmark result never replaces a file.
-- There is no tool that runs commands or starts the game.
+- It saves only `.map` files, `.json` files for benchmark results and `.png` pictures. Results and pictures never replace a file. `compile_map` also writes to the home folder of the chosen profile.
+- There is no tool that runs commands. `launch_game` starts only the program in a game profile, takes no free text for its command line, and is off until you allow it.
+- Only programs of your own user can attach. Attached tools cannot use the clipboard or close your map.

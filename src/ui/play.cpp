@@ -230,7 +230,7 @@ void Play::read_game_log() {
         if (found->empty()) return;
         back.post_to_main([this, shared, found] {
             if (shared != shared_) return;
-            for (const std::string& text : *found) editor_.report(Severity::warning, "The game said: " + text);
+            for (const std::string& said : *found) editor_.report(Severity::warning, "The game said: " + said);
         });
     });
 }

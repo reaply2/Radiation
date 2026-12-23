@@ -24,6 +24,13 @@ Versions are pinned by the vcpkg baseline in `vcpkg.json`. vcpkg downloads them,
 | `data/fonts/Roboto-Medium.ttf` | Apache-2.0 | Google Fonts, copied from the Dear ImGui repository. The licence text is beside it |
 | `data/catalogue/entities.json` | GPL-3.0-or-later | Made by `tools/make_catalogue.cpp` from the `QUAKED` comments in the source of id-Software/Enemy-Territory and etlegacy/etlegacy. It holds text of those comments |
 
+## Built from source, not in this repository
+
+| Program | Licence | How it is used |
+|---|---|---|
+| q3map2 from Garux/netradiant-custom | GPL-2.0-or-later, with BSD parts | `tools/q3map2` builds it from a copy that you provide. It runs as a separate program. The replacements in `tools/q3map2/shim` are our own |
+| Assimp and Crunch, part of the same source | BSD-3-Clause, Zlib | Linked into that q3map2 |
+
 ## Sources we read
 
 No code was copied. These sources were read to learn how the games and tools behave, and comments in the code name the file and function.

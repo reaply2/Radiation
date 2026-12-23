@@ -42,6 +42,9 @@ ctest --preset linux-debug --output-on-failure
 ./build/linux-release/bin/spline_bench --json out/bench.json
 ./build/linux-release/bin/SplineEditor --bench --json out/window.json   # needs OpenGL 4.5, shows no window
 ./build/linux-debug/bin/spline-mcp --headless --root <project>
+./build/linux-debug/bin/spline-mcp --attach        # works in the open editor, see docs/mcp.md
+# The map compiler, from a copy of the netradiant-custom source:
+cmake -S tools/q3map2 -B build/q3map2 -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<source> -DSTB=<folder with stb_image.h> && cmake --build build/q3map2
 ```
 
 Add `linux-asan` and `linux-tsan` presets. Run ASan before finishing any change to parsers, geometry, undo or threading.

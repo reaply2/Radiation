@@ -140,7 +140,7 @@ Result<ProcessOptions> launch_command(const GameProfile& profile, const std::str
     a.insert(a.end(), {"+devmap", name});
     if (options.bots > 0) {
         const std::string count = std::to_string(std::min(options.bots, 63));
-        a.insert(a.end(), {"+bot", "minbots", count, "+bot", "maxbots", count});
+        a.insert(a.end(), {"+bot", "maxbots", count, "+bot", "minbots", count}); // the other way round, Omni-bot lowers the first to its old maximum
     }
     return command;
 }

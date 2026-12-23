@@ -19,9 +19,41 @@ Everything you need is on the left under **Tools**. If you have an empty map ope
 5. Press **Allies**, **Axis** and **Light**, and click where each should stand.
 6. Save with Ctrl+S. Ctrl+Z takes back any step.
 
-You cannot compile and play the map from here yet. That comes with the next milestone.
+Then press the green **Play** button, or F9. The next part explains it.
 
 You normally see into rooms from outside, because their outer sides are caulk and drawn as lines only. The button **Look into rooms** changes that.
+
+## Play your map
+
+**Play** (F9) saves the map, compiles it, and starts the game in it. The **Compile** panel shows how far it is, and the whole log.
+
+- **Play here** (Ctrl+F9) starts you where the camera is, on both teams. It uses a copy called `<map>_here`. Your map stays as it is.
+- **Compile only** (Shift+F9) does not start the game. **Stop** ends a running compile.
+- A second Play is quicker, because the editor skips what did not change.
+- Problems are listed above the log and in the **Problems** panel. A click goes to the object.
+- **If the map has a hole**, a red line leads from a thing in your map to the outside. Press L to fly along it, and Shift+L to go back. Close the hole with a block, not with detail.
+
+Under **Options** in the same panel:
+
+| Option | Meaning |
+|---|---|
+| Quality | Quick look for building, Normal, or Final for a release. **Copy and change** makes your own, with the options that q3map2 gets |
+| Start as | Team and class. Only ET: Legacy can do this |
+| Bots | Omni-bot players. They need waypoints for the map, which most of your own maps do not have yet |
+| Screen | The game's own setting stays unless you choose one. The game then remembers your choice |
+| More options | Anything else for the command line of the game |
+| The exact commands | What the editor runs |
+
+The finished map goes to `etmain/maps` in the home folder of your game, such as `Documents/ETLegacy`. You can choose another one in **File > Game folders...**. The editor warns you when a pk3 file there hides your new map.
+
+### The compiler
+
+The editor needs `q3map2`. It looks in the game settings, then in its own folder, then in `build/q3map2`. If you have NetRadiant-custom, choose its `q3map2.exe` in **File > Game folders... > Programs and more folders**. Or build it from a copy of the netradiant-custom source:
+
+```sh
+cmake -S tools/q3map2 -B build/q3map2 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<source folder> -DSTB=<folder with stb_image.h>
+cmake --build build/q3map2
+```
 
 ## Tools
 
@@ -29,7 +61,7 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 
 | Tool | Key | What it does |
 |---|---|---|
-| Select | Q | Click a thing, then drag it. Arrows move it in one direction, white dots resize it. Shift+drag makes a copy. Shift+click selects one side |
+| Select | Q | Click a thing, then drag it. Arrows move it in one direction, also up and down. White dots resize it. Shift+drag makes a copy. Shift+click selects one side |
 | Rotate | R | Drag a ring. Ctrl turns freely |
 | Room | O | Drag on the ground |
 | Block | B | Drag on the ground |
@@ -91,6 +123,8 @@ The bar at the bottom always shows what the mouse can do at that place.
 | G, [ and ] | Grid on or off, smaller, larger |
 | T, I | Show or hide tool surfaces such as caulk and clip, look into rooms |
 | F, Home | Look at the selection, look at the whole map |
+| F9, Ctrl+F9, Shift+F9 | Play, Play here, Compile only |
+| L, Shift+L | Follow the leak line, go back on it |
 | Esc | Stops the drag, then the tool, then the selection |
 | F5 | Reload game files |
 
@@ -98,7 +132,7 @@ Keys without Ctrl work while the mouse was last used in the map. Change all of t
 
 ## Assets
 
-The **Assets** panel shows textures, shaders, models and sounds. Search looks at names and at your own tags. "In this map" and "Favourites" narrow the list. Click something to see which file it comes from, and which other files it hides. A click on a sound plays it.
+The **Assets** panel shows textures, shaders, models and sounds. Search looks at names and at your own tags. On the left you choose a folder, sorted as in the game files, and above it a map of the game such as goldrush. The list then shows only what that map uses. "The open map" and "Favourites" narrow it too. Click something to see which file it comes from, and which other files it hides. A click on a sound plays it.
 
 A click on a texture makes it the current one for building and painting. A double click puts it on everything that is selected. You can also drag it onto a surface. Drag a model or a sound into the map to place it. All of this can be undone.
 
@@ -128,4 +162,6 @@ SplineEditor my.map --game "C:/Games/ET" --screenshot out/my.png --view lit
 SplineEditor --bench --json out/window.json
 ```
 
-Both need a graphics driver with OpenGL 4.5, but show nothing on the screen.
+`SplineEditor --serve <name>` runs without a window for `spline-mcp --attach --attach-name <name>`.
+
+All of them need a graphics driver with OpenGL 4.5, but show nothing on the screen.
