@@ -1,0 +1,255 @@
+#include "ui/play.h"
+
+#include "core/file_io.h"
+#include "core/platform.h"
+
+#include <algorithm>
+
+namespace fs = std::filesystem;
+
+namespace spline {
+
+Play::Play(Editor& editor, const fs::path& program_folder) : editor_(editor), program_folder_(program_folder.has_filename() ? program_folder : program_folder.parent_path()) {}
+
+Play::~Play() { cancel(); }
+
+void Play::cancel() {
+    if (job_) job_->cancel();
+}
+
+std::vector<CompilePreset> Play::presets() const {
+    std::vector<CompilePreset> all = standard_presets();
+    all.insert(all.end(), editor_.settings.presets.begin(), editor_.settings.presets.end());
+    return all;
+}
+
+CompilePreset Play::preset() const {
+    const auto all = presets();
+    const auto it = std::find_if(all.begin(), all.end(), [&](const CompilePreset& p) { return p.name == editor_.settings.preset; });
+    return it == all.end() ? all.front() : *it;
+}
+
+fs::path Play::compiler() const {
+    const GameProfile* profile = editor_.settings.active();
+    return find_compiler(profile ? *profile : GameProfile{}, program_folder_);
+}
+
+fs::path Play::output() const {
+    const GameProfile* profile = editor_.settings.active();
+    const fs::path own = editor_.data_folder.empty() ? fs::temp_directory_path() / "SplineEditor" : editor_.data_folder;
+    return profile ? output_folder(*profile, own / "play") : own / "play";
+}
+
+CompileRequest Play::request() const {
+    CompileRequest r;
+    if (const GameProfile* profile = editor_.settings.active()) r.profile = *profile;
+    r.name = map_name(editor_.path());
+    r.compiler = compiler();
+    r.preset = preset();
+    // Two maps with one name in different folders must not share their files.
+    const std::string where = path_to_utf8(editor_.path().parent_path());
+    char mark[17];
+    std::snprintf(mark, sizeof mark, "%08x", static_cast<unsigned>(hash64(where)));
+    const fs::path own = editor_.data_folder.empty() ? fs::temp_directory_path() / "SplineEditor" : editor_.data_folder;
+    r.work_folder = own / "compile" / (r.name + "-" + mark);
+    return r;
+}
+
+std::vector<std::string> Play::commands() const {
+    std::vector<std::string> out;
+    const CompileRequest r = request();
+    for (const ProcessOptions& command : compile_commands(r)) out.push_back(shown_command(command));
+    if (const auto command = launch_command(r.profile, r.name, output(), editor_.settings.play)) out.push_back(shown_command(*command));
+    return out;
+}
+
+void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
+    if (job_) return;
+    if (!editor_.settings.active()) {
+        editor_.report(Severity::error, "Choose your game folder first: File, Game folders.");
+        return;
+    }
+    const MapContent& open = editor_.document().content();
+    if (open.entities.empty() || std::all_of(open.entities.begin(), open.entities.end(), [](const Entity& e) { return e.primitives.empty(); })) {
+        editor_.report(Severity::error, "The map is empty. Build a room first, with the buttons on the left.");
+        return;
+    }
+    if (mode != Mode::compile && game_) {
+        // The game has the map open and would show the old one.
+        stop_game();
+    }
+    mode_ = mode;
+    log_.clear();
+    result_.reset();
+    warnings_.clear();
+    verdict_.clear();
+    good_ = false;
+    shared_ = std::make_shared<Shared>();
+    ++version;
+
+    struct Outcome {
+        std::shared_ptr<CompileResult> result;
+        std::vector<std::string> warnings;
+        std::optional<ProcessOptions> game;
+        std::optional<Error> error;
+    };
+    auto r = std::make_shared<CompileRequest>(request());
+    r->map = open;
+    r->from_scratch = from_scratch;
+    const LaunchOptions options = editor_.settings.play;
+    job_ = editor_.jobs.submit("Compile map", [this, r, mode, eye, yaw, options, source = editor_.path(), home = output(), shared = shared_, &back = editor_.jobs](Job& own) {
+        const auto print = [&](std::string_view text) {
+            bool tell = false;
+            {
+                const std::lock_guard lock(shared->mutex);
+                shared->text += text;
+                tell = !std::exchange(shared->told, true);
+            }
+            // Many small pieces become one redraw.
+            if (tell) back.post_to_main([this, shared] {
+                if (shared == shared_) take_text();
+            });
+        };
+        auto out = std::make_shared<Outcome>();
+        if (mode == Mode::here) {
+            r->map = start_here(r->map, eye, yaw);
+            r->name += "_here";
+        }
+        if (mode != Mode::compile) out->warnings = make_playable(r->map, eye, yaw);
+        auto compiled = compile_map(*r, own, print);
+        if (!compiled) {
+            out->error = compiled.error();
+        } else {
+            out->result = std::make_shared<CompileResult>(std::move(*compiled));
+            if (!out->result->bsp.empty()) {
+                own.report(1, "Copying the map to the game");
+                auto installed = install_map(out->result->bsp, r->name, source, r->profile, home);
+                if (!installed) out->error = installed.error();
+                else out->warnings.insert(out->warnings.end(), installed->begin(), installed->end());
+                if (!out->error && mode != Mode::compile) {
+                    auto command = launch_command(r->profile, r->name, home, options);
+                    if (!command) out->error = command.error();
+                    else if (auto written = write_join_file(r->profile, r->name, home, options); !written) out->error = written.error();
+                    else out->game = std::move(*command);
+                }
+            }
+        }
+        back.post_to_main([this, shared, out, r, home] {
+            if (shared != shared_) return;
+            take_text();
+            job_.reset();
+            ++version;
+            result_ = out->result;
+            warnings_ = out->warnings;
+            for (const std::string& w : warnings_) editor_.report(Severity::warning, w);
+            if (out->error) {
+                verdict_ = out->error->code == ErrorCode::cancelled ? "Stopped." : out->error->text();
+                editor_.report(out->error->code == ErrorCode::cancelled ? Severity::info : Severity::error, verdict_);
+                return;
+            }
+            char seconds[32];
+            std::snprintf(seconds, sizeof seconds, "%.1f", result_->seconds);
+            if (result_->bsp.empty()) {
+                const auto problem = std::find_if(result_->items.begin(), result_->items.end(), [](const LogItem& i) { return i.severity == Severity::error; });
+                verdict_ = "The map could not be compiled: " + (problem == result_->items.end() ? std::string("see the log.") : problem->text + (problem->hint.empty() ? "" : " " + problem->hint));
+                editor_.report(Severity::error, verdict_);
+                return;
+            }
+            good_ = !result_->leaked;
+            if (result_->leaked) verdict_ = "The map has a hole. Follow the red line and close it. Until then the game draws more than it needs.";
+            else if (result_->plan.need == CompileNeed::nothing) verdict_ = "Nothing changed since the last time.";
+            else verdict_ = "Finished in " + std::string(seconds) + " seconds.";
+            editor_.report(result_->leaked ? Severity::warning : Severity::info, verdict_);
+            if (!out->game) return;
+            auto started = Process::start(*out->game);
+            if (!started) {
+                good_ = false;
+                verdict_ = started.error().text();
+                editor_.report(Severity::error, verdict_);
+                return;
+            }
+            game_ = std::move(*started);
+            game_start_ = look_at_ = std::chrono::steady_clock::now();
+            game_log_ = home / (r->profile.mod.empty() ? "etmain" : r->profile.mod) / "etconsole.log";
+            editor_.report(Severity::info, "Started the game.");
+        });
+    });
+}
+
+void Play::take_text() {
+    std::string text;
+    {
+        const std::lock_guard lock(shared_->mutex);
+        text.swap(shared_->text);
+        shared_->told = false;
+    }
+    if (log_.empty()) log_.emplace_back();
+    for (const char c : text) {
+        if (c == '\n') log_.emplace_back();
+        else if (c != '\r') log_.back() += c;
+    }
+    if (log_.size() > 50000) log_.erase(log_.begin(), log_.begin() + 10000);
+    ++version;
+}
+
+const std::vector<Vec3>& Play::leak_line() const {
+    static const std::vector<Vec3> none;
+    return result_ && show_leak ? result_->leak_line : none;
+}
+
+void Play::stop_game() {
+    if (!game_) return;
+    game_->stop();
+    game_.reset();
+    ++version;
+}
+
+double Play::seconds_to_update() const {
+    if (!game_) return -1;
+    return std::max(std::chrono::duration<double>(look_at_ - std::chrono::steady_clock::now()).count(), 0.0);
+}
+
+void Play::update() {
+    if (!game_ || std::chrono::steady_clock::now() < look_at_) return;
+    look_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    if (game_->running()) return;
+    const bool quick = std::chrono::steady_clock::now() - game_start_ < std::chrono::seconds(10);
+    const int code = game_->exit_code();
+    game_.reset();
+    ++version;
+    if (code != 0 && quick) editor_.report(Severity::error, "The game ended at once, with code " + std::to_string(code) + ". Start it by itself to see whether it works.");
+    read_game_log();
+}
+
+// The game writes its console to a file. Its errors are worth a look.
+void Play::read_game_log() {
+    editor_.jobs.submit("Read the log of the game", [this, file = game_log_, shared = shared_, &back = editor_.jobs](Job&) {
+        const auto text = read_file(file, 64u << 20);
+        if (!text) return;
+        auto found = std::make_shared<std::vector<std::string>>();
+        std::string line;
+        const auto take = [&] {
+            // Colours are written as ^1.
+            std::string plain;
+            for (std::size_t i = 0; i < line.size(); ++i) {
+                if (line[i] == '^' && i + 1 < line.size()) ++i;
+                else if (static_cast<unsigned char>(line[i]) >= ' ') plain += line[i];
+            }
+            line.clear();
+            const bool error = plain.starts_with("ERROR") || plain.find("Error:") != std::string::npos || plain.find("G_Script") != std::string::npos || plain.find("Couldn't load map") != std::string::npos;
+            if (error && found->size() < 20 && std::find(found->begin(), found->end(), plain) == found->end()) found->push_back(std::move(plain));
+        };
+        for (const char c : *text) {
+            if (c == '\n') take();
+            else if (line.size() < 1000) line += c;
+        }
+        take();
+        if (found->empty()) return;
+        back.post_to_main([this, shared, found] {
+            if (shared != shared_) return;
+            for (const std::string& text : *found) editor_.report(Severity::warning, "The game said: " + text);
+        });
+    });
+}
+
+} // namespace spline

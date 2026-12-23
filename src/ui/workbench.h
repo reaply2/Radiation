@@ -5,13 +5,14 @@
 #include "ui/game_setup.h"
 #include "ui/inspector.h"
 #include "ui/outliner.h"
+#include "ui/play.h"
 #include "ui/viewport.h"
 
 namespace spline {
 
 class Workbench {
 public:
-    Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu);
+    Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const std::filesystem::path& program_folder);
 
     void draw(double seconds, float seconds_passed);
     void open_map(const std::filesystem::path& path); // asks about unsaved work first
@@ -22,6 +23,8 @@ public:
     Viewports& views() { return views_; }
     AssetBrowser& browser() { return browser_; }
     GameSetup& setup() { return setup_; }
+    Play& play() { return play_; }
+    void start_play(Play::Mode mode, bool from_scratch = false); // saves first
     Actions& actions() { return actions_; }
 
 private:
@@ -36,6 +39,9 @@ private:
     void draw_status_bar();
     void draw_problems();
     void draw_messages();
+    void draw_compile();
+    void draw_play_options();
+    void follow_leak(int step); // along the red line
     void draw_dialogs();
     void draw_preferences();
     void draw_about();
@@ -54,10 +60,14 @@ private:
     GameSetup setup_;
     Inspector inspector_;
     Outliner outliner_;
+    Play play_;
+    std::size_t leak_place_ = 0;
+    std::uint64_t seen_log_ = 0;
+    bool was_playing_ = false;
 
     bool quit_ = false, reset_layout_ = false;
     bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
-    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true;
     bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog
     bool ask_unsaved_ = false, ask_conflict_ = false;

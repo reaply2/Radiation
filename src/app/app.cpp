@@ -103,7 +103,7 @@ Status App::start(const AppOptions& options) {
     if (!renderer) return renderer.error();
     renderer_ = std::move(*renderer);
     materials_ = std::make_unique<Materials>(*jobs_, gpu_.max_anisotropy);
-    workbench_ = std::make_unique<Workbench>(*editor_, *renderer_, *materials_, window_, gpu_);
+    workbench_ = std::make_unique<Workbench>(*editor_, *renderer_, *materials_, window_, gpu_, path_from_utf8(base ? base : ""));
     editor_->on_scene = [this](const Scene::Changes& changes) {
         if (document_version_ != editor_->document_version) {
             document_version_ = editor_->document_version;
@@ -191,7 +191,8 @@ void App::step() {
     const bool now = !minimized && (redraws_ > 0 || workbench_->needs_frames() || materials_->waiting());
     SDL_Event event;
     int wait = minimized ? -1 : settling_ ? 500 : ImGui::GetIO().WantTextInput ? 400 : -1;
-    const double due = editor_->seconds_to_update();
+    double due = editor_->seconds_to_update();
+    if (const double play = workbench_->play().seconds_to_update(); play >= 0) due = due < 0 ? play : std::min(due, play);
     const int until_work = due < 0 ? -1 : static_cast<int>(std::min(due, 3600.0) * 1000) + 10;
     const bool for_work = until_work >= 0 && (wait < 0 || until_work < wait);
     if (for_work) wait = until_work;
@@ -207,6 +208,7 @@ void App::step() {
         redraws_ = std::max(redraws_, 1);
     }
     editor_->update();
+    if (const std::uint64_t seen = workbench_->play().version; workbench_->play().update(), seen != workbench_->play().version) redraws_ = 2;
     if (workbench_->quitting()) stop_ = true;
     if (minimized || (redraws_ <= 0 && !workbench_->needs_frames())) return;
     --redraws_;
@@ -263,7 +265,8 @@ bool App::settle(double seconds) {
         if (materials_->upload(50)) workbench_->views().materials_changed();
         editor_->update();
         draw_frame(static_cast<double>(SDL_GetTicksNS()) * 1e-9, 0.016f);
-        const bool busy = editor_->busy() || materials_->busy() || workbench_->browser().searching() || workbench_->browser().thumbnails().busy();
+        workbench_->play().update();
+        const bool busy = editor_->busy() || workbench_->play().busy() || materials_->busy() || workbench_->browser().searching() || workbench_->browser().thumbnails().busy();
         quiet = busy ? 0 : quiet + 1;
         if (quiet > 5) return true;
         if (busy) SDL_Delay(5);

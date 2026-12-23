@@ -7,20 +7,24 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace fs = std::filesystem;
 
 namespace spline {
 namespace {
 
+std::string text_of(const LogItem& i) { return i.hint.empty() ? i.text : i.text + (i.text.ends_with('.') || i.text.ends_with(':') ? " " : ". ") + i.hint; }
+
 ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors::bad : severity == Severity::warning ? colors::warning : colors::quiet; }
 
 } // namespace
 
-Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor) {
+Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder) {
     add_actions();
     if (editor_.settings.key_preset == "NetRadiant") actions_.use_preset(netradiant_keys());
     // The layout of an older version has no place for the tools.
@@ -45,6 +49,7 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         list->AddRect(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGui::IsItemHovered() ? colors::accent : colors::quiet));
     };
     actions_.set_changed_keys(editor_.settings.shortcuts);
+    views_.leak_line = [this]() -> const std::vector<Vec3>& { return play_.leak_line(); };
     editor_.on_show = [this](ObjectId id) { views_.show(id); };
     editor_.on_conflict = [this](fs::path path, std::function<void()> then) {
         conflict_path_ = std::move(path);
@@ -115,6 +120,17 @@ void Workbench::add_actions() {
     change("edit.show_all", "Show everything", "", ImGuiMod_Shift | ImGuiKey_H, [this] { editor_.show_all(); }, [this] { return editor_.anything_hidden(); });
     change("build.ready_room", "Ready room", "A closed room with light and a spawn point for each team.", 0, [this] { editor_.ready_room(); views_.frame_all(); }, {});
     for (const ToolInfo& t : all_tools()) actions_.add({t.id, t.name, t.help, t.keys, 0, [this, tool = t.tool] { views_.tools().choose(tool); }, {}, [this, tool = t.tool] { return views_.tools().tool() == tool; }, true});
+    const auto idle = [this] { return !play_.busy(); };
+    actions_.add({"play.play", "Play", "Compiles what changed, and starts the game in your map.", ImGuiKey_F9, 0, [this] { start_play(Play::Mode::play); }, idle, {}});
+    actions_.add({"play.here", "Play here", "The same, but you start where the camera is. Your map stays as it is.", ImGuiMod_Ctrl | ImGuiKey_F9, 0, [this] { start_play(Play::Mode::here); }, idle, {}});
+    actions_.add({"play.compile", "Compile only", "Makes the map for the game without starting it.", ImGuiMod_Shift | ImGuiKey_F9, 0, [this] { start_play(Play::Mode::compile); }, idle, {}});
+    actions_.add({"play.rebuild", "Compile everything again", "Also what did not change.", 0, 0, [this] { start_play(Play::Mode::compile, true); }, idle, {}});
+    actions_.add({"play.cancel", "Stop compiling", "", 0, 0, [this] { play_.cancel(); }, [this] { return play_.busy(); }, {}});
+    actions_.add({"play.stop_game", "Stop the game", "", 0, 0, [this] { play_.stop_game(); }, [this] { return play_.game_running(); }, {}});
+    const auto leak = [this] { return play_.result() && !play_.result()->leak_line.empty(); };
+    actions_.add({"play.leak", "Show the leak line", "The red line leads from a thing in the map through the hole to the outside.", 0, 0, [this] { play_.show_leak = !play_.show_leak; }, leak, [this] { return play_.show_leak; }});
+    actions_.add({"play.leak_next", "Follow the leak line", "Moves the camera one step along the red line, towards the hole.", ImGuiKey_L, 0, [this] { follow_leak(1); }, leak, {}});
+    actions_.add({"play.leak_back", "Go back on the leak line", "", ImGuiMod_Shift | ImGuiKey_L, 0, [this] { follow_leak(-1); }, leak, {}});
     change("place.allies", "Allied spawn", "Where Allied players start.", 0, [this] { place_entity("team_CTF_bluespawn"); }, {});
     change("place.axis", "Axis spawn", "Where Axis players start.", 0, [this] { place_entity("team_CTF_redspawn"); }, {});
     change("place.light", "Light", "", 0, [this] { place_entity("light"); }, {});
@@ -155,6 +171,7 @@ void Workbench::add_actions() {
     panel("window.inspector", "Inspector", &show_inspector_);
     panel("window.assets", "Assets", &show_assets_);
     panel("window.problems", "Problems", &show_problems_);
+    panel("window.compile", "Compile", &show_compile_);
     panel("window.messages", "Messages", &show_messages_);
     actions_.add({"window.reset", "Reset layout", "Puts all panels back where they were at the first start.", 0, 0, [this] { reset_layout_ = true; }, {}, {}});
     actions_.add({"help.about", "About SplineEditor", "", 0, 0, [this] { show_about_ = true; }, {}, {}});
@@ -217,8 +234,12 @@ void Workbench::draw_menus() {
                "view.frame", "view.frame_all"});
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Play")) {
+        items({"play.play", "play.here", "play.compile", "play.rebuild", "", "play.cancel", "play.stop_game", "", "play.leak", "play.leak_next", "play.leak_back"});
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu("Window")) {
-        items({"window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.messages", "", "window.reset"});
+        items({"window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -235,6 +256,13 @@ void Workbench::draw_menus() {
 void Workbench::draw_toolbar() {
     const float unit = ImGui::GetFontSize();
     ImGui::SetCursorPos({ImGui::GetCursorPosX() + unit * 0.3f, ImGui::GetCursorPosY() + unit * 0.2f});
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.16f, 0.42f, 0.24f, 1});
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.20f, 0.52f, 0.30f, 1});
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.24f, 0.60f, 0.35f, 1});
+    if (play_.busy()) actions_.button("play.cancel", "Stop");
+    else actions_.button("play.play", "Play");
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
     ImGui::SetNextItemWidth(unit * 9);
     const DrawMode mode = draw_mode_from(editor_.settings.view_mode);
     if (ImGui::BeginCombo("##mode", to_string(mode))) {
@@ -449,6 +477,7 @@ void Workbench::draw_context_menu() {
         const char* text = ImGui::GetClipboardText();
         editor_.paste(text ? text : "", views_.menu_place());
     }
+    actions_.menu_item("play.here");
     actions_.menu_item("edit.show_all");
     ImGui::EndPopup();
 }
@@ -489,7 +518,7 @@ void Workbench::draw_status_bar() {
     constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
     if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, height, flags)) {
         if (ImGui::BeginMenuBar()) {
-            const std::string activity = editor_.activity();
+            const std::string activity = play_.busy() ? play_.step() + "  " + std::to_string(static_cast<int>(play_.progress() * 100)) + "%" : editor_.activity();
             if (!activity.empty()) ImGui::TextColored(colors::accent, "%s", activity.c_str());
             else if (!views_.hint().empty()) ImGui::TextDisabled("%s", views_.hint().c_str());
             else if (!editor_.notes().empty()) ImGui::TextColored(color_of(editor_.notes().back().severity), "%s", editor_.notes().back().text.c_str());
@@ -523,10 +552,14 @@ void Workbench::draw_problems() {
             ImGui::PushID(number);
             if (ImGui::SmallButton("Fix")) editor_.fix(p);
             ImGui::PopID();
-            tooltip(p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
+            tooltip(p.fix == Fix::add_spawn_area ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
             ImGui::SameLine();
         }
         line(number++, p.severity, p.text, p.object);
+    }
+    if (const CompileResult* r = play_.result(); r && !r->items.empty()) {
+        ImGui::SeparatorText("From the last compile");
+        for (const LogItem& i : r->items) line(number++, i.severity, text_of(i), i.object);
     }
     if (!editor_.missing().empty()) {
         ImGui::SeparatorText(("Missing files: " + std::to_string(editor_.missing().size())).c_str());
@@ -534,6 +567,173 @@ void Workbench::draw_problems() {
             line(number++, Severity::warning, (m.model ? "Model " : m.has_shader ? "Pictures of shader " : "Texture ") + m.name + ", used " + (m.uses == 1 ? "once" : std::to_string(m.uses) + " times"), m.object);
         }
     }
+}
+
+void Workbench::start_play(Play::Mode mode, bool from_scratch) {
+    if (!editor_.settings.active()) {
+        setup_.open();
+        return;
+    }
+    const Camera& camera = views_.camera();
+    const auto go = [this, mode, from_scratch, eye = camera.position, yaw = camera.yaw] { play_.start(mode, eye, yaw, from_scratch); };
+    // A map without a file can be played too. It is called "untitled" then.
+    if (editor_.modified() && !editor_.path().empty() && !editor_.saving()) editor_.save({}, false, go);
+    else go();
+}
+
+void Workbench::follow_leak(int step) {
+    if (!play_.result() || play_.result()->leak_line.empty()) return;
+    const std::vector<Vec3>& line = play_.result()->leak_line; // from the outside to the thing
+    play_.show_leak = true;
+    const std::size_t last = line.size() - 1;
+    leak_place_ = step > 0 ? std::min(leak_place_ + 1, last) : leak_place_ - std::min<std::size_t>(leak_place_, 1);
+    const Vec3 at = line[last - leak_place_];
+    Camera& camera = views_.camera();
+    if (leak_place_ < last) {
+        const Vec3 way = line[last - leak_place_ - 1] - at;
+        camera.yaw = std::atan2(way.y, way.x) * 57.29577951308232;
+        camera.pitch = std::clamp(std::atan2(way.z, std::hypot(way.x, way.y)) * 57.29577951308232, -80.0, 80.0);
+    }
+    camera.position = at;
+}
+
+void Workbench::draw_play_options() {
+    Settings& s = editor_.settings;
+    const float unit = ImGui::GetFontSize();
+    bool changed = false;
+    const auto label = [&](const char* text, const char* help = "") {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        if (help[0]) tooltip(help);
+        ImGui::SameLine(unit * 8);
+    };
+    label("Quality", "How long the compiler may take for the light and the visibility.");
+    ImGui::SetNextItemWidth(unit * 12);
+    const CompilePreset now = play_.preset();
+    if (ImGui::BeginCombo("##preset", now.name.c_str())) {
+        for (const CompilePreset& p : play_.presets()) {
+            if (ImGui::Selectable(p.name.c_str(), p.name == now.name)) s.preset = p.name, changed = true;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    const auto mine = std::find_if(s.presets.begin(), s.presets.end(), [&](const CompilePreset& p) { return p.name == now.name; });
+    if (ImGui::Button("Copy and change")) {
+        CompilePreset copy = now;
+        const auto all = play_.presets();
+        for (int i = 1; std::any_of(all.begin(), all.end(), [&](const CompilePreset& p) { return p.name == copy.name; }); ++i) copy.name = "My settings " + std::to_string(i);
+        s.preset = copy.name;
+        s.presets.push_back(copy);
+        changed = true;
+    } else if (mine != s.presets.end()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Delete")) {
+            s.presets.erase(mine);
+            s.preset = standard_presets()[0].name;
+            changed = true;
+        } else {
+            for (const auto& [name, help, text] : {std::tuple("Shapes", "Options of the first stage. -meta belongs here.", &mine->bsp), std::tuple("Visibility", "Options of -vis. Empty leaves the stage out.", &mine->vis), std::tuple("Light", "Options of -light. Empty leaves the stage out.", &mine->light)}) {
+                label(name, help);
+                ImGui::SetNextItemWidth(unit * 26);
+                ImGui::InputText((std::string("##") + name).c_str(), text);
+                changed |= ImGui::IsItemDeactivatedAfterEdit();
+            }
+        }
+    }
+    label("Start as", "ET: Legacy joins a team by itself. In the original game you choose there.");
+    ImGui::BeginDisabled(editor_.game() != GameKind::etlegacy);
+    ImGui::SetNextItemWidth(unit * 9);
+    changed |= ImGui::Combo("##team", &s.play.team, "I choose there\0Axis\0Allies\0");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(s.play.team == 0);
+    ImGui::SetNextItemWidth(unit * 9);
+    changed |= ImGui::Combo("##class", &s.play.player_class, "Soldier\0Medic\0Engineer\0Field ops\0Covert ops\0");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    label("Bots", "Omni-bot plays along. It needs waypoints for the map, which the editor will make later.");
+    ImGui::SetNextItemWidth(unit * 9);
+    ImGui::SliderInt("##bots", &s.play.bots, 0, 20);
+    changed |= ImGui::IsItemDeactivatedAfterEdit();
+    label("Window");
+    changed |= ImGui::Checkbox("Full screen", &s.play.full_screen);
+    if (!s.play.full_screen) {
+        int size[2] = {s.play.width, s.play.height};
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(unit * 10);
+        if (ImGui::InputInt2("##size", size)) s.play.width = std::clamp(size[0], 320, 16384), s.play.height = std::clamp(size[1], 240, 16384);
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+    }
+    label("More options", "For the game, such as +set g_gravity 400.");
+    ImGui::SetNextItemWidth(unit * 26);
+    ImGui::InputText("##arguments", &s.play.arguments);
+    changed |= ImGui::IsItemDeactivatedAfterEdit();
+    if (ImGui::TreeNode("The exact commands")) {
+        ImGui::PushTextWrapPos(0);
+        for (const std::string& command : play_.commands()) ImGui::TextUnformatted(command.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::TreePop();
+    }
+    ImGui::TextDisabled("Finished maps go to %s", path_to_utf8(play_.output() / "etmain" / "maps").c_str());
+    if (changed) editor_.save_settings_soon();
+}
+
+void Workbench::draw_compile() {
+    const float unit = ImGui::GetFontSize();
+    for (const auto& [id, name] : {std::pair("play.play", "Play"), std::pair("play.here", "Play here"), std::pair("play.compile", "Compile only")}) {
+        actions_.button(id, name);
+        ImGui::SameLine();
+    }
+    if (play_.busy()) {
+        actions_.button("play.cancel", "Stop");
+        ImGui::SameLine();
+        ImGui::ProgressBar(play_.progress(), {std::max(ImGui::GetContentRegionAvail().x, unit), 0}, play_.step().c_str());
+    } else {
+        if (play_.game_running()) {
+            actions_.button("play.stop_game", "Stop the game");
+            ImGui::SameLine();
+        }
+        if (play_.result() && !play_.result()->leak_line.empty()) {
+            actions_.button("play.leak_next", "Follow the red line");
+            ImGui::SameLine();
+            actions_.button("play.leak", "Leak line");
+            ImGui::SameLine();
+        }
+        ImGui::TextColored(play_.verdict().empty() ? colors::quiet : play_.good() ? colors::good : colors::warning, "%s", play_.verdict().empty() ? (play_.compiler().empty() ? "There is no map compiler yet. Choose q3map2 in File, Game folders." : "Play compiles your map and starts the game in it.") : play_.verdict().c_str());
+    }
+    if (ImGui::CollapsingHeader("Options", play_.log().empty() ? ImGuiTreeNodeFlags_DefaultOpen : 0)) draw_play_options();
+    if (const CompileResult* r = play_.result()) {
+        int number = 0;
+        for (const LogItem& item : r->items) {
+            ImGui::PushID(number++);
+            ImGui::PushStyleColor(ImGuiCol_Text, color_of(item.severity));
+            const std::string text = text_of(item);
+            if (ImGui::Selectable(text.c_str())) {
+                if (item.object != 0) editor_.on_show(item.object);
+                else if (item.point) views_.camera().position = *item.point - views_.camera().forward() * 128;
+            }
+            ImGui::PopStyleColor();
+            if (item.object != 0) tooltip(("Click to go to " + to_text(item.object, editor_.document()) + ".").c_str());
+            ImGui::PopID();
+        }
+    }
+    if (play_.log().empty()) return;
+    if (ImGui::BeginChild("##log", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+        const bool at_end = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - unit;
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(play_.log().size()));
+        while (clip.Step()) {
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const std::string& text = play_.log()[static_cast<std::size_t>(i)];
+                const bool bad = text.find("ERROR") != std::string::npos || text.find("leaked") != std::string::npos;
+                ImGui::PushStyleColor(ImGuiCol_Text, bad ? colors::bad : text.starts_with("WARNING") ? colors::warning : text.starts_with("> ") ? colors::accent : colors::quiet);
+                ImGui::TextUnformatted(text.c_str(), text.c_str() + text.size());
+                ImGui::PopStyleColor();
+            }
+        }
+        if (seen_log_ != play_.version && at_end) ImGui::SetScrollHereY(1);
+        seen_log_ = play_.version;
+    }
+    ImGui::EndChild();
 }
 
 void Workbench::draw_messages() {
@@ -690,9 +890,9 @@ void Workbench::default_layout(ImGuiID dock) {
     for (const char* name : {"Outliner", "History"}) ImGui::DockBuilderDockWindow(name, below);
     ImGui::DockBuilderDockWindow("Map", center);
     ImGui::DockBuilderDockWindow("Inspector", right);
-    for (const char* name : {"Assets", "Problems###Problems", "Messages"}) ImGui::DockBuilderDockWindow(name, bottom);
+    for (const char* name : {"Assets", "Problems###Problems", "Compile", "Messages"}) ImGui::DockBuilderDockWindow(name, bottom);
     ImGui::DockBuilderFinish(dock);
-    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_tools_ = show_outliner_ = show_history_ = true;
+    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_compile_ = show_tools_ = show_outliner_ = show_history_ = true;
     focus_map_ = true;
 }
 
@@ -731,7 +931,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
         }
     }
     ImGui::End();
-    const std::size_t problems = editor_.problems().size() + editor_.missing().size();
+    const std::size_t problems = editor_.problems().size() + editor_.missing().size() + (play_.result() ? play_.result()->items.size() : 0);
     const std::string problems_title = "Problems" + (problems ? " (" + std::to_string(problems) + ")" : std::string()) + "###Problems";
     const auto panel = [&](const char* name, bool& shown, auto draw_it) {
         if (!shown) return;
@@ -743,6 +943,12 @@ void Workbench::draw(double seconds, float seconds_passed) {
     panel("Outliner", show_outliner_, [&] { outliner_.draw(); });
     panel("History", show_history_, [&] { outliner_.draw_history(); });
     panel(problems_title.c_str(), show_problems_, [&] { draw_problems(); });
+    if (play_.busy() != was_playing_) {
+        was_playing_ = play_.busy();
+        if (was_playing_) show_compile_ = true, ImGui::SetWindowFocus("Compile");
+        leak_place_ = 0;
+    }
+    panel("Compile", show_compile_, [&] { draw_compile(); });
     panel("Messages", show_messages_, [&] { draw_messages(); });
     panel("Assets", show_assets_, [&] { browser_.draw(); });
 

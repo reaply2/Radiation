@@ -260,6 +260,10 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     list->AddImage(static_cast<ImTextureID>(pane.target.texture()), corner, end, {0, 1}, {1, 0});
     const float unit = ImGui::GetFontSize();
     list->PushClipRect(corner, end, true);
+    if (leak_line) {
+        const std::vector<Vec3>& line = leak_line();
+        for (std::size_t i = 1; i < line.size(); ++i) draw_map_line(input, list, line[i - 1], line[i], ImGui::GetColorU32(colors::bad), unit * 0.22f);
+    }
     if (!flying_) tools_.draw(input, list);
     list->PopClipRect();
     list->AddText({corner.x + unit * 0.5f, corner.y + unit * 0.4f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), pane.perspective ? to_string(o.mode) : view_name(kind));

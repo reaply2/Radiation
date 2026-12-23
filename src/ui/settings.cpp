@@ -26,11 +26,15 @@ void Settings::remember_map(const std::string& path) {
 }
 
 SettingsFiles write_settings(const Settings& s) {
+    json presets = json::array();
+    for (const CompilePreset& p : s.presets) presets.push_back({{"name", p.name}, {"bsp", p.bsp}, {"vis", p.vis}, {"light", p.light}});
+    const LaunchOptions& l = s.play;
+    const json play{{"full_screen", l.full_screen}, {"width", l.width}, {"height", l.height}, {"team", l.team}, {"class", l.player_class}, {"bots", l.bots}, {"arguments", l.arguments}};
     const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"brightness", s.brightness},
                    {"look_inside", s.look_inside}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"texture", s.texture}, {"floor_texture", s.floor_texture},
-                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}};
+                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}};
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
 }
 
@@ -87,6 +91,22 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("room_height", s.room_height);
     get("block_height", s.block_height);
     get("sides", s.sides);
+    get("preset", s.preset);
+    json presets = json::array(), play = json::object();
+    get("presets", presets);
+    get("play", play);
+    try {
+        for (const json& p : presets) s.presets.push_back({p.at("name"), p.value("bsp", "-meta"), p.value("vis", ""), p.value("light", "")});
+        LaunchOptions& l = s.play;
+        l.full_screen = play.value("full_screen", l.full_screen);
+        l.width = std::clamp(play.value("width", l.width), 320, 16384);
+        l.height = std::clamp(play.value("height", l.height), 240, 16384);
+        l.team = std::clamp(play.value("team", l.team), 0, 2);
+        l.player_class = std::clamp(play.value("class", l.player_class), 0, 4);
+        l.bots = std::clamp(play.value("bots", l.bots), 0, 63);
+        l.arguments = play.value("arguments", l.arguments);
+    } catch (const json::exception&) {
+    }
     s.autosave_minutes = std::clamp(s.autosave_minutes, 0.0, 60.0);
     s.wall = std::clamp(s.wall, 1.0, 256.0);
     s.step = std::clamp(s.step, 1.0, 64.0);

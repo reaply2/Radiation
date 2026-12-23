@@ -125,6 +125,7 @@ Result<ProcessOptions> launch_command(const GameProfile& profile, const std::str
     set("fs_homepath", path_to_utf8(output));
     if (!profile.mod.empty() && !iequals(profile.mod, "etmain")) set("fs_game", profile.mod);
     set("sv_pure", "0"); // a loose map cannot be loaded otherwise
+    set("logfile", "2"); // etconsole.log, for its errors
     set("r_fullscreen", options.full_screen ? "1" : "0");
     if (!options.full_screen) {
         set("r_mode", "-1");

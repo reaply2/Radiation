@@ -35,6 +35,9 @@ struct PaneInput {
     bool flat() const { return view.kind != ViewKind::perspective; }
 };
 
+// Draws a line of the map over a view, also when an end is behind the camera.
+void draw_map_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU32 color, float width);
+
 class Tools {
 public:
     explicit Tools(Editor& editor) : editor_(editor) {}

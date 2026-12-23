@@ -607,3 +607,58 @@ TEST_CASE("Pictures of the asset browser", "[.][assets]") {
     w.app->settle(60);
     w.keep((std::string(folder) + "/assets_models.png").c_str());
 }
+
+TEST_CASE("Compiling from the editor shows holes and copies the map to the game") {
+    Window w;
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    if (play.compiler().empty()) SKIP("q3map2 was not built. See docs/editor.md.");
+    editor.settings.profiles[0].home_path = w.dir / "home";
+    editor.settings.profiles[0].executable.clear();
+    Actions& actions = w.app->workbench().actions();
+    const auto run = [&](const char* action) {
+        actions.run(action);
+        REQUIRE(w.app->settle(120));
+        INFO(play.verdict());
+        std::string log;
+        for (const std::string& line : play.log()) log += line + "\n";
+        INFO(log);
+        REQUIRE(play.result());
+    };
+    editor.new_map();
+    editor.ready_room();
+    w.app->workbench().views().frame_all();
+    run("play.compile");
+    CHECK(play.good());
+    CHECK(std::filesystem::exists(w.dir / "home/etmain/maps/untitled.bsp"));
+    CHECK(play.leak_line().empty());
+    // Nothing changed, so there is nothing to do.
+    run("play.compile");
+    CHECK(play.result()->plan.need == CompileNeed::nothing);
+
+    // Without a roof the light shows the way out.
+    ObjectId roof = 0;
+    double highest = -1e9;
+    for (const Entity& e : editor.document().content().entities) for (const PrimitivePtr& p : e.primitives) {
+        const ObjectId id = p->id;
+        const Aabb box = bounds_of(editor.document(), std::vector<ObjectId>{id});
+        if (box.min.z > highest) highest = box.min.z, roof = id;
+    }
+    editor.select({roof});
+    editor.delete_selection();
+    run("play.compile");
+    CHECK_FALSE(play.good());
+    CHECK(play.leak_line().size() >= 2);
+    w.app->workbench().views().camera().position = {-500, -500, 500};
+    w.app->settle(1);
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/leak.png").c_str());
+    const Vec3 before = w.app->workbench().views().camera().position;
+    actions.run("play.leak_next");
+    CHECK_FALSE(w.app->workbench().views().camera().position == before);
+
+    // Without a game to start, the message says where to choose it.
+    editor.undo();
+    run("play.play");
+    CHECK_FALSE(play.game_running());
+    CHECK(play.verdict().find("Choose it in the game settings") != std::string::npos);
+}

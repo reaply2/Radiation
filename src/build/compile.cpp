@@ -109,7 +109,7 @@ std::vector<ProcessOptions> compile_commands(const CompileRequest& r) {
     };
     // The home folder comes before the game folder, as in the game.
     add("-fs_basepath", r.work_folder);
-    if (std::error_code ec; fs::is_directory(r.profile.home_path, ec)) add("-fs_basepath", r.profile.home_path);
+    add("-fs_basepath", r.profile.home_path);
     add("-fs_basepath", r.profile.base_path);
     if (!r.profile.mod.empty() && !iequals(r.profile.mod, "etmain")) common.insert(common.end(), {"-fs_game", r.profile.mod});
     for (const fs::path& folder : r.profile.extra_folders) add("-fs_pakpath", folder);

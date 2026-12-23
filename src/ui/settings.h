@@ -1,6 +1,8 @@
 #pragma once
 // What the editor remembers between starts. It never blocks the window: the
 // text is made here, and a job writes it.
+#include "build/compile.h"
+#include "build/launch.h"
 #include "core/result.h"
 #include "vfs/profiles.h"
 
@@ -35,6 +37,9 @@ struct Settings {
     std::string texture = "egypt_walls_sd/stucco03", floor_texture = "egypt_floor_sd/floor_c06", ceiling_texture = "egypt_walls_sd/stucco02";
     double wall = 16, step = 16, room_height = 192, block_height = 128;
     int sides = 16;
+    std::string preset = "Quick look";   // for compiling
+    std::vector<CompilePreset> presets;  // the user's own
+    LaunchOptions play;
 
     const GameProfile* active() const;
     void remember_map(const std::string& path);

@@ -212,7 +212,7 @@ void GameSetup::draw_profile(GameProfile& p) {
         else ImGui::TextColored(colors::bad, "%s", status_[index].c_str());
         ImGui::PopTextWrapPos();
     }
-    path_row("Home folder", "Where the game keeps your own files. May be empty.", &GameProfile::home_path, Ask::folder);
+    path_row("Home folder", "Where the game keeps your own files. Play puts the finished map there, in etmain/maps. When empty, it is the folder that the game uses by itself.", &GameProfile::home_path, Ask::folder);
     row("Mod", "The mod whose files are used on top of etmain.");
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##mod", p.mod.empty() ? "none" : p.mod.c_str())) {
@@ -225,8 +225,8 @@ void GameSetup::draw_profile(GameProfile& p) {
         ImGui::EndCombo();
     }
     if (ImGui::TreeNode("Programs and more folders")) {
-        path_row("Game program", "Used from milestone 4 on to start your map.", &GameProfile::executable, Ask::program);
-        path_row("Compiler", "q3map2, used from milestone 4 on.", &GameProfile::compiler, Ask::program);
+        path_row("Game program", "Play starts your map with it.", &GameProfile::executable, Ask::program);
+        path_row("Compiler", "q3map2, which turns your map into one for the game. When empty, the editor uses its own.", &GameProfile::compiler, Ask::program);
         path_row("Omni-bot", "Its folder, used from milestone 6 on.", &GameProfile::omnibot_path, Ask::folder);
         ImGui::TextUnformatted("More asset folders");
         tooltip("Only the editor reads these, after all game folders.");

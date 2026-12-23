@@ -1152,6 +1152,8 @@ Vec3 Tools::place_of(std::uint32_t index) const {
 
 // ---- What is drawn over the map
 
+void draw_map_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU32 color, float width) { draw_line(pane, list, a, b, color, width); }
+
 void Tools::draw_links(const PaneInput& pane, ImDrawList* list) {
     const std::uint64_t state = editor_.document().history().state() * 2 + (editor_.live_active() ? 1 : 0);
     // During a drag the ends of the lines follow by themselves. Only bends need a new look.

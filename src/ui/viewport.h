@@ -37,6 +37,7 @@ public:
     const std::string& hint() const { return hint_; }
     const std::string& place() const { return place_; } // coordinates under the mouse
     Camera& camera() { return camera_; }
+    std::function<const std::vector<Vec3>&()> leak_line; // drawn in red over everything
     const FlatCamera& flat(std::size_t view) const { return panes_[view].flat; } // 1 to 3
     ImVec2 middle() const { return middle_; } // of the 3D view, on the screen
     ImVec2 size() const { return size_; }     // of the 3D view
