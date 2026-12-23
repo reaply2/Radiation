@@ -202,18 +202,21 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
 }
 
 void Scene::rebuild_tree(bool structure) {
-    if (structure) {
-        boxes_.resize(objects_.size());
-        for (std::size_t i = 0; i < objects_.size(); ++i) boxes_[i] = objects_[i].bounds;
-    } else {
-        for (const std::uint32_t i : changes_.updated) boxes_[i] = objects_[i].bounds;
-    }
-    if (structure || ++refits_ > 500) {
+    // A whole new tree costs much more than a few things beside the old one.
+    constexpr std::size_t most_loose = 256;
+    boxes_.resize(objects_.size());
+    for (const std::uint32_t i : changes_.updated) boxes_[i] = objects_[i].bounds;
+    for (const std::uint32_t i : changes_.removed) boxes_[i] = {};
+    const bool few = changes_.updated.size() + bvh_.loose() <= most_loose;
+    if ((structure && !few) || ++refits_ > 500) {
         bvh_.build(boxes_);
         refits_ = 0;
-    } else {
-        bvh_.refit(boxes_);
+        return;
     }
+    if (structure) {
+        for (const std::uint32_t i : changes_.updated) bvh_.add(i);
+    }
+    bvh_.refit(boxes_);
 }
 
 void Scene::update_bounds(SceneObject& object) const {

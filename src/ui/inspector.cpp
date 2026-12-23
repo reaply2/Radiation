@@ -100,11 +100,51 @@ bool Inspector::live_field(const char* name, double& value, float speed, const c
     return changed;
 }
 
+const Primitive* Inspector::primitive(ObjectId id) const {
+    const auto at = editor_.document().locate(id);
+    return at.found() && at.is_primitive() ? editor_.document().content().entities[at.entity].primitives[at.primitive].get() : nullptr;
+}
+
+void Inspector::summarize() {
+    const std::uint64_t state = editor_.document().history().state();
+    const bool same = now_.selection == editor_.selection_version && now_.document == editor_.document_version;
+    if (same && (now_.state == state || editor_.live_active())) return;
+    now_ = {};
+    now_.selection = editor_.selection_version;
+    now_.document = editor_.document_version;
+    now_.state = state;
+    const MapContent& map = editor_.document().content();
+    if (editor_.selection().empty() && editor_.faces().empty()) now_.stats = count_objects(map);
+    now_.entities = editor_.selected_entities();
+    std::vector<bool> used(map.shaders.size());
+    const auto use = [&](ShaderId shader) { used[shader] = true; };
+    for (const FaceRef& f : editor_.faces()) {
+        const Primitive* p = primitive(f.brush);
+        if (!p || !p->brush() || static_cast<std::size_t>(f.side) >= p->brush()->faces.size()) continue;
+        use(p->brush()->faces[static_cast<std::size_t>(f.side)].shader);
+        if (now_.faces.size() < 2) now_.faces.push_back(f);
+    }
+    for (const ObjectId id : primitives_of(map, editor_.document(), editor_.selection())) {
+        if (!now_.first) now_.first = id;
+        const Primitive* p = primitive(id);
+        if (const Patch* patch = p->patch()) use(patch->shader), now_.patches = true;
+        if (const Brush* brush = p->brush()) {
+            for (std::size_t i = 0; i < brush->faces.size(); ++i) {
+                use(brush->faces[i].shader);
+                if (now_.faces.size() < 2) now_.faces.push_back({id, static_cast<int>(i)});
+            }
+        }
+    }
+    for (std::size_t i = 0; i < used.size(); ++i) {
+        if (used[i]) now_.shaders.push_back(static_cast<ShaderId>(i));
+    }
+}
+
 // ---- Nothing selected
 
 void Inspector::draw_map() {
     const MapDocument& doc = editor_.document();
-    const MapStats stats = count_objects(doc.content());
+    const MapStats& stats = now_.stats;
     ImGui::SeparatorText(editor_.title().c_str());
     if (begin_table("##map")) {
         row("Entities", std::to_string(stats.entities));
@@ -265,7 +305,7 @@ void Inspector::draw_entity(ObjectId id) {
     const std::vector<KeyValue> keys = doc.content().entities[at.entity].keys;
     const std::string classname(doc.content().entities[at.entity].classname());
     const EntityClass* known = editor_.catalogue->find(classname);
-    const std::size_t count = editor_.selected_entities().size();
+    const std::size_t count = now_.entities.size();
     ImGui::SeparatorText(at.entity == 0 ? "World settings" : count > 1 ? (std::to_string(count) + " entities").c_str() : classname.c_str());
     if (known && !known->text.empty() && ImGui::TreeNode("What it does")) {
         ImGui::PushTextWrapPos(0);
@@ -342,10 +382,10 @@ void Inspector::draw_entity(ObjectId id) {
 // ---- Surfaces
 
 void Inspector::draw_uv(float side) {
-    const auto faces = editor_.chosen_faces();
-    if (faces.empty()) return;
-    const auto at = editor_.document().locate(faces[0].brush);
-    const Brush& brush = *editor_.document().content().entities[at.entity].primitives[at.primitive]->brush();
+    const std::vector<FaceRef>& faces = now_.faces;
+    const Primitive* p = faces.empty() ? nullptr : primitive(faces[0].brush);
+    if (!p || !p->brush()) return;
+    const Brush& brush = *p->brush();
     const BrushShape shape = build_shape(brush);
     const auto n = static_cast<std::size_t>(faces[0].side);
     if (n >= shape.sides.size() || shape.sides[n].size() < 3) return;
@@ -353,8 +393,8 @@ void Inspector::draw_uv(float side) {
     const Materials::Material& m = materials_[materials_.find("textures/" + name)];
     const auto outline = texture_outline(brush.faces[n], brush.format, shape.sides[n], editor_.texture_size(name));
     std::array<double, 2> low{1e9, 1e9}, high{-1e9, -1e9};
-    for (const auto& p : outline) {
-        for (std::size_t i = 0; i < 2; ++i) low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
+    for (const auto& point : outline) {
+        for (std::size_t i = 0; i < 2; ++i) low[i] = std::min(low[i], point[i]), high[i] = std::max(high[i], point[i]);
     }
     const double span = std::clamp(std::max({high[0] - low[0], high[1] - low[1], 1.0}) * 1.15, 0.1, 64.0);
     const double u0 = (low[0] + high[0]) / 2 - span / 2, v0 = (low[1] + high[1]) / 2 - span / 2;
@@ -366,8 +406,8 @@ void Inspector::draw_uv(float side) {
     list->AddImage(static_cast<ImTextureID>(m.texture), corner, end, {static_cast<float>(u0), static_cast<float>(v0)}, {static_cast<float>(u0 + span), static_cast<float>(v0 + span)}, IM_COL32(255, 255, 255, 170));
     ImVec2 points[64];
     int count = 0;
-    for (const auto& p : outline) {
-        if (count < 64) points[count++] = {corner.x + static_cast<float>((p[0] - u0) / span) * side, corner.y + static_cast<float>((p[1] - v0) / span) * side};
+    for (const auto& point : outline) {
+        if (count < 64) points[count++] = {corner.x + static_cast<float>((point[0] - u0) / span) * side, corner.y + static_cast<float>((point[1] - v0) / span) * side};
     }
     list->PushClipRect(corner, end, true);
     list->AddPolyline(points, count, ImGui::GetColorU32(colors::selected), ImDrawFlags_Closed, 2.5f);
@@ -386,22 +426,10 @@ void Inspector::draw_uv(float side) {
 
 void Inspector::draw_surfaces() {
     const auto& content = editor_.document().content();
-    const auto faces = editor_.chosen_faces();
-    std::vector<ShaderId> shaders;
-    for (const FaceRef& f : faces) {
-        const auto at = editor_.document().locate(f.brush);
-        shaders.push_back(content.entities[at.entity].primitives[at.primitive]->brush()->faces[static_cast<std::size_t>(f.side)].shader);
-    }
-    bool patches = false;
-    if (editor_.faces().empty()) {
-        for (const ObjectId id : primitives_of(content, editor_.document(), editor_.selection())) {
-            const auto at = editor_.document().locate(id);
-            if (const Patch* patch = content.entities[at.entity].primitives[at.primitive]->patch()) shaders.push_back(patch->shader), patches = true;
-        }
-    }
+    const std::vector<FaceRef> faces = now_.faces;
+    const std::vector<ShaderId>& shaders = now_.shaders;
+    const bool patches = now_.patches;
     if (shaders.empty()) return;
-    std::sort(shaders.begin(), shaders.end());
-    shaders.erase(std::unique(shaders.begin(), shaders.end()), shaders.end());
     ImGui::SeparatorText(editor_.faces().empty() ? "Textures" : editor_.faces().size() == 1 ? "This side" : (std::to_string(editor_.faces().size()) + " sides").c_str());
     const float unit = ImGui::GetFontSize(), side = unit * 3;
     for (std::size_t i = 0; i < shaders.size() && i < 8; ++i) {
@@ -478,9 +506,8 @@ void Inspector::draw_surfaces() {
         change_[0] = change_[1] = change_[2] = 0;
         change_[3] = 100;
     }
-    if (faces.size() == 1 && ImGui::Button("Copy")) {
-        const auto at = editor_.document().locate(faces[0].brush);
-        const Brush& brush = *content.entities[at.entity].primitives[at.primitive]->brush();
+    if (faces.size() == 1 && ImGui::Button("Copy") && primitive(faces[0].brush)) {
+        const Brush& brush = *primitive(faces[0].brush)->brush();
         editor_.copied_face = brush.faces[static_cast<std::size_t>(faces[0].side)];
         editor_.copied_format = brush.format;
         editor_.use_texture(content.shaders.name(editor_.copied_face->shader));
@@ -557,24 +584,23 @@ void Inspector::draw_surfaces() {
         }
         tooltip("Curves can be seen from one side only. This is the other one.");
     }
-    if (faces.size() <= 64) draw_uv(std::min(ImGui::GetContentRegionAvail().x, unit * 15));
+    draw_uv(std::min(ImGui::GetContentRegionAvail().x, unit * 15));
 }
 
 void Inspector::draw() {
+    summarize();
     if (editor_.selection().empty()) {
         if (editor_.faces().empty()) draw_map();
         else draw_surfaces();
         return;
     }
     const MapDocument& doc = editor_.document();
-    const std::vector<ObjectId> entities = editor_.selected_entities();
+    const std::vector<ObjectId> entities = now_.entities;
     if (editor_.selection().size() == 1) ImGui::SeparatorText(to_text(editor_.selection()[0], doc).c_str());
     else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
     draw_placement();
-    const auto primitives = primitives_of(doc.content(), doc, editor_.selection());
-    if (!primitives.empty()) {
-        const auto at = doc.locate(primitives[0]);
-        const Primitive& first = *doc.content().entities[at.entity].primitives[at.primitive];
+    if (const Primitive* one = primitive(now_.first)) {
+        const Primitive& first = *one;
         if (const auto* raw = std::get_if<RawBlock>(&first.data)) ImGui::TextWrapped("This block is kept as it is: %s", raw->reason.c_str());
         if (const Brush* brush = first.brush(); brush && !brush->faces.empty()) {
             bool detail = (brush->faces[0].flags[0] & contents_detail) != 0;

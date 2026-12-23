@@ -406,6 +406,7 @@ void Editor::sync() {
 }
 
 void Editor::scene_changed(const Scene::Changes& changes) {
+    ++scene_version_;
     // Loading a model reports a change of its own later, so keep these first.
     const Scene::Changes copy = changes;
     if (on_scene) on_scene(copy);
@@ -422,7 +423,13 @@ void Editor::select(std::vector<ObjectId> objects) {
     ++selection_version;
 }
 
-bool Editor::selected(ObjectId object) const { return std::find(selection_.begin(), selection_.end(), object) != selection_.end(); }
+bool Editor::selected(ObjectId object) const {
+    if (selected_version_ != selection_version) {
+        selected_version_ = selection_version;
+        selected_ = {selection_.begin(), selection_.end()};
+    }
+    return selected_.contains(object);
+}
 
 void Editor::toggle(ObjectId object) {
     if (const auto it = std::find(selection_.begin(), selection_.end(), object); it != selection_.end()) selection_.erase(it);
@@ -432,6 +439,7 @@ void Editor::toggle(ObjectId object) {
 }
 
 Aabb Editor::selection_bounds() const {
+    if (box_selection_ == selection_version && box_scene_ == scene_version_) return selected_box_;
     Aabb box;
     for (const ObjectId id : selection_) {
         if (const auto slot = scene_.find(id)) {
@@ -442,6 +450,9 @@ Aabb Editor::selection_bounds() const {
             }
         }
     }
+    selected_box_ = box;
+    box_selection_ = selection_version;
+    box_scene_ = scene_version_;
     return box;
 }
 

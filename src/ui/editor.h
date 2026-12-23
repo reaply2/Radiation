@@ -231,6 +231,11 @@ private:
     std::filesystem::path path_;
     std::optional<FileStamp> stamp_;
     std::vector<ObjectId> selection_;
+    // Made when somebody asks, because a selection can hold the whole map.
+    mutable std::unordered_set<ObjectId> selected_;
+    mutable Aabb selected_box_;
+    mutable std::uint64_t selected_version_ = UINT64_MAX, box_selection_ = UINT64_MAX, box_scene_ = UINT64_MAX;
+    std::uint64_t scene_version_ = 0;
     std::unordered_set<std::string> requested_models_;
     std::vector<Diagnostic> parse_problems_;
     std::vector<Problem> problems_;

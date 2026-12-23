@@ -97,7 +97,7 @@ TEST_CASE("The tree finds the same boxes as a plain search", "[bvh]") {
     boxes[17] = {};
     Bvh tree;
     tree.build(boxes);
-    for (int round = 0; round < 2; ++round) {
+    for (int round = 0; round < 3; ++round) {
         for (int i = 0; i < 100; ++i) {
             const Ray ray{{number(5000), number(5000), number(2000)}, normalized({number(100) + 0.5, number(100), number(100)})};
             std::vector<std::uint32_t> found, expected;
@@ -121,6 +121,15 @@ TEST_CASE("The tree finds the same boxes as a plain search", "[bvh]") {
         }
         for (Aabb& box : boxes) {
             if (!box.empty()) box = {box.min + Vec3{50, 0, 9}, box.max + Vec3{70, 0, 9}};
+        }
+        // New things stand beside the tree, and one that was empty comes back.
+        boxes[17] = {{0, 0, 0}, {64, 64, 64}};
+        tree.add(17);
+        tree.add(17);
+        for (int i = 0; i < 20; ++i) {
+            tree.add(static_cast<std::uint32_t>(boxes.size()));
+            const Vec3 at{number(4000), number(4000), number(1000)};
+            boxes.push_back({at, at + Vec3{70, 80, 90}});
         }
         tree.refit(boxes);
     }

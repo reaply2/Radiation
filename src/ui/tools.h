@@ -154,7 +154,7 @@ private:
 
     // Lines between entities that start each other, and spline paths.
     std::vector<EntityLink> links_;
-    std::uint64_t links_version_ = UINT64_MAX;
+    std::uint64_t links_version_ = UINT64_MAX, links_document_ = UINT64_MAX;
 };
 
 } // namespace spline

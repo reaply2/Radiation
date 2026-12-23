@@ -22,8 +22,12 @@ double hit_box(const Ray& ray, const Aabb& box) {
 void Bvh::build(std::span<const Aabb> boxes) {
     nodes_.clear();
     items_.clear();
+    loose_.clear();
+    known_.assign(boxes.size(), 0);
     for (std::uint32_t i = 0; i < boxes.size(); ++i) {
-        if (!boxes[i].empty()) items_.push_back(i);
+        if (boxes[i].empty()) continue;
+        items_.push_back(i);
+        known_[i] = 1;
     }
     if (items_.empty()) return;
     nodes_.reserve(items_.size());
@@ -60,7 +64,15 @@ void Bvh::split(std::uint32_t index, std::uint32_t first, std::uint32_t count, s
     split(child + 1, first + half, count - half, boxes);
 }
 
+void Bvh::add(std::uint32_t item) {
+    if (item >= known_.size()) known_.resize(item + 1, 0);
+    if (known_[item]) return;
+    known_[item] = 1;
+    loose_.push_back({item, {}});
+}
+
 void Bvh::refit(std::span<const Aabb> boxes) {
+    for (Loose& l : loose_) l.box = boxes[l.item];
     // Children always come after their parent.
     for (std::size_t n = nodes_.size(); n-- > 0;) {
         Node& node = nodes_[n];
@@ -75,6 +87,15 @@ void Bvh::refit(std::span<const Aabb> boxes) {
 }
 
 void Bvh::visible(const Frustum& frustum, std::vector<std::uint32_t>& out) const {
+    for (const Loose& l : loose_) {
+        bool outside = l.box.empty();
+        for (int i = 0; i < frustum.count && !outside; ++i) {
+            const Plane& plane = frustum.planes[static_cast<std::size_t>(i)];
+            const Vec3 n = plane.normal;
+            outside = plane.distance_to({n.x > 0 ? l.box.min.x : l.box.max.x, n.y > 0 ? l.box.min.y : l.box.max.y, n.z > 0 ? l.box.min.z : l.box.max.z}) > 0;
+        }
+        if (!outside) out.push_back(l.item);
+    }
     if (nodes_.empty()) return;
     // The second number has a bit for each plane that still needs a test.
     std::array<std::pair<std::uint32_t, unsigned>, 64> stack;

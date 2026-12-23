@@ -27,6 +27,10 @@ public:
     // Follows moved boxes without a new tree. Call build() again now and then,
     // because the tree gets worse the more things move.
     void refit(std::span<const Aabb> boxes);
+    // Puts a new item beside the tree, where it is found by a plain search.
+    // For a few new things at a time. Call refit() after it.
+    void add(std::uint32_t item);
+    std::size_t loose() const { return loose_.size(); }
 
     // Adds the numbers of all boxes that may be visible.
     void visible(const Frustum& frustum, std::vector<std::uint32_t>& out) const;
@@ -45,12 +49,23 @@ private:
 
     std::vector<Node> nodes_;
     std::vector<std::uint32_t> items_;
+    struct Loose {
+        std::uint32_t item = 0;
+        Aabb box;
+    };
+    std::vector<Loose> loose_;
+    std::vector<std::uint8_t> known_; // by item: in the tree or loose
 };
 
 template <class Test>
 void Bvh::cast(const Ray& ray, const Test& test) const {
-    if (nodes_.empty()) return;
     double nearest = Aabb::inf;
+    for (const Loose& l : loose_) {
+        if (hit_box(ray, l.box) < 0) continue;
+        const double hit = test(l.item, nearest);
+        if (hit >= 0 && hit < nearest) nearest = hit;
+    }
+    if (nodes_.empty()) return;
     std::array<std::pair<double, std::uint32_t>, 64> stack;
     std::size_t depth = 0;
     if (const double d = hit_box(ray, nodes_[0].box); d >= 0) stack[depth++] = {d, 0};

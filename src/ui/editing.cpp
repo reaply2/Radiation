@@ -139,10 +139,11 @@ std::vector<ObjectId> Editor::touching(const Aabb& box) const {
 
 std::vector<ObjectId> Editor::selected_entities() const {
     std::vector<ObjectId> out;
+    std::unordered_set<ObjectId> seen;
     for (const ObjectId id : selection_) {
         const ObjectId entity = whole(id);
         const auto at = document_->locate(entity);
-        if (at.found() && !at.is_primitive() && std::find(out.begin(), out.end(), entity) == out.end()) out.push_back(entity);
+        if (at.found() && !at.is_primitive() && seen.insert(entity).second) out.push_back(entity);
     }
     return out;
 }

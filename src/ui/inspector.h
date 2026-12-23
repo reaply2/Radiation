@@ -18,6 +18,8 @@ public:
 
 private:
     void draw_map();
+    // Of a brush, a patch or an unknown block. Null when it is gone.
+    const Primitive* primitive(ObjectId id) const;
     void draw_placement();
     void draw_entity(ObjectId id);
     void draw_key(const EntityClass* known, const std::string& key, const std::string& value);
@@ -36,6 +38,20 @@ private:
     bool shifting_ = false;
     ImVec2 drag_start_;
     std::string opened_key_;
+
+    // What the panel says about the selection. Looking at every side of a
+    // large selection takes too long to do it for each picture.
+    struct Summary {
+        std::uint64_t selection = UINT64_MAX, document = UINT64_MAX, state = UINT64_MAX;
+        std::vector<ObjectId> entities;
+        std::vector<ShaderId> shaders;
+        std::vector<FaceRef> faces; // the first two are enough
+        ObjectId first = 0;         // brush or patch
+        bool patches = false;
+        MapStats stats;
+    };
+    void summarize();
+    Summary now_;
 };
 
 } // namespace spline

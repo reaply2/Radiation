@@ -1122,8 +1122,11 @@ Vec3 Tools::place_of(std::uint32_t index) const {
 // ---- What is drawn over the map
 
 void Tools::draw_links(const PaneInput& pane, ImDrawList* list) {
-    if (links_version_ != editor_.selection_version) {
-        links_version_ = editor_.selection_version;
+    const std::uint64_t state = editor_.document().history().state() * 2 + (editor_.live_active() ? 1 : 0);
+    // During a drag the ends of the lines follow by themselves. Only bends need a new look.
+    if (links_version_ != state || links_document_ != editor_.document_version || (editor_.live_active() && links_.size() < 1000)) {
+        links_version_ = state;
+        links_document_ = editor_.document_version;
         links_ = find_links(editor_.document().content());
     }
     const bool many = links_.size() > 400;
@@ -1131,6 +1134,7 @@ void Tools::draw_links(const PaneInput& pane, ImDrawList* list) {
     for (const EntityLink& link : links_) {
         const bool mine = editor_.selected(link.from) || editor_.selected(link.to);
         if (!mine && (many || !editor_.settings.entities)) continue;
+        if (std::max(link.from_entity, link.to_entity) >= editor_.document().content().entities.size()) continue;
         const Vec3 from = place_of(link.from_entity), to = place_of(link.to_entity);
         const ImVec4 base = link.kind == EntityLink::Kind::path ? ImVec4{0.95f, 0.8f, 0.3f, 1} : link.kind == EntityLink::Kind::control ? ImVec4{0.95f, 0.8f, 0.3f, 0.45f} : ImVec4{0.4f, 0.85f, 0.9f, 1};
         const ImU32 color = ImGui::GetColorU32({base.x, base.y, base.z, base.w * (mine ? 1.0f : 0.5f)});

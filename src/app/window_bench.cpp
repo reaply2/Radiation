@@ -4,6 +4,7 @@
 #include "core/build_info.h"
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "map/building.h"
 #include "map/generate.h"
 
 #include <SDL3/SDL.h>
@@ -151,6 +152,38 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
         {"window_fly_l_four", "The same with four views", 0, 600, fly("textured", true)},
         {"window_drag_1_l", "Drag one brush in map L, with the new frame", 16, 300, drag(1)},
         {"window_drag_1000_l", "Drag 1,000 brushes in map L, with the new frame", 16, 200, drag(1000)},
+        {"window_draw_room_l", "Draw a new room in map L with the mouse, one frame", 16, 200,
+         [&]() -> std::function<double()> {
+             ready();
+             app.workbench().views().frame_all();
+             auto step = std::make_shared<int>(0);
+             return [&editor, frame, step] {
+                 const double start = now_ms();
+                 const double size = 256 + (*step)++ % 8 * 8;
+                 editor.live("Add room", [&](MapEdit& e) -> Status {
+                     const auto made = add_shape(editor.document(), e, {.kind = ShapeKind::room, .box = {{0, 0, 2048}, {size, size, 2240}}}, {"test/a", "test/b", "test/c"});
+                     return made ? Status() : Status(made.error());
+                 });
+                 frame();
+                 const double time = now_ms() - start;
+                 if (*step == 200) editor.cancel_live();
+                 return time;
+             };
+         }},
+        {"window_all_l", "One frame while everything in map L is selected", 16, 100,
+         [&]() -> std::function<double()> {
+             editor.cancel_live();
+             ready();
+             editor.select_all();
+             frame();
+             auto step = std::make_shared<int>(0);
+             return [&app, frame, step] {
+                 app.workbench().views().camera().yaw += (*step)++ % 2 ? 1 : -1;
+                 const double start = now_ms();
+                 frame();
+                 return now_ms() - start;
+             };
+         }},
         // One percent of a core is 10 ms in each second.
         {"window_idle_1s", "Processor time used in one idle second, from 5 seconds each", 10, 6,
          [&]() -> std::function<double()> {
