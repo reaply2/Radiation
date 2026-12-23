@@ -4,7 +4,7 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
-- **Build:** debug, release and address sanitizer presets build without warnings, and all 162 tests pass in each. Sixteen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
+- **Build:** debug, release and address sanitizer presets build without warnings, and the 162 tests pass in each. The one that needs the scripts of the real game was only run in debug. Sixteen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
 - **Building** (see [editor.md](editor.md)): room, block, ramp, stairs, cylinder, cone, arch, curves, doors and windows, cut, hollow, cut out, join, corners and edges, rotate, mirror, painting, texture fit and shift with texture lock, typed sizes, copy and paste, groups. All of it is on visible buttons, in menus and in the command palette.
 - **Entities:** spawn points, lights, models, sounds and all 234 classes from the source of both games, with their settings explained. Links and paths are drawn, and a path can be played.
 - **Around it:** inspector, outliner with layers and sets, hide and lock, history, problem list with safe fixes, autosave and recovery, changeable shortcuts with a NetRadiant choice.
