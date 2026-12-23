@@ -1,15 +1,43 @@
 #include "map/check.h"
 
+#include "core/platform.h"
 #include "map/brush_geometry.h"
+#include "map/shapes.h"
 
+#include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace spline {
+namespace {
 
-std::vector<Diagnostic> check_map(const MapContent& map, const MapLimits& limits) {
-    std::vector<Diagnostic> out;
-    const auto add = [&](Severity severity, ObjectId id, std::string message) {
-        if (out.size() < 10000) out.push_back({severity, std::move(message), 0, id});
+// The same solid twice flickers in the game and helps nobody.
+std::string solid_key(const Brush& brush) {
+    std::vector<std::array<long long, 4>> planes;
+    for (const Face& face : brush.faces) {
+        const Plane p = face.plane();
+        planes.push_back({std::llround(p.normal.x * 1e4), std::llround(p.normal.y * 1e4), std::llround(p.normal.z * 1e4), std::llround(p.dist * 100)});
+    }
+    std::sort(planes.begin(), planes.end());
+    return std::string(reinterpret_cast<const char*>(planes.data()), planes.size() * sizeof planes[0]);
+}
+
+} // namespace
+
+const char* to_string(Fix fix) {
+    switch (fix) {
+    case Fix::none: return "";
+    case Fix::remove_object: return "Remove it";
+    case Fix::remove_unused_sides: return "Remove those sides";
+    case Fix::remove_target: return "Clear the target";
+    }
+    return "";
+}
+
+std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits, const Catalogue* catalogue, GameKind game) {
+    std::vector<MapProblem> out;
+    const auto add = [&](Severity severity, ObjectId id, std::string message, Fix fix = Fix::none) {
+        if (out.size() < 10000) out.push_back({{severity, std::move(message), 0, id}, fix});
     };
     if (map.entities.empty() || map.entities[0].classname() != "worldspawn") {
         add(Severity::error, map.entities.empty() ? 0 : map.entities[0].id, "The first entity must be the worldspawn.");
@@ -24,28 +52,69 @@ std::vector<Diagnostic> check_map(const MapContent& map, const MapLimits& limits
     limit(stats.brush_models, limits.brush_models, "brush models");
     limit(stats.entities, limits.entities, "entities");
 
-    std::unordered_set<std::string_view> names;
+    std::unordered_set<std::string> names;
+    bool axis = false, allies = false;
     for (const Entity& entity : map.entities) {
-        if (const std::string* name = entity.find("targetname")) names.insert(*name);
+        // G_Find compares without looking at capitals.
+        if (const std::string* name = entity.find("targetname")) names.insert(ascii_lower(*name));
+        // SelectRandomTeamSpawnPoint in g_team.c
+        axis |= iequals(entity.classname(), "team_CTF_redspawn");
+        allies |= iequals(entity.classname(), "team_CTF_bluespawn");
     }
-    for (const Entity& entity : map.entities) {
-        if (entity.classname().empty()) add(Severity::error, entity.id, "This entity has no class name.");
-        if (const std::string* target = entity.find("target"); target && !names.contains(*target)) {
-            add(Severity::warning, entity.id, "The target \"" + *target + "\" does not exist.");
+    if (catalogue && stats.brushes > 0 && !(axis && allies)) {
+        add(Severity::warning, 0, std::string("There is no spawn point for ") + (axis ? "the Allies" : allies ? "the Axis" : "either team") + ". Place one with the buttons on the left.");
+    }
+    std::unordered_map<std::string, ObjectId> solids;
+    for (std::size_t e = 0; e < map.entities.size(); ++e) {
+        const Entity& entity = map.entities[e];
+        const std::string name(entity.classname());
+        if (name.empty()) add(Severity::error, entity.id, "This entity has no class name.");
+        const EntityClass* known = catalogue && !name.empty() ? catalogue->find(name) : nullptr;
+        if (catalogue && !catalogue->empty() && !name.empty()) {
+            if (!known) add(Severity::warning, entity.id, "The games have no entity called " + name + ". They ignore it.");
+            else if (!known->in(game)) add(Severity::warning, entity.id, name + " does not exist in " + (game == GameKind::et260b ? "the original game" : "ET: Legacy") + ".");
+        }
+        // A brush entity without brushes has no model, and func_group is only for editors.
+        if (e > 0 && entity.primitives.empty() && (name == "func_group" || (known && known->brush && !entity.find("model") && !entity.find("origin")))) {
+            add(Severity::warning, entity.id, "This " + name + " has no brushes.", Fix::remove_object);
+        }
+        if (const std::string* target = entity.find("target"); target && !target->empty() && !names.contains(ascii_lower(*target))) {
+            add(Severity::warning, entity.id, "The target \"" + *target + "\" does not exist.", Fix::remove_target);
         }
         for (const PrimitivePtr& p : entity.primitives) {
             const Brush* brush = p->brush();
             if (!brush) continue;
-            switch (build_shape(*brush).problem) {
+            const BrushShape shape = build_shape(*brush);
+            switch (shape.problem) {
             case BrushProblem::none: break;
-            case BrushProblem::bad_plane: add(Severity::error, p->id, "A side of this brush has all three points on one line."); break;
-            case BrushProblem::open: add(Severity::error, p->id, "The sides of this brush do not close."); break;
-            case BrushProblem::empty: add(Severity::error, p->id, "This brush has no volume."); break;
-            case BrushProblem::unused_side: add(Severity::warning, p->id, "This brush has a side that touches nothing."); break;
+            case BrushProblem::bad_plane: add(Severity::error, p->id, "A side of this brush has all three points on one line.", Fix::remove_object); break;
+            case BrushProblem::open: add(Severity::error, p->id, "The sides of this brush do not close.", Fix::remove_object); break;
+            case BrushProblem::empty: add(Severity::error, p->id, "This brush has no volume.", Fix::remove_object); break;
+            case BrushProblem::unused_side: add(Severity::warning, p->id, "This brush has a side that touches nothing.", Fix::remove_unused_sides); break;
             }
+            if (!shape.usable()) continue;
+            const Vec3 size = shape.bounds.size();
+            if (std::max({size.x, size.y, size.z}) < 1) add(Severity::warning, p->id, "This brush is smaller than one unit. The compiler may drop it.", Fix::remove_object);
+            const auto [it, fresh] = solids.emplace(solid_key(*brush), p->id);
+            if (!fresh) add(Severity::warning, p->id, "Another brush has exactly the same shape and place.", Fix::remove_object);
         }
     }
     return out;
+}
+
+Status apply_fix(MapEdit& edit, ObjectId object, Fix fix) {
+    switch (fix) {
+    case Fix::none: return {};
+    case Fix::remove_object: return edit.remove(std::span(&object, 1));
+    case Fix::remove_target: return edit.remove_key(object, "target");
+    case Fix::remove_unused_sides:
+        return edit.change(std::span(&object, 1), [](Primitive& p) -> Status {
+            auto* brush = std::get_if<Brush>(&p.data);
+            if (!brush || !remove_unused_sides(*brush)) return Error{ErrorCode::invalid_argument, "nothing would be left of this brush.", "", "Delete it instead."};
+            return {};
+        });
+    }
+    return {};
 }
 
 } // namespace spline

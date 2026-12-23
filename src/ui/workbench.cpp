@@ -17,28 +17,33 @@ namespace {
 
 ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors::bad : severity == Severity::warning ? colors::warning : colors::quiet; }
 
-void row(const char* name, const std::string& value) {
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    ImGui::TextDisabled("%s", name);
-    ImGui::TableNextColumn();
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted(value.c_str());
-    ImGui::PopTextWrapPos();
-}
-
-std::string size_text(const Aabb& box) {
-    const Vec3 s = box.size();
-    char text[96];
-    std::snprintf(text, sizeof text, "%.6g x %.6g x %.6g", s.x, s.y, s.z);
-    return text;
-}
-
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor) {
     add_actions();
+    if (editor_.settings.key_preset == "NetRadiant") actions_.use_preset(netradiant_keys());
+    // The layout of an older version has no place for the tools.
+    if (!editor_.settings.layout.empty() && editor_.settings.layout.find("[Window][Tools]") == std::string::npos) reset_layout_ = true;
+    views_.on_menu = [this] { open_menu_ = true; };
+    editor_.texture_size = [&materials](const std::string& name) {
+        const Materials::Material& m = materials[materials.find("textures/" + name)];
+        return TextureSize{static_cast<double>(m.width), static_cast<double>(m.height)};
+    };
+    inspector_.show_models = [this] {
+        show_assets_ = true;
+        browser_.set_kind(AssetKind::model);
+        ImGui::SetWindowFocus("Assets");
+    };
+    views_.tools().draw_texture = [this](const std::string& name, float side) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##texture", {side, side});
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        const auto* picture = browser_.thumbnails().get(normalize_asset_name("textures/" + name));
+        if (picture && picture->texture) list->AddImage(static_cast<ImTextureID>(picture->texture), at, {at.x + side, at.y + side});
+        else list->AddRectFilled(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+        list->AddRect(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGui::IsItemHovered() ? colors::accent : colors::quiet));
+    };
     actions_.set_changed_keys(editor_.settings.shortcuts);
     editor_.on_show = [this](ObjectId id) { views_.show(id); };
     editor_.on_conflict = [this](fs::path path, std::function<void()> then) {
@@ -68,7 +73,53 @@ void Workbench::add_actions() {
 
     actions_.add({"edit.undo", "Undo", "", ImGuiMod_Ctrl | ImGuiKey_Z, 0, [this] { editor_.undo(); }, [this] { return editor_.document().history().can_undo(); }, {}});
     actions_.add({"edit.redo", "Redo", "", ImGuiMod_Ctrl | ImGuiKey_Y, 0, [this] { editor_.redo(); }, [this] { return editor_.document().history().can_redo(); }, {}});
-    actions_.add({"edit.deselect", "Deselect", "", ImGuiKey_Escape, 0, [this] { editor_.select({}); }, [this] { return !editor_.selection().empty(); }, {}});
+    const auto some = [this] { return !editor_.selection().empty(); };
+    const auto brushes = [this] { return editor_.has_brushes(); };
+    const auto change = [&](const char* id, const char* name, const char* help, ImGuiKeyChord keys, std::function<void()> run, std::function<bool()> enabled, bool map_only = false) { actions_.add({id, name, help, keys, 0, std::move(run), std::move(enabled), {}, map_only}); };
+    change("edit.deselect", "Cancel or deselect", "Stops the running drag, then the tool, then the selection.", ImGuiKey_Escape, [this] { views_.tools().cancel(); }, {});
+    change("edit.confirm", "Finish the cut or path", "", ImGuiKey_Enter, [this] { views_.tools().confirm(); }, [this] { return views_.tools().waiting(); }, true);
+    change("edit.cut", "Cut", "", ImGuiMod_Ctrl | ImGuiKey_X, [this] { ImGui::SetClipboardText(editor_.copy().c_str()); editor_.delete_selection(); }, some);
+    change("edit.copy", "Copy", "As map text, which NetRadiant can paste too.", ImGuiMod_Ctrl | ImGuiKey_C, [this] { ImGui::SetClipboardText(editor_.copy().c_str()); }, some);
+    change("edit.paste", "Paste", "At the mouse after a right click, or else in the same place.", ImGuiMod_Ctrl | ImGuiKey_V, [this] {
+        const char* text = ImGui::GetClipboardText();
+        editor_.paste(text ? text : "", {});
+    }, {});
+    change("edit.duplicate", "Duplicate", "Shift+drag in the map does the same.", ImGuiMod_Ctrl | ImGuiKey_D, [this] { editor_.duplicate({editor_.settings.grid_size, editor_.settings.grid_size, 0}); }, some);
+    change("edit.delete", "Delete", "", ImGuiKey_Delete, [this] { editor_.delete_selection(); }, some);
+    change("edit.select_all", "Select all", "", ImGuiMod_Ctrl | ImGuiKey_A, [this] { editor_.select_all(); }, {});
+    change("edit.invert", "Invert selection", "", ImGuiMod_Ctrl | ImGuiKey_I, [this] { editor_.select_inverse(); }, {});
+    change("edit.same_texture", "Select everything with the same texture", "", 0, [this] { editor_.select_same_texture(); }, [this] { return !editor_.selection().empty() || !editor_.faces().empty(); });
+    const std::tuple<const char*, const char*, ImGuiKey, Vec3> steps[] = {{"edit.left", "Move left", ImGuiKey_LeftArrow, {-1, 0, 0}}, {"edit.right", "Move right", ImGuiKey_RightArrow, {1, 0, 0}}, {"edit.up", "Move away", ImGuiKey_UpArrow, {0, 1, 0}},
+                                                                          {"edit.down", "Move closer", ImGuiKey_DownArrow, {0, -1, 0}}, {"edit.raise", "Move up", ImGuiKey_PageUp, {0, 0, 1}}, {"edit.lower", "Move down", ImGuiKey_PageDown, {0, 0, -1}}};
+    for (const auto& [id, name, k, way] : steps) change(id, name, "One step of the grid, as seen from above and from where you look.", k, [this, way] { editor_.nudge(views_.seen_from_camera(way) * editor_.settings.grid_size); }, some, true);
+    change("edit.turn_left", "Turn left", "A quarter turn, seen from above.", 0, [this] { editor_.turn({0, 0, 1}, 90); }, some);
+    change("edit.turn_right", "Turn right", "A quarter turn, seen from above.", 0, [this] { editor_.turn({0, 0, 1}, -90); }, some);
+    change("edit.mirror_x", "Mirror X", "", 0, [this] { editor_.flip(0); }, some);
+    change("edit.mirror_y", "Mirror Y", "", 0, [this] { editor_.flip(1); }, some);
+    change("edit.mirror_z", "Mirror Z", "", 0, [this] { editor_.flip(2); }, some);
+    change("edit.snap", "Put on grid", "Moves all corners to the nearest grid points.", 0, [this] { editor_.snap_to_grid(); }, brushes);
+    change("edit.hollow", "Hollow", "Turns a solid brush into a room with walls.", 0, [this] { editor_.hollow(); }, brushes);
+    change("edit.carve", "Cut out", "Removes the shape of the selected brushes from everything that they touch.", 0, [this] { editor_.carve(); }, brushes);
+    change("edit.join", "Join", "Makes one brush of several, if the result has no dents.", 0, [this] { editor_.join(); }, brushes);
+    change("edit.group", "Group", "One click then selects all of it.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
+    change("edit.ungroup", "Ungroup", "", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G, [this] { editor_.ungroup(); }, some);
+    change("edit.detail", "Make detail", "For small things that do not close a room.", 0, [this] { editor_.set_detail(true); }, brushes);
+    change("edit.structural", "Make structural", "For the walls that close the map.", 0, [this] { editor_.set_detail(false); }, brushes);
+    change("edit.connect", "Connect", "The first of two selected entities will trigger the second.", ImGuiMod_Ctrl | ImGuiKey_K, [this] { editor_.connect_selection(); }, some);
+    change("edit.fit", "Fit texture", "Once on every selected side.", 0, [this] {
+        editor_.edit_faces("Fit texture", [](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize size) { fit_texture(f, format, p, size, 1, 1); }, [](Patch& p, TextureSize) { fit_texture(p, 1, 1); });
+    }, [this] { return !editor_.selection().empty() || !editor_.faces().empty(); });
+    change("edit.apply_texture", "Use current texture on selection", "", 0, [this] { editor_.apply_texture(editor_.settings.texture); }, [this] { return !editor_.selection().empty() || !editor_.faces().empty(); });
+    change("edit.hide", "Hide", "Only in the editor. The game still has it.", ImGuiMod_Ctrl | ImGuiKey_H, [this] { editor_.hide_selection(); }, some);
+    change("edit.hide_others", "Hide everything else", "", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_H, [this] { editor_.hide_others(); }, some);
+    change("edit.show_all", "Show everything", "", ImGuiMod_Shift | ImGuiKey_H, [this] { editor_.show_all(); }, [this] { return editor_.anything_hidden(); });
+    change("build.ready_room", "Ready room", "A closed room with light and a spawn point for each team.", 0, [this] { editor_.ready_room(); views_.frame_all(); }, {});
+    for (const ToolInfo& t : all_tools()) actions_.add({t.id, t.name, t.help, t.keys, 0, [this, tool = t.tool] { views_.tools().choose(tool); }, {}, [this, tool = t.tool] { return views_.tools().tool() == tool; }, true});
+    change("place.allies", "Allied spawn", "Where Allied players start.", 0, [this] { place_entity("team_CTF_bluespawn"); }, {});
+    change("place.axis", "Axis spawn", "Where Axis players start.", 0, [this] { place_entity("team_CTF_redspawn"); }, {});
+    change("place.light", "Light", "", 0, [this] { place_entity("light"); }, {});
+    change("place.model", "Model", "Furniture, trees, vehicles and more, from Assets.", 0, [this] { place_entity("misc_model"); }, {});
+    change("place.sound", "Sound", "", 0, [this] { place_entity("target_speaker"); }, {});
     actions_.add({"edit.preferences", "Preferences...", "", ImGuiMod_Ctrl | ImGuiKey_Comma, 0, [this] { show_preferences_ = true; }, {}, {}});
     actions_.add({"edit.shortcuts", "Keyboard shortcuts...", "", 0, 0, [this] { show_shortcuts_ = true; }, {}, {}});
     actions_.add({"edit.palette", "Command palette...", "Finds every command by its name.", ImGuiMod_Ctrl | ImGuiKey_P, 0, [this] { actions_.open_palette(); }, {}, {}});
@@ -85,6 +136,7 @@ void Workbench::add_actions() {
     option("view.grid", "Grid", "", &Settings::grid, ImGuiKey_G);
     option("view.edges", "Edges on surfaces", "", &Settings::edges, 0);
     option("view.tools", "Tool surfaces", "Caulk, clip and other surfaces that the game does not draw.", &Settings::tool_surfaces, ImGuiKey_T);
+    option("view.inside", "Look into rooms", "Caulk shows only as lines, so that you see into rooms from outside.", &Settings::look_inside, ImGuiKey_I);
     option("view.entities", "Models and entity boxes", "", &Settings::entities, 0);
     option("view.animate", "Moving textures", "Shows textures that scroll or turn. The window then draws all the time.", &Settings::animate, 0);
     actions_.add({"view.frame", "Look at selection", "Without a selection it shows the whole map.", ImGuiKey_F, 0, [this] { views_.frame_selection(); }, {}, {}});
@@ -92,6 +144,14 @@ void Workbench::add_actions() {
     actions_.add({"view.grid_smaller", "Smaller grid", "", ImGuiKey_LeftBracket, 0, [this] { editor_.settings.grid_size = std::max(editor_.settings.grid_size / 2, 0.125); editor_.save_settings_soon(); }, {}, {}});
     actions_.add({"view.grid_larger", "Larger grid", "", ImGuiKey_RightBracket, 0, [this] { editor_.settings.grid_size = std::min(editor_.settings.grid_size * 2, 1024.0); editor_.save_settings_soon(); }, {}, {}});
 
+    for (const int size : {1, 2, 4, 8, 16, 32, 64, 128, 256}) {
+        const std::string text = std::to_string(size);
+        actions_.add({"view.grid_" + text, "Grid " + text, "", 0, 0, [this, size] { editor_.settings.grid_size = size; editor_.save_settings_soon(); }, {}, [this, size] { return editor_.settings.grid_size == size; }});
+    }
+
+    panel("window.tools", "Tools", &show_tools_);
+    panel("window.outliner", "Outliner", &show_outliner_);
+    panel("window.history", "History", &show_history_);
     panel("window.inspector", "Inspector", &show_inspector_);
     panel("window.assets", "Assets", &show_assets_);
     panel("window.problems", "Problems", &show_problems_);
@@ -136,16 +196,29 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
-        items({"edit.undo", "edit.redo", "", "edit.deselect", "", "edit.palette", "edit.shortcuts", "edit.preferences"});
+        items({"edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "", "edit.select_all", "edit.invert", "edit.same_texture", "edit.deselect", "", "edit.hide", "edit.hide_others", "edit.show_all", "", "edit.palette", "edit.shortcuts", "edit.preferences"});
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Build")) {
+        for (const ToolInfo& t : all_tools()) {
+            if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
+            actions_.menu_item(t.id);
+        }
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound"});
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Change")) {
+        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "",
+               "edit.apply_texture", "edit.fit"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
-        items({"view.textured", "view.lit", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.edges", "view.tools", "view.entities", "view.animate", "",
+        items({"view.textured", "view.lit", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.inside", "view.edges", "view.tools", "view.entities", "view.animate", "",
                "view.frame", "view.frame_all"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        items({"window.inspector", "window.assets", "window.problems", "window.messages", "", "window.reset"});
+        items({"window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.messages", "", "window.reset"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -171,13 +244,244 @@ void Workbench::draw_toolbar() {
         }
         ImGui::EndCombo();
     }
-    for (const auto& [id, label] : {std::pair("view.four", "Four views"), std::pair("view.grid", "Grid"), std::pair("view.edges", "Edges"), std::pair("view.tools", "Tools"), std::pair("view.entities", "Models"), std::pair("view.frame", "Look at")}) {
+    for (const auto& [id, label] : {std::pair("view.four", "Four views"), std::pair("view.grid", "Grid"), std::pair("view.edges", "Edges"), std::pair("view.inside", "Look into rooms"), std::pair("view.tools", "Tool surfaces"), std::pair("view.entities", "Models"), std::pair("view.frame", "Look at")}) {
         ImGui::SameLine();
         actions_.button(id, label);
     }
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Grid %g", editor_.settings.grid_size);
+    ImGui::TextUnformatted("Grid");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(unit * 4.5f);
+    char size[32];
+    std::snprintf(size, sizeof size, "%g", editor_.settings.grid_size);
+    if (ImGui::BeginCombo("##grid", size)) {
+        for (const int g : {1, 2, 4, 8, 16, 32, 64, 128, 256}) {
+            if (ImGui::Selectable(std::to_string(g).c_str(), editor_.settings.grid_size == g)) actions_.run("view.grid_" + std::to_string(g));
+        }
+        ImGui::EndCombo();
+    }
+    tooltip("How far apart the points are that everything snaps to. [ and ] change it too.");
+    for (const auto& [id, label] : {std::pair("edit.undo", "Undo"), std::pair("edit.redo", "Redo")}) {
+        ImGui::SameLine();
+        actions_.button(id, label);
+    }
+    views_.tools().draw_options();
+}
+
+void Workbench::place_entity(const char* classname) {
+    const std::string_view name = classname;
+    const bool model = name == "misc_model", sound = name == "target_speaker";
+    const AssetKind kind = model ? AssetKind::model : AssetKind::sound;
+    std::string chosen;
+    if (model || sound) {
+        show_assets_ = true;
+        if (browser_.chosen_kind() == kind) chosen = browser_.chosen();
+        browser_.set_kind(kind);
+        ImGui::SetWindowFocus("Assets");
+    }
+    views_.tools().place(classname, model ? "model" : sound ? "noise" : "", chosen);
+}
+
+void Workbench::draw_tools() {
+    const float unit = ImGui::GetFontSize(), gap = ImGui::GetStyle().ItemSpacing.x * 0.6f;
+    const float room = ImGui::GetContentRegionAvail().x;
+    const int columns = std::max(1, static_cast<int>((room + gap) / (unit * 3.9f + gap)));
+    const ImVec2 size{std::floor((room - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns)), unit * 3.3f};
+    int column = 0;
+    const auto heading = [&](const char* text) {
+        column = 0;
+        ImGui::SeparatorText(text);
+    };
+    const auto button = [&](const char* id, const char* text, const char* icon, bool on) {
+        Action* action = actions_.find(id);
+        if (!action) return;
+        if (column > 0) ImGui::SameLine(0, gap);
+        column = (column + 1) % columns;
+        const bool enabled = !action->enabled || action->enabled();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::BeginDisabled(!enabled);
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        ImGui::PushID(id);
+        const bool pressed = ImGui::Button("##tool", size);
+        ImGui::PopID();
+        if (on) ImGui::PopStyleColor();
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        const float side = unit * 1.7f;
+        draw_icon(list, icon, {at.x + (size.x - side) / 2, at.y + unit * 0.25f}, side, ImGui::GetColorU32(on ? colors::selected : colors::accent));
+        const float width = ImGui::CalcTextSize(text).x;
+        list->AddText({at.x + std::max((size.x - width) / 2, 1.0f), at.y + size.y - unit * 1.25f}, ImGui::GetColorU32(ImGuiCol_Text), text);
+        ImGui::EndDisabled();
+        const std::string keys = key_text(action->keys);
+        tooltip((action->name + (keys.empty() ? "" : "  (" + keys + ")") + (action->help.empty() ? "" : "\n" + action->help)).c_str());
+        if (pressed) {
+            action->run();
+            focus_map_ = true; // so that keys go to the map
+        }
+    };
+    const auto tool = [&](Tool t, const char* text) {
+        const auto all = all_tools();
+        const ToolInfo& info = *std::find_if(all.begin(), all.end(), [&](const ToolInfo& i) { return i.tool == t; });
+        button(info.id, text, info.icon, views_.tools().tool() == t);
+    };
+    const auto place = [&](const char* id, const char* text, const char* icon, std::string_view classname) { button(id, text, icon, views_.tools().tool() == Tool::entity && views_.tools().entity() == classname); };
+    tool(Tool::select, "Select");
+    tool(Tool::rotate, "Rotate");
+    heading("Build");
+    tool(Tool::room, "Room");
+    tool(Tool::block, "Block");
+    tool(Tool::opening, "Door");
+    tool(Tool::stairs, "Stairs");
+    tool(Tool::ramp, "Ramp");
+    tool(Tool::cylinder, "Cylinder");
+    tool(Tool::cone, "Cone");
+    tool(Tool::arch, "Arch");
+    tool(Tool::curve, "Curve");
+    heading("Change");
+    tool(Tool::paint, "Paint");
+    tool(Tool::points, "Corners");
+    tool(Tool::cut, "Cut");
+    button("edit.hollow", "Hollow", "1 1 9 1 9 9 1 9 1 1,3 3 7 3 7 7 3 7 3 3", false);
+    button("edit.carve", "Cut out", "1 3 1 9 7 9 7 7 3 7 3 3 1 3,4 1 9 1 9 6 4 6 4 1", false);
+    button("edit.join", "Join", "1 3 5 3 5 1 9 1 9 7 5 7 5 9 1 9 1 3", false);
+    heading("Place");
+    place("place.allies", "Allies", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,2 9 3 5 7 5 8 9 2 9", "team_CTF_bluespawn");
+    place("place.axis", "Axis", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,3 9 2 5 8 5 7 9 3 9", "team_CTF_redspawn");
+    place("place.light", "Light", "5 2 7 4 6 6 4 6 3 4 5 2,4 7 6 7,4 8 6 8,5 0 5 1,1 4 2 4,8 4 9 4", "light");
+    place("place.model", "Model", "5 1 9 3 9 7 5 9 1 7 1 3 5 1,1 3 5 5 9 3,5 5 5 9", "misc_model");
+    place("place.sound", "Sound", "1 4 3 4 6 1 6 9 3 6 1 6 1 4,7 3 8 5 7 7,8 2 9 5 8 8", "target_speaker");
+    tool(Tool::path, "Path");
+    if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
+    tooltip("All entities of the game.");
+    if (ImGui::BeginPopup("##more")) {
+        std::string chosen;
+        if (inspector_.class_list(false, chosen)) {
+            views_.tools().place(chosen);
+            focus_map_ = true;
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void Workbench::draw_start(ImVec2 low, ImVec2 high) {
+    const MapContent& map = editor_.document().content();
+    if (editor_.loading() || map.entities.size() > 1 || (!map.entities.empty() && !map.entities[0].primitives.empty()) || views_.tools().tool() != Tool::select || views_.flying()) return;
+    const float unit = ImGui::GetFontSize();
+    const ImVec2 size{unit * 27, unit * 13};
+    if (high.x - low.x < size.x || high.y - low.y < size.y) return;
+    ImGui::SetCursorScreenPos({(low.x + high.x - size.x) / 2, (low.y + high.y - size.y) / 2});
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
+    if (ImGui::BeginChild("##start", size, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
+        const auto centered = [&](const char* text, bool quiet) {
+            ImGui::SetCursorPosX((size.x - ImGui::CalcTextSize(text).x) / 2);
+            if (quiet) ImGui::TextDisabled("%s", text);
+            else ImGui::TextUnformatted(text);
+        };
+        centered("Your map is empty. How do you want to start?", false);
+        ImGui::Spacing();
+        const float gap = ImGui::GetStyle().ItemSpacing.x, width = (ImGui::GetContentRegionAvail().x - gap * 2) / 3;
+        const auto start = [&](const char* id, const char* text, const char* help, const char* icon) {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::PushID(id);
+            const bool pressed = ImGui::Button("##start", {width, unit * 6.4f});
+            ImGui::PopID();
+            tooltip(help);
+            const float side = unit * 3.4f;
+            draw_icon(ImGui::GetWindowDrawList(), icon, {at.x + (width - side) / 2, at.y + unit * 0.7f}, side, ImGui::GetColorU32(colors::accent));
+            ImGui::GetWindowDrawList()->AddText({at.x + (width - ImGui::CalcTextSize(text).x) / 2, at.y + unit * 4.7f}, ImGui::GetColorU32(ImGuiCol_Text), text);
+            if (pressed) {
+                actions_.run(id);
+                focus_map_ = true;
+            }
+        };
+        const auto icon = [](Tool t) {
+            const auto all = all_tools();
+            return std::find_if(all.begin(), all.end(), [&](const ToolInfo& i) { return i.tool == t; })->icon;
+        };
+        start("build.ready_room", "Start with a room", "A closed room with light and a spawn point for each team. You can walk in it right away.", "0 4 5 0 10 4,1 4 1 9 9 9 9 4,4 9 4 6 6 6 6 9");
+        ImGui::SameLine();
+        start("tool.room", "Draw a room", "Then drag on the ground. The walls, floor and ceiling come with it.", icon(Tool::room));
+        ImGui::SameLine();
+        start("tool.block", "Draw a block", "Then drag on the ground for its base.", icon(Tool::block));
+        ImGui::Spacing();
+        centered("All tools are on the left. Undo is Ctrl+Z.", true);
+        centered("Hold the right mouse button and use W A S D to fly.", true);
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void Workbench::draw_context_menu() {
+    if (open_menu_) {
+        open_menu_ = false;
+        ImGui::OpenPopup("##context");
+    }
+    if (!ImGui::BeginPopup("##context")) return;
+    const auto items = [&](std::initializer_list<const char*> ids) {
+        for (const char* id : ids) id[0] ? actions_.menu_item(id) : ImGui::Separator();
+    };
+    if (!editor_.selection().empty()) {
+        if (editor_.selection().size() == 1) ImGui::TextDisabled("%s", to_text(editor_.selection()[0], editor_.document()).c_str());
+        else ImGui::TextDisabled("%zu objects", editor_.selection().size());
+        items({"edit.duplicate", "edit.delete", "view.frame", ""});
+        if (editor_.has_brushes()) {
+            if (ImGui::BeginMenu("Make it a...")) {
+                // The usual ones first, the rest behind a search.
+                for (const auto& [text, classname] : {std::pair("Door that slides", "func_door"), std::pair("Door that turns", "func_door_rotating"), std::pair("Thing that a script moves", "script_mover"), std::pair("Wall that explodes", "func_explosive"),
+                                                      std::pair("Area that starts something", "trigger_multiple"), std::pair("Area that hurts", "trigger_hurt")}) {
+                    if (!editor_.catalogue->find(classname)) continue;
+                    if (ImGui::MenuItem(text, classname)) editor_.make_entity(classname);
+                }
+                if (ImGui::BeginMenu("All...")) {
+                    std::string chosen;
+                    if (inspector_.class_list(true, chosen)) editor_.make_entity(chosen);
+                    ImGui::EndMenu();
+                }
+                ImGui::EndMenu();
+            }
+            items({"edit.apply_texture", "edit.hollow", "edit.carve", "edit.join", "edit.detail", "edit.structural", ""});
+        }
+        items({"edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
+    } else {
+        items({"tool.room", "tool.block", "tool.opening", "", "place.allies", "place.axis", "place.light", "place.model", ""});
+    }
+    if (ImGui::MenuItem("Paste here", nullptr, false, views_.menu_place().has_value())) {
+        const char* text = ImGui::GetClipboardText();
+        editor_.paste(text ? text : "", views_.menu_place());
+    }
+    actions_.menu_item("edit.show_all");
+    ImGui::EndPopup();
+}
+
+void Workbench::draw_recovery() {
+    if (!offered_recovery_ && !editor_.recovered.empty() && !setup_.is_open()) {
+        offered_recovery_ = true;
+        ImGui::OpenPopup("Recover your work?");
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Recover your work?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted("SplineEditor did not close normally. It kept a copy of:");
+    ImGui::Spacing();
+    const std::vector<Editor::Recovered> items = editor_.recovered;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::Button("Open")) {
+            when_saved([this, item = items[i]] { editor_.open_recovered(item); });
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(items[i].original.empty() ? "a map that was never saved" : path_to_utf8(items[i].original).c_str());
+        ImGui::PopID();
+    }
+    ImGui::Spacing();
+    ImGui::TextDisabled("Your own file stays as it is until you save.");
+    if (ImGui::Button("Ask again next time")) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    if (ImGui::Button("Delete these copies")) {
+        editor_.forget_recovered();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 void Workbench::draw_status_bar() {
@@ -201,83 +505,6 @@ void Workbench::draw_status_bar() {
     ImGui::End();
 }
 
-void Workbench::draw_inspector() {
-    const MapDocument& doc = editor_.document();
-    const auto table = [](const char* id) { return ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable); };
-    if (editor_.selection().empty()) {
-        const MapStats stats = count_objects(doc.content());
-        ImGui::SeparatorText(editor_.title().c_str());
-        if (table("##map")) {
-            row("Entities", std::to_string(stats.entities));
-            row("Brushes", std::to_string(stats.brushes) + " (" + std::to_string(stats.detail_brushes) + " detail)");
-            row("Patches", std::to_string(stats.patches));
-            row("Faces", std::to_string(stats.faces));
-            row("Textures", std::to_string(editor_.used->size()));
-            ImGui::EndTable();
-        }
-        ImGui::Spacing();
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextDisabled("Click something in the map to see its values.");
-        ImGui::PopTextWrapPos();
-        return;
-    }
-    if (editor_.selection().size() > 1) {
-        ImGui::Text("%zu objects", editor_.selection().size());
-        ImGui::TextDisabled("%s", size_text(editor_.selection_bounds()).c_str());
-        return;
-    }
-    const ObjectId id = editor_.selection().front();
-    const auto at = doc.locate(id);
-    if (!at.found()) return;
-    const Entity& entity = doc.content().entities[at.entity];
-    if (at.is_primitive()) {
-        const Primitive& p = *entity.primitives[at.primitive];
-        ImGui::SeparatorText(to_text(id, doc).c_str());
-        if (table("##object")) {
-            row("Size", size_text(editor_.selection_bounds()));
-            if (p.layer > 0 && static_cast<std::size_t>(p.layer) < doc.content().layers.size()) row("Layer", doc.content().layers[static_cast<std::size_t>(p.layer)].name);
-            if (const Brush* brush = p.brush()) {
-                row("Sides", std::to_string(brush->faces.size()));
-                const bool detail = !brush->faces.empty() && (brush->faces[0].flags[0] & contents_detail) != 0;
-                row("Kind", detail ? "detail" : "structural");
-            } else if (const Patch* patch = p.patch()) {
-                row("Points", std::to_string(patch->width) + " x " + std::to_string(patch->height));
-            }
-            ImGui::EndTable();
-        }
-        std::vector<ShaderId> shaders;
-        if (const Brush* brush = p.brush()) {
-            for (const Face& face : brush->faces) shaders.push_back(face.shader);
-        } else if (const Patch* patch = p.patch()) {
-            shaders.push_back(patch->shader);
-        }
-        std::sort(shaders.begin(), shaders.end());
-        shaders.erase(std::unique(shaders.begin(), shaders.end()), shaders.end());
-        ImGui::SeparatorText("Textures");
-        const float side = ImGui::GetFontSize() * 3;
-        for (const ShaderId shader : shaders) {
-            const std::string& name = doc.content().shaders.name(shader);
-            if (const auto* picture = browser_.thumbnails().get(normalize_asset_name("textures/" + name)); picture && picture->texture) ImGui::Image(static_cast<ImTextureID>(picture->texture), {side, side});
-            else ImGui::Dummy({side, side});
-            ImGui::SameLine();
-            ImGui::TextUnformatted(name.c_str());
-        }
-        if (const auto* raw = std::get_if<RawBlock>(&p.data)) ImGui::TextWrapped("This block is kept as it is: %s", raw->reason.c_str());
-    }
-    if (!at.is_primitive() || at.entity != 0) {
-        ImGui::SeparatorText((std::string(entity.classname()) + " (entity " + std::to_string(at.entity) + ")").c_str());
-        if (at.is_primitive() && ImGui::SmallButton("Select the whole entity")) {
-            std::vector<ObjectId> all;
-            for (const PrimitivePtr& p : entity.primitives) all.push_back(p->id);
-            editor_.select(std::move(all));
-        }
-        if (table("##keys")) {
-            for (const KeyValue& kv : entity.keys) row(kv.key.c_str(), kv.value);
-            ImGui::EndTable();
-        }
-    }
-}
-
 void Workbench::draw_problems() {
     const auto line = [&](int number, Severity severity, const std::string& text, ObjectId object) {
         ImGui::PushID(number);
@@ -288,8 +515,19 @@ void Workbench::draw_problems() {
         ImGui::PopID();
     };
     int number = 0;
+    const std::vector<Problem> problems = editor_.problems(); // a fix changes the list
+    if (std::any_of(problems.begin(), problems.end(), [](const Problem& p) { return p.fix != Fix::none; }) && ImGui::Button("Fix all that is safe")) editor_.fix_all();
     if (editor_.problems().empty() && editor_.missing().empty()) ImGui::TextDisabled(editor_.assets ? "No problems found." : "No problems found. Missing textures and models show up here once a game folder is set.");
-    for (const Problem& p : editor_.problems()) line(number++, p.severity, p.text, p.object);
+    for (const Problem& p : problems) {
+        if (p.fix != Fix::none) {
+            ImGui::PushID(number);
+            if (ImGui::SmallButton("Fix")) editor_.fix(p);
+            ImGui::PopID();
+            tooltip(p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
+            ImGui::SameLine();
+        }
+        line(number++, p.severity, p.text, p.object);
+    }
     if (!editor_.missing().empty()) {
         ImGui::SeparatorText(("Missing files: " + std::to_string(editor_.missing().size())).c_str());
         for (const MissingAsset& m : editor_.missing()) {
@@ -376,6 +614,26 @@ void Workbench::draw_preferences() {
             ImGui::GetStyle().FontSizeBase = static_cast<float>(s.text_size);
             editor_.save_settings_soon();
         }
+        auto minutes = static_cast<float>(s.autosave_minutes);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::SliderFloat("Keep a copy", &minutes, 0, 15, minutes < 0.5f ? "never" : "%.0f minutes after a change", ImGuiSliderFlags_AlwaysClamp)) s.autosave_minutes = minutes < 0.5f ? 0 : std::round(minutes);
+        if (ImGui::IsItemDeactivatedAfterEdit()) editor_.save_settings_soon();
+        tooltip("For the case that the editor or the computer stops. Your own file changes only when you save.");
+        if (ImGui::Checkbox("Textures move along with brushes", &s.texture_lock)) editor_.save_settings_soon();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::BeginCombo("Keyboard", s.key_preset.c_str())) {
+            for (const char* name : {"SplineEditor", "NetRadiant"}) {
+                if (ImGui::Selectable(name, s.key_preset == name)) {
+                    s.key_preset = name;
+                    s.shortcuts.clear();
+                    actions_.use_preset(s.key_preset == "NetRadiant" ? netradiant_keys() : std::map<std::string, std::string>());
+                    actions_.set_changed_keys({});
+                    editor_.save_settings_soon();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        tooltip("Choosing one forgets the shortcuts that you changed yourself.");
         actions_.button("edit.shortcuts", "Keyboard shortcuts...");
     }
     ImGui::End();
@@ -423,13 +681,19 @@ void Workbench::default_layout(ImGuiID dock) {
     ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->WorkSize);
     ImGuiID center = dock;
+    const float wide = ImGui::GetFontSize() * 11.4f / std::max(ImGui::GetMainViewport()->WorkSize.x, 1.0f);
+    const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, std::clamp(wide, 0.05f, 0.3f), nullptr, &center);
+    ImGui::DockBuilderDockWindow("Tools", left);
     const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, nullptr, &center);
-    const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.21f, nullptr, &center);
+    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.24f, nullptr, &center);
+    const ImGuiID below = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.36f, nullptr, &right);
+    for (const char* name : {"Outliner", "History"}) ImGui::DockBuilderDockWindow(name, below);
     ImGui::DockBuilderDockWindow("Map", center);
     ImGui::DockBuilderDockWindow("Inspector", right);
     for (const char* name : {"Assets", "Problems###Problems", "Messages"}) ImGui::DockBuilderDockWindow(name, bottom);
     ImGui::DockBuilderFinish(dock);
-    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = true;
+    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_tools_ = show_outliner_ = show_history_ = true;
+    focus_map_ = true;
 }
 
 void Workbench::draw(double seconds, float seconds_passed) {
@@ -443,11 +707,24 @@ void Workbench::draw(double seconds, float seconds_passed) {
     ImGui::DockSpaceOverViewport(dock);
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    const bool map_shown = ImGui::Begin("Map", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (focus_map_) {
+        focus_map_ = false;
+        ImGui::SetNextWindowFocus();
+    }
+    const bool map_shown = ImGui::Begin("Map", nullptr, ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
+    map_focused_ = map_shown && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
+    // A thing from Assets is placed by choosing it there and clicking here.
+    if (Tools& tools = views_.tools(); tools.tool() == Tool::entity && !browser_.chosen().empty()) {
+        if (tools.entity() == "misc_model" && browser_.chosen_kind() == AssetKind::model) tools.set_entity_value(browser_.chosen());
+        if (tools.entity() == "target_speaker" && browser_.chosen_kind() == AssetKind::sound) tools.set_entity_value(browser_.chosen());
+    }
     if (map_shown) {
         draw_toolbar();
+        const ImVec2 low = ImGui::GetCursorScreenPos(), space = ImGui::GetContentRegionAvail();
         views_.draw(seconds, seconds_passed);
+        draw_context_menu();
+        draw_start(low, {low.x + space.x, low.y + space.y});
         if (framed_document_ != editor_.document_version) {
             framed_document_ = editor_.document_version;
             views_.frame_all();
@@ -461,7 +738,10 @@ void Workbench::draw(double seconds, float seconds_passed) {
         if (ImGui::Begin(name, &shown)) draw_it();
         ImGui::End();
     };
-    panel("Inspector", show_inspector_, [&] { draw_inspector(); });
+    panel("Tools", show_tools_, [&] { draw_tools(); });
+    panel("Inspector", show_inspector_, [&] { inspector_.draw(); });
+    panel("Outliner", show_outliner_, [&] { outliner_.draw(); });
+    panel("History", show_history_, [&] { outliner_.draw_history(); });
     panel(problems_title.c_str(), show_problems_, [&] { draw_problems(); });
     panel("Messages", show_messages_, [&] { draw_messages(); });
     panel("Assets", show_assets_, [&] { browser_.draw(); });
@@ -479,7 +759,13 @@ void Workbench::draw(double seconds, float seconds_passed) {
     }
     draw_error_toast();
     draw_dialogs();
-    if (!views_.flying()) actions_.run_shortcuts();
+    draw_recovery();
+    if (views_.tools().dragging()) {
+        // Keys type numbers now. Only this one does something else.
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) views_.tools().cancel();
+    } else if (!views_.flying()) {
+        actions_.run_shortcuts(map_focused_);
+    }
     actions_.draw_palette();
 }
 

@@ -5,7 +5,10 @@
 #include "core/profile.h"
 #include "map/check.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <mutex>
 #include <set>
@@ -69,9 +72,32 @@ Editor::Editor(JobSystem& job_system, fs::path folder, Settings loaded) : jobs(j
     const SettingsFiles files = write_settings(settings);
     last_settings_ = files.settings + files.profiles;
     scene_.sync(document_->content());
+    if (data_folder.empty()) return;
+    jobs.submit("Look for unsaved maps", [this, folder = data_folder / "autosave", &system = jobs](Job&) {
+        std::vector<Recovered> found;
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(folder, ec)) {
+            if (entry.path().extension() != ".map") continue;
+            const std::string id = path_to_utf8(entry.path().stem());
+            std::uint32_t owner = 0;
+            if (std::from_chars(id.data(), id.data() + id.size(), owner).ec != std::errc() || process_runs(owner)) continue;
+            Recovered item{entry.path(), {}};
+            fs::path note = entry.path();
+            if (const auto text = read_file(note.replace_extension(".json"), 1 << 20)) {
+                const auto json = nlohmann::json::parse(*text, nullptr, false);
+                if (json.is_object() && json.contains("original") && json["original"].is_string()) item.original = path_from_utf8(json["original"].get<std::string>());
+            }
+            found.push_back(std::move(item));
+        }
+        if (!found.empty()) system.post_to_main([this, found] { recovered = found; });
+    });
 }
 
 Editor::~Editor() {
+    // Whoever closes the editor was asked about unsaved work before.
+    if (autosave_job_) autosave_job_->wait();
+    autosave_job_.reset();
+    remove_autosave();
     for (const JobPtr& job : {mount_job_, load_job_, check_job_}) {
         if (job) job->cancel();
     }
@@ -186,6 +212,15 @@ void Editor::load_model(const std::string& name) {
 std::string Editor::title() const { return path_.empty() ? "untitled" : file_name(path_); }
 
 void Editor::use_document(std::unique_ptr<MapDocument> document, Scene scene, fs::path path, std::optional<FileStamp> stamp) {
+    live_.reset();
+    remove_autosave();
+    faces_.clear();
+    hidden_ = {};
+    locked_.clear();
+    locked_layers_.clear();
+    selection_sets.clear();
+    active_layer = 0;
+    autosaved_state_ = document->history().state();
     document_ = std::move(document);
     scene_ = std::move(scene);
     path_ = std::move(path);
@@ -206,14 +241,17 @@ void Editor::use_document(std::unique_ptr<MapDocument> document, Scene scene, fs
 void Editor::new_map() {
     parse_problems_.clear();
     Scene scene;
+    set_sizes(scene);
     auto document = std::make_unique<MapDocument>();
     scene.sync(document->content());
     use_document(std::move(document), std::move(scene), {}, std::nullopt);
 }
 
-void Editor::open(const fs::path& path) {
+void Editor::open(const fs::path& path) { open_file(path, std::nullopt); }
+
+void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
     if (load_job_) load_job_->cancel();
-    load_job_ = jobs.submit("Open map", [this, path, &system = jobs](Job& job) {
+    load_job_ = jobs.submit("Open map", [this, path, copy, &system = jobs](Job& job) {
         job.report(0.1f, "Opening " + file_name(path));
         auto loaded = load_map_file(path);
         if (!loaded) {
@@ -234,11 +272,21 @@ void Editor::open(const fs::path& path) {
         ready->problems = std::move(loaded->parsed.diagnostics);
         ready->document = std::make_unique<MapDocument>(std::move(loaded->parsed.map));
         job.report(0.7f, "Preparing " + file_name(path));
+        set_sizes(ready->scene);
         ready->scene.sync(ready->document->content());
-        system.post_to_main([this, id = &job, ready, path] {
+        system.post_to_main([this, id = &job, ready, path, copy] {
             if (load_job_.get() != id) return; // another map was opened meanwhile
             load_job_.reset();
             parse_problems_ = std::move(ready->problems);
+            if (copy) {
+                // The file on disk is older, so this counts as changed until it is saved.
+                ready->document->history().mark_saved(UINT64_MAX);
+                use_document(std::move(ready->document), std::move(ready->scene), copy->original, std::nullopt);
+                replaced_copies_.push_back(copy->file);
+                autosave();
+                report(Severity::info, "Opened the copy of " + title() + ". Save it to keep it.");
+                return;
+            }
             use_document(std::move(ready->document), std::move(ready->scene), path, ready->stamp);
             settings.remember_map(path_to_utf8(path));
             save_settings_soon();
@@ -250,6 +298,7 @@ void Editor::open(const fs::path& path) {
 
 void Editor::save(fs::path path, bool replace, std::function<void()> then) {
     if (save_job_) return;
+    cancel_live();
     const bool same_file = path.empty() || path == path_;
     if (path.empty()) path = path_;
     if (path.empty()) return;
@@ -270,6 +319,7 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
                 path_ = path;
                 stamp_ = *saved;
                 document_->history().mark_saved(state);
+                if (!document_->history().modified()) remove_autosave();
             }
             settings.remember_map(path_to_utf8(path));
             save_settings_soon();
@@ -280,6 +330,7 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
 }
 
 bool Editor::edit(const char* label, const std::function<Status(MapEdit&)>& change) {
+    cancel_live();
     MapEdit step(*document_, label);
     if (const auto status = change(step); !status) {
         report(status.error());
@@ -290,20 +341,67 @@ bool Editor::edit(const char* label, const std::function<Status(MapEdit&)>& chan
     return true;
 }
 
+bool Editor::live(const char* label, const std::function<Status(MapEdit&)>& change) {
+    live_.reset(); // takes the last one back
+    live_ = std::make_unique<MapEdit>(*document_, label);
+    live_error_.clear();
+    if (const auto status = change(*live_); !status) {
+        live_error_ = status.error().message;
+        live_.reset();
+        live_ = std::make_unique<MapEdit>(*document_, label);
+    }
+    show_changes();
+    return live_error_.empty();
+}
+
+bool Editor::finish_live() {
+    if (!live_) return false;
+    const bool changed = live_->changed();
+    if (changed) live_->commit();
+    live_.reset();
+    if (changed) sync();
+    return changed;
+}
+
+void Editor::cancel_live() {
+    if (!live_) return;
+    live_.reset();
+    show_changes();
+}
+
+void Editor::go_to_step(std::size_t position) {
+    cancel_live();
+    UndoStack& history = document_->history();
+    while (history.position() > position && history.undo()) {}
+    while (history.position() < position && history.redo()) {}
+    sync();
+}
+
 void Editor::undo() {
+    cancel_live();
     if (document_->history().undo()) sync();
 }
 
 void Editor::redo() {
+    cancel_live();
     if (document_->history().redo()) sync();
 }
 
 void Editor::sync() {
-    scene_changed(scene_.sync(document_->content()));
+    changed_at_ = std::chrono::steady_clock::now();
+    show_changes();
+    std::erase_if(faces_, [&](const FaceRef& f) {
+        const auto at = document_->locate(f.brush);
+        if (!at.found() || !at.is_primitive()) return true;
+        const Brush* brush = document_->content().entities[at.entity].primitives[at.primitive]->brush();
+        return !brush || static_cast<std::size_t>(f.side) >= brush->faces.size();
+    });
     std::vector<ObjectId> kept = selection_;
     std::erase_if(kept, [&](ObjectId id) { return !document_->locate(id).found(); });
-    if (kept.size() != selection_.size()) select(std::move(kept));
-    else ++selection_version; // the outline follows moved objects
+    if (kept.size() != selection_.size()) {
+        selection_ = std::move(kept);
+        ++selection_version;
+    }
     check_soon();
 }
 
@@ -320,6 +418,7 @@ void Editor::scene_changed(const Scene::Changes& changes) {
 
 void Editor::select(std::vector<ObjectId> objects) {
     selection_ = std::move(objects);
+    faces_.clear();
     ++selection_version;
 }
 
@@ -328,6 +427,7 @@ bool Editor::selected(ObjectId object) const { return std::find(selection_.begin
 void Editor::toggle(ObjectId object) {
     if (const auto it = std::find(selection_.begin(), selection_.end(), object); it != selection_.end()) selection_.erase(it);
     else selection_.push_back(object);
+    faces_.clear();
     ++selection_version;
 }
 
@@ -350,36 +450,55 @@ static void smallest_first(const Scene& scene, std::vector<Hit>& hits) {
     std::stable_sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) { return size(a) < size(b); });
 }
 
-std::optional<Hit> Editor::pick(const Ray& ray, bool hidden_tools, bool hidden_entities, bool deeper, bool smallest) {
+std::vector<Hit> Editor::visible_hits(const Ray& ray) const {
     std::vector<Hit> hits = scene_.pick(ray);
     std::erase_if(hits, [&](const Hit& hit) {
         const SceneObject& object = scene_.objects()[hit.object];
-        if (!object.primitive) return hidden_entities;
-        if (!hidden_tools || !assets) return false;
+        if (locked(object)) return true;
+        if (!object.primitive) return !settings.entities;
         const Brush* brush = object.primitive->brush();
         const ShaderId shader = brush ? brush->faces[static_cast<std::size_t>(std::max(hit.side, 0))].shader : object.primitive->patch() ? object.primitive->patch()->shader : 0;
-        const auto* entry = assets->shaders.find("textures/" + document_->content().shaders.name(shader));
+        const std::string& name = document_->content().shaders.name(shader);
+        // One sees through the hidden side of a wall, so a click goes through it too.
+        if (settings.look_inside && brush && is_hidden_surface(name)) {
+            const auto& names = document_->content().shaders;
+            return std::any_of(brush->faces.begin(), brush->faces.end(), [&](const Face& f) { return !is_hidden_surface(names.name(f.shader)); });
+        }
+        if (settings.tool_surfaces || !assets) return false;
+        const auto* entry = assets->shaders.find("textures/" + name);
         return entry && entry->def.nodraw && !entry->def.sky && !entry->def.fog;
     });
+    return hits;
+}
+
+std::optional<ObjectId> Editor::pick(const Ray& ray, bool deeper, bool smallest) {
+    std::vector<Hit> hits = visible_hits(ray);
     // In a flat view everything in the map lies under the mouse, so the
     // smallest thing is the likely one.
     if (smallest) smallest_first(scene_, hits);
     std::vector<ObjectId> ids;
-    for (const Hit& hit : hits) ids.push_back(scene_.objects()[hit.object].id);
+    const auto add = [&](ObjectId id) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    };
+    for (const Hit& hit : hits) {
+        const ObjectId id = scene_.objects()[hit.object].id;
+        add(whole(id));
+        add(id);
+    }
     const bool same_place = ids == last_picks_;
     last_picks_ = ids;
-    if (hits.empty()) return std::nullopt;
+    if (ids.empty()) return std::nullopt;
     if (deeper && same_place && selection_.size() == 1) {
         const auto it = std::find(ids.begin(), ids.end(), selection_[0]);
-        if (it != ids.end()) return hits[static_cast<std::size_t>(it - ids.begin() + 1) % hits.size()];
+        if (it != ids.end()) return ids[static_cast<std::size_t>(it - ids.begin() + 1) % ids.size()];
     }
-    return hits.front();
+    return ids.front();
 }
 
 // ---- Drops
 
 void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) {
-    std::vector<Hit> hits = scene_.pick(ray);
+    std::vector<Hit> hits = visible_hits(ray);
     if (flat_view) smallest_first(scene_, hits);
     if (asset.kind == AssetKind::texture || asset.kind == AssetKind::shader) {
         if (!asset.name.starts_with("textures/")) {
@@ -394,7 +513,7 @@ void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) 
         const ObjectId id = scene_.objects()[hit->object].id;
         const std::string name = asset.name.substr(9);
         edit("Set texture", [&](MapEdit& step) -> Status {
-            if (selected(id)) return step.set_shader(selection_, name);
+            if (selected(id) || selected(whole(id))) return step.set_shader(selection_, name);
             return hit->side >= 0 ? step.set_face_shader(id, static_cast<std::size_t>(hit->side), name) : step.set_shader(std::span(&id, 1), name);
         });
         return;
@@ -428,17 +547,18 @@ void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) 
 void Editor::check_soon() { check_due_ = true; }
 
 void Editor::update() {
-    if (!check_due_ || check_job_ || load_job_) return;
+    if (!live_ && seconds_to_autosave() == 0) autosave();
+    if (!check_due_ || check_job_ || load_job_ || live_) return;
     check_due_ = false;
-    check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, &system = jobs](Job&) {
+    check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, classes = catalogue, kind = game(), &system = jobs](Job&) {
         struct Found {
             std::vector<Problem> problems;
             std::vector<MissingAsset> missing;
             std::unordered_set<std::string> used;
         };
         auto found = std::make_shared<Found>();
-        for (const Diagnostic& d : parse) found->problems.push_back({d.severity, d.message + (d.line ? " (line " + std::to_string(d.line) + ")" : ""), "", d.object});
-        for (const Diagnostic& d : check_map(map)) found->problems.push_back({d.severity, d.message, "", d.object});
+        for (const Diagnostic& d : parse) found->problems.push_back({d.severity, d.message + (d.line ? " (line " + std::to_string(d.line) + ")" : ""), "", d.object, Fix::none});
+        for (const MapProblem& p : check_map(map, {}, classes.get(), kind)) found->problems.push_back({p.severity, p.message, "", p.object, p.fix});
         std::vector<bool> on_surface(map.shaders.size());
         for (const Entity& entity : map.entities) {
             for (const PrimitivePtr& p : entity.primitives) {

@@ -1,0 +1,41 @@
+#pragma once
+// The values of what is selected, and the textures of its sides.
+#include "ui/asset_browser.h"
+#include "ui/editor.h"
+
+#include <imgui.h>
+
+namespace spline {
+
+class Inspector {
+public:
+    Inspector(Editor& editor, Materials& materials, AssetBrowser& browser) : editor_(editor), materials_(materials), browser_(browser) {}
+
+    void draw();
+    // Classes made from brushes, or those for a point. True when one was chosen.
+    bool class_list(bool brushes, std::string& chosen);
+    std::function<void()> show_models; // in the asset browser
+
+private:
+    void draw_map();
+    void draw_placement();
+    void draw_entity(ObjectId id);
+    void draw_key(const EntityClass* known, const std::string& key, const std::string& value);
+    void draw_surfaces();
+    void draw_uv(float side);
+    // A field that shows its effect at once and makes one undo step.
+    bool live_field(const char* name, double& value, float speed, const char* format = "%.6g");
+
+    Editor& editor_;
+    Materials& materials_;
+    AssetBrowser& browser_;
+    char class_text_[64] = {}, new_key_[128] = {};
+    Vec3 base_;                    // when a field became active
+    double change_[4] = {0, 0, 0, 100}; // shift x y, turn, scale in percent
+    double repeat_[2] = {1, 1};
+    bool shifting_ = false;
+    ImVec2 drag_start_;
+    std::string opened_key_;
+};
+
+} // namespace spline

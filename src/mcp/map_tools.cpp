@@ -219,7 +219,7 @@ Result<json> query_map(Workspace& ws, const json& args) {
         total = 1;
     } else if (kind == "problems") {
         const auto problems = check_map(map);
-        items = to_json(problems, offset, limit);
+        items = to_json(std::vector<Diagnostic>(problems.begin(), problems.end()), offset, limit);
         total = problems.size();
     } else if (kind == "history") {
         const UndoStack& history = (*doc)->map.history();

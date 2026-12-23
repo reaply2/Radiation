@@ -21,6 +21,7 @@ struct DrawOptions {
     bool grid = true;
     double grid_size = 8;
     bool tool_surfaces = true;  // caulk, clip and others the game does not draw
+    bool look_inside = false;   // caulk only as lines, so that one sees into rooms from outside
     bool entities = true;       // models and boxes
     double seconds = 0;         // for moving textures
     double brightness = 1;      // of the 3D view

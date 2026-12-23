@@ -104,6 +104,7 @@ MaterialId Materials::find(std::string_view name) {
     if (!inserted) return it->second;
     Material m;
     m.name = it->first;
+    m.hidden_side = m.name == "textures/common/caulk";
     m.texture = white_;
     // Spread the colours over the wheel, not too bright.
     const std::uint64_t hash = hash64(m.name);

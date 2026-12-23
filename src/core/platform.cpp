@@ -15,6 +15,8 @@
 #pragma comment(lib, "advapi32.lib")
 #endif
 #else
+#include <cerrno>
+#include <csignal>
 #include <sys/utsname.h>
 #include <unistd.h>
 #endif
@@ -117,6 +119,27 @@ std::uint64_t process_memory_bytes() {
     std::uint64_t total = 0, resident = 0;
     statm >> total >> resident;
     return resident * static_cast<std::uint64_t>(sysconf(_SC_PAGE_SIZE));
+#endif
+}
+
+std::uint32_t process_id() {
+#if defined(_WIN32)
+    return GetCurrentProcessId();
+#else
+    return static_cast<std::uint32_t>(getpid());
+#endif
+}
+
+bool process_runs(std::uint32_t id) {
+#if defined(_WIN32)
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD code = 0;
+    const bool runs = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return runs;
+#else
+    return kill(static_cast<pid_t>(id), 0) == 0 || errno == EPERM;
 #endif
 }
 

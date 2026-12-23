@@ -1,0 +1,1494 @@
+#include "ui/tools.h"
+
+#include "core/platform.h"
+#include "ui/theme.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <numbers>
+#include <set>
+
+namespace spline {
+namespace {
+
+// Letters are free, because flying needs the right mouse button held down.
+constexpr ToolInfo tools[] = {
+    {Tool::select, "tool.select", "Select and move", "Click a thing, then drag it, its arrows or its dots.", "2 1 2 8 4 6 6 9 7 8 5 5 8 5 2 1", ImGuiKey_Q},
+    {Tool::rotate, "tool.rotate", "Rotate", "Drag a ring to turn the selection.", "8 3 6 1 4 1 2 3 1 5 2 7 4 9 6 9 8 7,8 0 8 3 5 3", ImGuiKey_R},
+    {Tool::room, "tool.room", "Room", "Drag on the ground. The walls, floor and ceiling come with it.", "1 1 9 1 9 9 1 9 1 1,3 3 7 3 7 7 3 7 3 3,1 1 3 3,9 1 7 3,9 9 7 7,1 9 3 7", ImGuiKey_O},
+    {Tool::block, "tool.block", "Block", "Drag on the ground for its base.", "1 3 5 1 9 3 5 5 1 3,1 3 1 7 5 9 5 5,5 9 9 7 9 3", ImGuiKey_B},
+    {Tool::ramp, "tool.ramp", "Ramp", "Drag in the direction that goes up.", "1 8 9 8 9 2 1 8", 0},
+    {Tool::stairs, "tool.stairs", "Stairs", "Drag in the direction that goes up.", "1 9 1 7 3 7 3 5 5 5 5 3 7 3 7 1 9 1 9 9 1 9", 0},
+    {Tool::cylinder, "tool.cylinder", "Cylinder", "Drag on the ground for its base.", "1 2 5 1 9 2 5 3 1 2,1 2 1 8 5 9 9 8 9 2", 0},
+    {Tool::cone, "tool.cone", "Cone", "Drag on the ground for its base.", "5 1 1 8 5 9 9 8 5 1", 0},
+    {Tool::arch, "tool.arch", "Arch", "Drag along the wall that it stands in.", "1 9 1 4 3 1 7 1 9 4 9 9 7 9 7 5 6 3 4 3 3 5 3 9 1 9", 0},
+    {Tool::curve, "tool.curve", "Curve", "Pipes, rounded corners and smooth sheets.", "1 9 1 6 3 3 6 1 9 1,4 9 4 7 5 5 7 4 9 4,1 9 4 9,9 1 9 4", 0},
+    {Tool::opening, "tool.opening", "Door or window", "Click a wall for a door, or drag an opening of any size.", "1 9 1 1 9 1 9 9,3 9 3 3 7 3 7 9,6 6 6 7", ImGuiKey_H},
+    {Tool::cut, "tool.cut", "Cut in two", "Draw a line across a brush.", "2 1 8 9,8 1 2 9,1 5 3 5,4 5 6 5,7 5 9 5", ImGuiKey_C},
+    {Tool::points, "tool.points", "Corners and edges", "Drag single corners, edges or sides of the selection.", "2 2 8 3 7 8 3 7 2 2,1 1 3 1 3 3 1 3 1 1,7 2 9 2 9 4 7 4 7 2,6 7 8 7 8 9 6 9 6 7", ImGuiKey_P},
+    {Tool::paint, "tool.paint", "Paint textures", "Click a side to give it the current texture.", "1 1 7 1 7 4 1 4 1 1,7 2 9 2 9 6 4 6 4 7,3 7 5 7 5 9 3 9 3 7", ImGuiKey_U},
+    {Tool::entity, "tool.entity", "Place entity", "Click where it should stand.", "5 1 9 5 5 9 1 5 5 1,5 3 5 7,3 5 7 5", ImGuiKey_E},
+    {Tool::path, "tool.path", "Path", "Click point after point for a train or a vehicle to follow.", "1 8 3 4 6 5 9 1,0 7 2 7 2 9 0 9 0 7,8 0 10 0 10 2 8 2 8 0", 0},
+};
+
+const ToolInfo& info(Tool tool) {
+    return *std::find_if(std::begin(tools), std::end(tools), [&](const ToolInfo& t) { return t.tool == tool; });
+}
+
+bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::curve; }
+
+ShapeKind kind_of(Tool t) {
+    switch (t) {
+    case Tool::room: return ShapeKind::room;
+    case Tool::ramp: return ShapeKind::ramp;
+    case Tool::stairs: return ShapeKind::stairs;
+    case Tool::cylinder: return ShapeKind::cylinder;
+    case Tool::cone: return ShapeKind::cone;
+    case Tool::arch: return ShapeKind::arch;
+    default: return ShapeKind::block;
+    }
+}
+
+constexpr ImVec4 axis_colors[] = {{0.93f, 0.35f, 0.33f, 1}, {0.45f, 0.80f, 0.38f, 1}, {0.36f, 0.58f, 0.96f, 1}};
+constexpr const char* axis_names[] = {"X", "Y", "Z"};
+
+// Where a ray meets a surface is never exact. Such numbers must not get into a map.
+Vec3 tidy(Vec3 v) {
+    for (int i = 0; i < 3; ++i) v[i] = std::round(v[i] * 256) / 256 + 0.0;
+    return v;
+}
+
+Vec3 axis_of(int i) {
+    Vec3 v;
+    v[i] = 1;
+    return v;
+}
+
+Vec3 corner_of(const Aabb& box, int i) { return {i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z}; }
+
+// How large one pixel is at this place.
+double pixel_size(const View& view, Vec3 p) {
+    return view.kind == ViewKind::perspective ? std::max(dot(p - view.eye, view.forward), 1.0) * 2 * view.scale / view.height : view.scale;
+}
+
+bool to_screen(const View& view, Vec3 p, ImVec2& out) {
+    double x = 0, y = 0;
+    if (!view.project(p, x, y)) return false;
+    out = {static_cast<float>(x), static_cast<float>(y)};
+    return true;
+}
+
+// A line that may go behind the camera.
+void draw_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU32 color, float width) {
+    if (!pane.flat()) {
+        const double da = dot(a - pane.view.eye, pane.view.forward), db = dot(b - pane.view.eye, pane.view.forward);
+        if (da < 1 && db < 1) return;
+        if (da < 1) a = a + (b - a) * ((1 - da) / (db - da));
+        else if (db < 1) b = b + (a - b) * ((1 - db) / (da - db));
+    }
+    ImVec2 p, q;
+    if (to_screen(pane.view, a, p) && to_screen(pane.view, b, q)) list->AddLine({pane.corner.x + p.x, pane.corner.y + p.y}, {pane.corner.x + q.x, pane.corner.y + q.y}, color, width);
+}
+
+void draw_box(const PaneInput& pane, ImDrawList* list, const Aabb& box, ImU32 color, float width) {
+    for (int i = 0; i < 8; ++i) {
+        for (const int bit : {1, 2, 4}) {
+            if (!(i & bit)) draw_line(pane, list, corner_of(box, i), corner_of(box, i | bit), color, width);
+        }
+    }
+}
+
+double distance_to_line(ImVec2 p, ImVec2 a, ImVec2 b) {
+    const double x = b.x - a.x, y = b.y - a.y, size = x * x + y * y;
+    const double t = size > 0 ? std::clamp(((p.x - a.x) * x + (p.y - a.y) * y) / size, 0.0, 1.0) : 0;
+    return std::hypot(p.x - a.x - x * t, p.y - a.y - y * t);
+}
+
+// The place on the line that is nearest to the ray.
+std::optional<double> along(const Ray& ray, Vec3 point, Vec3 direction) {
+    const double b = dot(direction, ray.direction), scale = 1 - b * b;
+    if (scale < 1e-4) return std::nullopt;
+    const Vec3 between = point - ray.origin;
+    return (b * dot(ray.direction, between) - dot(direction, between)) / scale;
+}
+
+std::string text_of(double v) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.5g", std::abs(v) < 1e-6 ? 0.0 : v);
+    return text;
+}
+
+std::string text_of(Vec3 v) { return text_of(v.x) + " x " + text_of(v.y) + " x " + text_of(v.z); }
+
+void label(ImDrawList* list, ImVec2 at, const std::string& text, ImU32 color) {
+    const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+    const float pad = ImGui::GetFontSize() * 0.3f;
+    list->AddRectFilled({at.x - pad, at.y - pad * 0.5f}, {at.x + size.x + pad, at.y + size.y + pad * 0.5f}, IM_COL32(20, 22, 26, 215), pad);
+    list->AddText(at, color, text.c_str());
+}
+
+} // namespace
+
+std::span<const ToolInfo> all_tools() { return tools; }
+
+void draw_icon(ImDrawList* list, const char* icon, ImVec2 at, float size, ImU32 color) {
+    ImVec2 points[32];
+    int count = 0;
+    const float unit = size / 10;
+    const auto end_line = [&] {
+        if (count > 1) list->AddPolyline(points, count, color, 0, std::max(1.0f, size * 0.075f));
+        count = 0;
+    };
+    for (const char* p = icon; *p;) {
+        char* next = nullptr;
+        const float x = std::strtof(p, &next), y = std::strtof(next, &next);
+        if (count < 32) points[count++] = {at.x + x * unit, at.y + y * unit};
+        p = next;
+        if (*p == ',') {
+            end_line();
+            ++p;
+        }
+    }
+    end_line();
+}
+
+// ---- Choosing
+
+void Tools::choose(Tool tool) {
+    if (drag_ != Drag::none) editor_.cancel_live();
+    drag_ = Drag::none;
+    pressed_ = false;
+    line_ready_ = false;
+    typed_.clear();
+    chosen_grips_.clear();
+    grips_version_ = UINT64_MAX;
+    last_path_ = 0;
+    tool_ = tool;
+    if (tool == Tool::points && editor_.selection().empty()) editor_.report(Severity::info, "Click a brush or a curve to see its corners.");
+}
+
+void Tools::place(std::string classname, std::string key, std::string value) {
+    choose(Tool::entity);
+    entity_ = std::move(classname);
+    entity_key_ = std::move(key);
+    entity_value_ = std::move(value);
+}
+
+void Tools::cancel() {
+    if (drag_ != Drag::none) {
+        editor_.cancel_live();
+        drag_ = Drag::none;
+        pressed_ = false;
+        offset_ = {};
+        typed_.clear();
+    } else if (line_ready_) {
+        line_ready_ = false;
+    } else if (!chosen_grips_.empty()) {
+        chosen_grips_.clear();
+    } else if (tool_ != Tool::select) {
+        choose(Tool::select);
+    } else {
+        editor_.select({});
+    }
+}
+
+bool Tools::confirm() {
+    if (tool_ == Tool::cut && line_ready_) {
+        apply_cut(Keep::both);
+        return true;
+    }
+    if (tool_ == Tool::path) {
+        choose(Tool::select);
+        return true;
+    }
+    return false;
+}
+
+void Tools::done_with_tool() {
+    if (!several_ && !ImGui::GetIO().KeyShift) choose(Tool::select);
+}
+
+// ---- Numbers
+
+double Tools::snap(double v) const { return ImGui::GetIO().KeyCtrl && drag_ != Drag::none ? v : std::round(v / editor_.settings.grid_size) * editor_.settings.grid_size; }
+Vec3 Tools::snap(Vec3 v) const { return {snap(v.x), snap(v.y), snap(v.z)}; }
+
+void Tools::typed_input() {
+    if (drag_ == Drag::none || drag_ == Drag::box || drag_ == Drag::line) return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && !typed_.empty()) typed_.pop_back();
+    // Keys and not characters, because the system sends those only to text fields.
+    for (int i = 0; i < 10; ++i) {
+        if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + i), false) || ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_Keypad0 + i), false)) typed_ += static_cast<char>('0' + i);
+    }
+    const auto pressed = [](std::initializer_list<ImGuiKey> keys) { return std::any_of(keys.begin(), keys.end(), [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); }); };
+    if (pressed({ImGuiKey_Minus, ImGuiKey_KeypadSubtract})) typed_ += '-';
+    if (pressed({ImGuiKey_Period, ImGuiKey_KeypadDecimal})) typed_ += '.';
+    if (pressed({ImGuiKey_Space, ImGuiKey_X, ImGuiKey_Comma, ImGuiKey_KeypadMultiply}) && !typed_.empty()) typed_ += ' ';
+}
+
+std::vector<double> Tools::typed_numbers() const {
+    std::vector<double> out;
+    for (const char *p = typed_.data(), *end = p + typed_.size(); p < end;) {
+        double value = 0;
+        const auto [next, ec] = std::from_chars(p, end, value);
+        if (ec == std::errc()) out.push_back(value);
+        p = next > p ? next : p + 1;
+    }
+    return out;
+}
+
+std::optional<Vec3> Tools::on_plane(const PaneInput& pane, Vec3 point, Vec3 normal) const {
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const double slope = dot(ray.direction, normal);
+    if (std::abs(slope) < 1e-4) return std::nullopt;
+    const double distance = dot(point - ray.origin, normal) / slope;
+    if (!pane.flat() && (distance < 0 || distance > 32768)) return std::nullopt;
+    return tidy(ray.origin + ray.direction * distance);
+}
+
+std::optional<Vec3> Tools::ground(const PaneInput& pane) const {
+    if (pane.flat()) {
+        Vec3 p = pane.view.ray(pane.x, pane.y).origin;
+        const Aabb box = editor_.selection_bounds();
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(pane.view.forward[i]) > 0.5) p[i] = i == 2 ? level_ : box.empty() ? 0 : box.min[i];
+        }
+        return p;
+    }
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const auto hits = editor_.visible_hits(ray);
+    const auto plane = on_plane(pane, {0, 0, level_}, {0, 0, 1});
+    if (!hits.empty()) {
+        const Vec3 at = tidy(ray.origin + ray.direction * hits.front().distance);
+        const SceneObject& object = editor_.scene().objects()[hits.front().object];
+        const Brush* brush = object.primitive ? object.primitive->brush() : nullptr;
+        if (brush && hits.front().side >= 0 && brush->faces[static_cast<std::size_t>(hits.front().side)].plane().normal.z > 0.7) return at;
+        // On a wall: go down along it to the ground, when that is nearer than what lies behind.
+        if (!plane || length(*plane - ray.origin) > hits.front().distance) return Vec3{at.x, at.y, level_};
+    }
+    return plane;
+}
+
+// ---- Handles
+
+void Tools::make_handles(const PaneInput& pane) {
+    handles_.clear();
+    if (drag_ != Drag::none) return;
+    const auto add = [&](HandleKind kind, int axis, bool upper, Vec3 from, Vec3 to, std::size_t point = 0) {
+        Handle h{kind, axis, upper, {}, {}, point};
+        if (to_screen(pane.view, from, h.at) && to_screen(pane.view, to, h.end)) handles_.push_back(h);
+    };
+    const auto hidden_axis = [&](int i) { return pane.flat() && std::abs(pane.view.forward[i]) > 0.5; };
+    const float unit = ImGui::GetFontSize();
+    if (tool_ == Tool::points) {
+        for (std::size_t i = 0; i < grips_.size(); ++i) add(HandleKind::point, 0, true, grips_[i].at, grips_[i].at, i);
+        if (!chosen_grips_.empty()) {
+            Vec3 middle;
+            for (const std::size_t i : chosen_grips_) middle = middle + grips_[i].at;
+            middle = middle * (1.0 / static_cast<double>(chosen_grips_.size()));
+            const double size = pixel_size(pane.view, middle) * unit;
+            for (int i = 0; i < 3; ++i) {
+                if (!hidden_axis(i)) add(HandleKind::arrow, i, true, middle + axis_of(i) * (size * 0.8), middle + axis_of(i) * (size * 4));
+            }
+        }
+        return;
+    }
+    if (editor_.selection().empty() || (tool_ != Tool::select && tool_ != Tool::rotate)) return;
+    const Aabb box = editor_.selection_bounds();
+    if (box.empty()) return;
+    const Vec3 middle = box.center();
+    if (tool_ == Tool::rotate) {
+        for (int i = 0; i < 3; ++i) {
+            if (!pane.flat() || std::abs(pane.view.forward[i]) > 0.5) add(HandleKind::ring, i, true, middle, middle);
+        }
+        return;
+    }
+    const bool sized = editor_.has_brushes();
+    for (int i = 0; i < 3; ++i) {
+        if (hidden_axis(i)) continue;
+        // On something small the dots would leave no place to grab it.
+        Vec3 low = middle, high = middle;
+        low[i] = box.min[i], high[i] = box.max[i];
+        ImVec2 p, q;
+        const bool roomy = to_screen(pane.view, low, p) && to_screen(pane.view, high, q) && std::hypot(p.x - q.x, p.y - q.y) > unit * 2;
+        for (const bool upper : {true, false}) {
+            Vec3 at = middle;
+            at[i] = upper ? box.max[i] : box.min[i];
+            const Vec3 out = axis_of(i) * (upper ? 1 : -1);
+            const double size = pixel_size(pane.view, at) * unit;
+            if (sized && roomy) add(HandleKind::dot, i, upper, at, at);
+            if (upper) add(HandleKind::arrow, i, upper, at + out * (size * (sized ? 1.0 : 0.3)), at + out * (size * (sized ? 4.2 : 3.5)));
+        }
+    }
+}
+
+static double ring_radius(const View& view, Vec3 middle) { return pixel_size(view, middle) * ImGui::GetFontSize() * 7; }
+
+static std::vector<Vec3> ring_points(Vec3 middle, int axis, double radius) {
+    std::vector<Vec3> out;
+    const Vec3 u = axis_of((axis + 1) % 3), v = axis_of((axis + 2) % 3);
+    for (int i = 0; i <= 64; ++i) {
+        const double a = i * std::numbers::pi / 32;
+        out.push_back(middle + u * (std::cos(a) * radius) + v * (std::sin(a) * radius));
+    }
+    return out;
+}
+
+const Tools::Handle* Tools::handle_under(const PaneInput& pane) const {
+    const ImVec2 mouse{static_cast<float>(pane.x), static_cast<float>(pane.y)};
+    const double reach = ImGui::GetFontSize() * 0.55;
+    const Handle* best = nullptr;
+    double nearest = reach;
+    for (const Handle& h : handles_) {
+        double d = 1e9;
+        if (h.kind == HandleKind::dot || h.kind == HandleKind::point) {
+            d = std::hypot(mouse.x - h.at.x, mouse.y - h.at.y) - reach * 0.4;
+        } else if (h.kind == HandleKind::arrow) {
+            d = distance_to_line(mouse, h.at, h.end);
+        } else {
+            const Vec3 middle = editor_.selection_bounds().center();
+            const auto points = ring_points(middle, h.axis, ring_radius(pane.view, middle));
+            for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+                ImVec2 a, b;
+                if (to_screen(pane.view, points[i], a) && to_screen(pane.view, points[i + 1], b)) d = std::min(d, distance_to_line(mouse, a, b));
+            }
+        }
+        if (d < nearest) nearest = d, best = &h;
+    }
+    return best;
+}
+
+void Tools::find_grips() {
+    if (tool_ != Tool::points || (grips_version_ == editor_.selection_version && grips_mode_ == grip_mode_) || drag_ != Drag::none) return;
+    std::vector<Vec3> chosen;
+    if (grips_mode_ == grip_mode_) {
+        for (const std::size_t i : chosen_grips_) chosen.push_back(grips_[i].at + offset_);
+    }
+    offset_ = {};
+    grips_version_ = editor_.selection_version;
+    grips_mode_ = grip_mode_;
+    grips_.clear();
+    chosen_grips_.clear();
+    const MapContent& map = editor_.document().content();
+    const auto same = [](Vec3 a, Vec3 b) { return length(a - b) < 0.05; };
+    const auto add = [&](Vec3 at, std::vector<Vec3> corners) {
+        if (grips_.size() < 2000 && std::none_of(grips_.begin(), grips_.end(), [&](const Grip& g) { return same(g.at, at); })) grips_.push_back({at, std::move(corners)});
+    };
+    for (const ObjectId id : primitives_of(map, editor_.document(), editor_.selection())) {
+        const auto place = editor_.document().locate(id);
+        const Primitive& p = *map.entities[place.entity].primitives[place.primitive];
+        if (const Patch* patch = p.patch()) {
+            for (const PatchPoint& point : patch->points) add(point.position, {point.position});
+        } else if (const Brush* brush = p.brush()) {
+            const BrushShape shape = build_shape(*brush);
+            for (const auto& side : shape.sides) {
+                if (side.size() < 3) continue;
+                Vec3 middle;
+                for (std::size_t i = 0; i < side.size(); ++i) {
+                    const Vec3 a = side[i], b = side[(i + 1) % side.size()];
+                    middle = middle + a * (1.0 / static_cast<double>(side.size()));
+                    if (grip_mode_ == 0) add(a, {a});
+                    if (grip_mode_ == 1) add((a + b) * 0.5, {a, b});
+                }
+                if (grip_mode_ == 2) add(middle, side);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < grips_.size(); ++i) {
+        if (std::any_of(chosen.begin(), chosen.end(), [&](Vec3 c) { return same(c, grips_[i].at); })) chosen_grips_.push_back(i);
+    }
+}
+
+// ---- The mouse
+
+void Tools::input(const PaneInput& pane) {
+    find_grips();
+    const ImGuiIO& io = ImGui::GetIO();
+    if (pane.hovered && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        make_handles(pane);
+        pressed_ = true;
+        pane_ = pane.number;
+        press_x_ = pane.x;
+        press_y_ = pane.y;
+    }
+    if (pane.hovered && io.KeyAlt && tool_ == Tool::paint && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && io.MouseDragMaxDistanceSqr[0] < 16) click(pane); // picks a texture
+    if (pressed_ && pane.number == pane_) {
+        if (drag_ == Drag::none && std::hypot(pane.x - press_x_, pane.y - press_y_) >= 4) {
+            PaneInput at_press = pane;
+            at_press.x = press_x_;
+            at_press.y = press_y_;
+            begin(at_press);
+        }
+        typed_input();
+        if (drag_ != Drag::none) update(pane);
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            pressed_ = false;
+            if (drag_ != Drag::none) finish(pane);
+            else if (pane.hovered) click(pane);
+            typed_.clear();
+        }
+    }
+}
+
+void Tools::begin(const PaneInput& pane) {
+    error_.clear();
+    typed_.clear();
+    amount_ = 0;
+    offset_ = {};
+    made_.clear();
+    copy_ = ImGui::GetIO().KeyShift;
+    objects_ = editor_.selection();
+    box_ = editor_.selection_bounds();
+    const Handle* handle = handle_under(pane);
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const auto grab_plane = [&](Vec3 at) {
+        start_ = at;
+        // From the side, a move along the ground would jump, so go sideways and up instead.
+        if (pane.flat()) plane_normal_ = pane.view.forward;
+        else if (std::abs(ray.direction.z) > 0.25) plane_normal_ = {0, 0, 1};
+        else plane_normal_ = std::abs(pane.view.forward.x) > std::abs(pane.view.forward.y) ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+    };
+    if (draws_shape(tool_)) {
+        const auto at = ground(pane);
+        if (!at) return;
+        start_ = snap(*at);
+        start_.z = at->z;
+        if (pane.flat()) start_ = snap(*at);
+        drag_ = Drag::shape;
+        return;
+    }
+    if (tool_ == Tool::opening) {
+        wall_.reset();
+        const auto hits = editor_.visible_hits(ray);
+        if (hits.empty() || hits.front().side < 0) return;
+        wall_ = hits.front();
+        const Brush* brush = editor_.scene().objects()[wall_->object].primitive->brush();
+        wall_normal_ = brush->faces[static_cast<std::size_t>(wall_->side)].plane().normal;
+        start_ = tidy(ray.origin + ray.direction * wall_->distance);
+        drag_ = Drag::opening;
+        return;
+    }
+    if (tool_ == Tool::cut) {
+        const auto hits = pane.flat() ? std::vector<Hit>() : editor_.visible_hits(ray);
+        plane_normal_ = pane.view.forward;
+        start_ = pane.flat() ? ray.origin : Vec3{};
+        if (!pane.flat()) {
+            if (hits.empty()) return;
+            start_ = ray.origin + ray.direction * hits.front().distance;
+            const SceneObject& object = editor_.scene().objects()[hits.front().object];
+            if (object.primitive && object.primitive->brush() && hits.front().side >= 0) plane_normal_ = object.primitive->brush()->faces[static_cast<std::size_t>(hits.front().side)].plane().normal;
+        }
+        line_objects_ = editor_.selection();
+        if (line_objects_.empty()) {
+            if (const auto id = editor_.pick(ray, false, pane.flat())) line_objects_ = {*id};
+        }
+        line_ready_ = false;
+        start_ = snap(start_);
+        now_ = start_;
+        drag_ = Drag::line;
+        return;
+    }
+    if (tool_ == Tool::points && handle) {
+        if (handle->kind == HandleKind::point) {
+            if (std::find(chosen_grips_.begin(), chosen_grips_.end(), handle->point) == chosen_grips_.end()) {
+                if (!ImGui::GetIO().KeyCtrl) chosen_grips_.clear();
+                chosen_grips_.push_back(handle->point);
+            }
+            axis_ = -1;
+            grab_plane(grips_[handle->point].at);
+        } else {
+            axis_ = handle->axis;
+            start_ = {};
+            for (const std::size_t i : chosen_grips_) start_ = start_ + grips_[i].at * (1.0 / static_cast<double>(chosen_grips_.size()));
+            amount_ = along(ray, start_, axis_of(axis_)).value_or(0);
+        }
+        now_ = start_;
+        drag_ = Drag::points;
+        return;
+    }
+    if (handle && handle->kind == HandleKind::ring) {
+        axis_ = handle->axis;
+        start_ = on_plane(pane, box_.center(), axis_of(axis_)).value_or(box_.center());
+        drag_ = Drag::turn;
+        return;
+    }
+    if (handle && (handle->kind == HandleKind::arrow || handle->kind == HandleKind::dot)) {
+        axis_ = handle->axis;
+        upper_ = handle->upper;
+        start_ = box_.center();
+        start_[axis_] = upper_ ? box_.max[axis_] : box_.min[axis_];
+        press_x_ = pane.x;
+        amount_ = along(ray, start_, axis_of(axis_)).value_or(0); // where it was grabbed
+        now_ = start_ + axis_of(axis_) * amount_;
+        drag_ = handle->kind == HandleKind::arrow ? Drag::axis : Drag::resize;
+        return;
+    }
+    // On the selection: move it. Anywhere else: a frame.
+    if ((tool_ == Tool::select || tool_ == Tool::rotate) && !objects_.empty()) {
+        for (const Hit& hit : editor_.visible_hits(ray)) {
+            const ObjectId id = editor_.scene().objects()[hit.object].id;
+            const bool mine = editor_.selected(id) || editor_.selected(editor_.whole(id));
+            if (mine) {
+                grab_plane(pane.flat() ? ray.origin : ray.origin + ray.direction * hit.distance);
+                drag_ = Drag::plane;
+                return;
+            }
+            if (!pane.flat()) break;
+        }
+    }
+    if (tool_ == Tool::select || tool_ == Tool::rotate || tool_ == Tool::points) drag_ = Drag::box;
+}
+
+Aabb Tools::beside_walls(Aabb inside) const {
+    const double wall = editor_.settings.wall;
+    Aabb outside = inside;
+    for (int i = 0; i < 3; ++i) outside.min[i] -= wall, outside.max[i] += wall;
+    Aabb search = outside;
+    for (int i = 0; i < 2; ++i) search.min[i] -= wall, search.max[i] += wall;
+    std::array<double, 4> best{wall + 0.01, wall + 0.01, wall + 0.01, wall + 0.01}, move{};
+    for (const ObjectId id : editor_.touching(search)) {
+        const auto slot = editor_.scene().find(id);
+        const Aabb& other = editor_.scene().objects()[*slot].bounds;
+        if (std::find(made_.begin(), made_.end(), editor_.whole(id)) != made_.end() || other.max.z <= inside.min.z || other.min.z >= inside.max.z) continue;
+        for (int i = 0; i < 2; ++i) {
+            const double low = other.max[i] - outside.min[i], high = other.min[i] - outside.max[i];
+            const auto a = static_cast<std::size_t>(i * 2);
+            // Only thin things that stand beside it, not what is inside the new room.
+            if (other.max[i] - other.min[i] > wall * 4) continue;
+            if (std::abs(low) < best[a] && other.min[i] < inside.min[i]) best[a] = std::abs(low), move[a] = low;
+            if (std::abs(high) < best[a + 1] && other.max[i] > inside.max[i]) best[a + 1] = std::abs(high), move[a + 1] = high;
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        inside.min[i] += move[static_cast<std::size_t>(i * 2)];
+        inside.max[i] += move[static_cast<std::size_t>(i * 2 + 1)];
+    }
+    return inside;
+}
+
+Aabb Tools::shape_box(const PaneInput& pane, Vec3 a, Vec3 b) const {
+    const Settings& s = editor_.settings;
+    const double height = tool_ == Tool::room ? s.room_height : s.block_height;
+    Aabb box;
+    box.add(a);
+    box.add(b);
+    if (!pane.flat()) {
+        box.min.z = start_.z;
+        box.max.z = start_.z + height;
+    } else {
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(pane.view.forward[i]) < 0.5) continue;
+            const Aabb old = editor_.live_active() ? box_ : editor_.selection_bounds();
+            box.min[i] = i == 2 ? level_ : old.empty() ? 0 : old.min[i];
+            box.max[i] = box.min[i] + (i == 2 ? height : old.empty() ? 128 : old.max[i] - old.min[i]);
+        }
+    }
+    const std::vector<double> typed = typed_numbers();
+    for (int i = 0; i < 3; ++i) {
+        const auto n = static_cast<std::size_t>(i);
+        if (n < typed.size() && typed[n] > 0) {
+            // It grows from where the drag began.
+            if (b[i] < a[i] && i < 2) box.min[i] = box.max[i] - typed[n];
+            else box.max[i] = box.min[i] + typed[n];
+        }
+        if (box.max[i] - box.min[i] < 0.125) box.max[i] = box.min[i] + std::max(s.grid_size, 1.0);
+    }
+    return tool_ == Tool::room && typed.empty() ? beside_walls(box) : box;
+}
+
+void Tools::make_shape(const PaneInput& pane, bool one_click) {
+    const Settings& s = editor_.settings;
+    Vec3 a = start_, b = now_;
+    if (one_click) {
+        const double side = tool_ == Tool::room ? 384 : 128;
+        a = snap(start_ - Vec3{side / 2, side / 2, 0});
+        if (!pane.flat()) a.z = start_.z;
+        b = a + Vec3{side, side, 0};
+        if (pane.flat()) b = b + Vec3{0, 0, s.block_height};
+    }
+    const Aabb box = shape_box(pane, a, b);
+    const Vec3 way = b - a;
+    Heading heading = std::abs(way.x) >= std::abs(way.y) ? (way.x < 0 ? Heading::west : Heading::east) : (way.y < 0 ? Heading::south : Heading::north);
+    if (tool_ == Tool::arch) heading = box.size().x >= box.size().y ? Heading::north : Heading::east; // one walks through the long side
+    const Surfaces surfaces{s.texture, tool_ == Tool::room ? s.floor_texture : "", tool_ == Tool::room ? s.ceiling_texture : ""};
+    now_ = b;
+    const std::string label_text = std::string("Add ") + ascii_lower(info(tool_).name);
+    editor_.live(label_text.c_str(), [&](MapEdit& e) -> Status {
+        ShapeSpec spec;
+        spec.kind = kind_of(tool_);
+        spec.box = box;
+        spec.heading = heading;
+        spec.sides = s.sides;
+        spec.wall = s.wall;
+        spec.step = s.step;
+        auto made = tool_ == Tool::curve ? add_curve(editor_.document(), e, curve_, box, heading, s.texture, caps_) : add_shape(editor_.document(), e, spec, surfaces);
+        if (!made) return made.error();
+        made_ = *made;
+        if (editor_.active_layer > 0) return e.set_layer(made_, editor_.active_layer);
+        return {};
+    });
+    box_ = box;
+}
+
+void Tools::update(const PaneInput& pane) {
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const std::vector<double> typed = typed_numbers();
+    const bool lock = editor_.settings.texture_lock;
+    // A point entity lands with its origin on the grid, everything else with its lower corner.
+    const auto anchor = [&] {
+        if (objects_.size() == 1 && !editor_.has_brushes()) {
+            const auto at = editor_.document().locate(objects_[0]);
+            if (at.found() && !at.is_primitive() && !editor_.live_active()) start_anchor_ = entity_transform(editor_.document().content().entities[at.entity]).origin;
+            return start_anchor_;
+        }
+        return box_.min;
+    };
+    const auto move = [&](Vec3 offset) {
+        offset_ = offset;
+        editor_.live(copy_ ? "Duplicate" : "Move", [&](MapEdit& e) -> Status {
+            if (!copy_) return offset == Vec3{} ? Status() : e.transform(objects_, Transform::move(offset), lock);
+            auto copies = e.insert(copy_objects(editor_.document().content(), objects_), offset);
+            if (!copies) return copies.error();
+            made_ = *copies;
+            return {};
+        });
+    };
+    switch (drag_) {
+    case Drag::none: break;
+    case Drag::box: break;
+    case Drag::shape: {
+        const auto at = pane.flat() ? ground(pane) : on_plane(pane, start_, {0, 0, 1});
+        if (!at) break;
+        now_ = snap(*at);
+        make_shape(pane, false);
+        break;
+    }
+    case Drag::plane: {
+        const auto at = on_plane(pane, start_, plane_normal_);
+        if (!at) break;
+        const Vec3 base = anchor(), raw = *at - start_;
+        Vec3 offset;
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(plane_normal_[i]) < 0.5) offset[i] = snap(base[i] + raw[i]) - base[i];
+        }
+        // A tiny move must not push something off its place because it was not on the grid.
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(raw[i]) < editor_.settings.grid_size / 2 && !ImGui::GetIO().KeyCtrl) offset[i] = 0;
+        }
+        move(offset);
+        break;
+    }
+    case Drag::axis: {
+        const auto at = along(ray, start_, axis_of(axis_));
+        if (!at) break;
+        const double base = anchor()[axis_], raw = *at - amount_;
+        double by = std::abs(raw) < editor_.settings.grid_size / 2 && !ImGui::GetIO().KeyCtrl ? 0 : snap(base + raw) - base;
+        if (!typed.empty()) by = typed[0];
+        move(axis_of(axis_) * by);
+        break;
+    }
+    case Drag::resize: {
+        const auto at = along(ray, start_, axis_of(axis_));
+        if (!at) break;
+        double by = snap(start_[axis_] + *at - amount_) - start_[axis_];
+        const double size = box_.max[axis_] - box_.min[axis_];
+        if (!typed.empty() && typed[0] > 0) by = upper_ ? typed[0] - size : size - typed[0];
+        offset_ = axis_of(axis_) * by;
+        editor_.live("Resize", [&](MapEdit& e) { return resize(editor_.document(), e, objects_, axis_, upper_, by, lock); });
+        break;
+    }
+    case Drag::turn: {
+        const Vec3 middle = box_.center(), axis = axis_of(axis_);
+        const auto at = on_plane(pane, middle, axis);
+        if (!at) break;
+        const Vec3 a = normalized(start_ - middle), b = normalized(*at - middle);
+        double angle = std::atan2(dot(cross(a, b), axis), dot(a, b)) * 180 / std::numbers::pi;
+        if (!ImGui::GetIO().KeyCtrl) angle = std::round(angle / turn_step_) * turn_step_;
+        if (!typed.empty()) angle = typed[0];
+        offset_ = axis * angle;
+        now_ = *at;
+        Vec3 center = middle;
+        if (objects_.size() == 1 && !editor_.has_brushes()) center = anchor();
+        editor_.live("Turn", [&](MapEdit& e) { return angle == 0 ? Status() : e.transform(objects_, Transform::rotate(axis, angle, center), lock); });
+        break;
+    }
+    case Drag::opening: {
+        if (const auto at = on_plane(pane, start_, wall_normal_)) now_ = *at;
+        break;
+    }
+    case Drag::line: {
+        if (const auto at = on_plane(pane, start_, plane_normal_)) now_ = snap(*at);
+        break;
+    }
+    case Drag::points: {
+        Vec3 offset;
+        if (axis_ >= 0) {
+            const auto at = along(ray, start_, axis_of(axis_));
+            if (!at) break;
+            offset[axis_] = typed.empty() ? snap(start_[axis_] + *at - amount_) - start_[axis_] : typed[0];
+        } else {
+            const auto at = on_plane(pane, start_, plane_normal_);
+            if (!at) break;
+            for (int i = 0; i < 3; ++i) {
+                if (std::abs(plane_normal_[i]) < 0.5) offset[i] = snap(at->operator[](i)) - start_[i];
+            }
+        }
+        offset_ = offset;
+        std::vector<Vec3> corners;
+        for (const std::size_t i : chosen_grips_) corners.insert(corners.end(), grips_[i].corners.begin(), grips_[i].corners.end());
+        editor_.live("Move corners", [&](MapEdit& e) -> Status {
+            if (offset == Vec3{}) return {};
+            const auto same = [&](Vec3 p) { return std::any_of(corners.begin(), corners.end(), [&](Vec3 c) { return length(c - p) < 0.05; }); };
+            return e.change(objects_, [&](Primitive& p) -> Status {
+                if (auto* patch = std::get_if<Patch>(&p.data)) {
+                    for (PatchPoint& point : patch->points) {
+                        if (same(point.position)) point.position = point.position + offset;
+                    }
+                    return {};
+                }
+                auto* brush = std::get_if<Brush>(&p.data);
+                if (!brush) return {};
+                const std::vector<Vec3> mine = corners_of(build_shape(*brush));
+                return std::any_of(mine.begin(), mine.end(), same) ? move_corners(*brush, corners, offset, lock) : Status();
+            });
+        });
+        break;
+    }
+    }
+    error_ = editor_.live_error();
+}
+
+void Tools::finish(const PaneInput& pane) {
+    const Drag was = drag_;
+    switch (was) {
+    case Drag::none: break;
+    case Drag::box: {
+        const double x0 = std::min(press_x_, pane.x), x1 = std::max(press_x_, pane.x), y0 = std::min(press_y_, pane.y), y1 = std::max(press_y_, pane.y);
+        if (tool_ == Tool::points) {
+            if (!ImGui::GetIO().KeyCtrl) chosen_grips_.clear();
+            for (std::size_t i = 0; i < grips_.size(); ++i) {
+                ImVec2 p;
+                if (to_screen(pane.view, grips_[i].at, p) && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && std::find(chosen_grips_.begin(), chosen_grips_.end(), i) == chosen_grips_.end()) chosen_grips_.push_back(i);
+            }
+            break;
+        }
+        std::vector<ObjectId> found = editor_.inside([&](const Aabb& box) {
+            if (box.empty()) return false;
+            for (int i = 0; i < 8; ++i) {
+                ImVec2 p;
+                if (!to_screen(pane.view, corner_of(box, i), p) || p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) return false;
+            }
+            return true;
+        });
+        if (ImGui::GetIO().KeyCtrl) {
+            std::vector<ObjectId> all = editor_.selection();
+            for (const ObjectId id : found) {
+                if (!editor_.selected(id)) all.push_back(id);
+            }
+            found = std::move(all);
+        }
+        editor_.select(std::move(found));
+        break;
+    }
+    case Drag::shape:
+        level_ = pane.flat() ? level_ : start_.z;
+        if (editor_.finish_live()) {
+            editor_.select(made_);
+            drag_ = Drag::none;
+            done_with_tool();
+        } else if (!error_.empty()) {
+            editor_.report(Severity::warning, "Nothing was made: " + error_);
+        }
+        break;
+    case Drag::plane:
+    case Drag::axis:
+        // A copy on top of the original would only be in the way.
+        if (offset_ == Vec3{}) {
+            editor_.cancel_live();
+            break;
+        }
+        editor_.finish_live();
+        if (copy_) editor_.select(made_);
+        break;
+    case Drag::resize:
+    case Drag::turn:
+    case Drag::points:
+        if (!editor_.finish_live()) offset_ = {};
+        if (!error_.empty()) editor_.report(Severity::warning, "This does not work: " + error_);
+        break;
+    case Drag::opening:
+        if (const auto opening = opening_at(pane, false)) {
+            cut_opening(*opening);
+            drag_ = Drag::none;
+            done_with_tool();
+        }
+        break;
+    case Drag::line:
+        line_ready_ = length(now_ - start_) > 0.1 && !line_objects_.empty();
+        if (line_ready_ && editor_.selection().empty()) editor_.select(line_objects_);
+        break;
+    }
+    drag_ = Drag::none;
+    error_.clear();
+}
+
+void Tools::click(const PaneInput& pane) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const auto surface = [&]() -> std::optional<FaceRef> {
+        for (const Hit& hit : editor_.visible_hits(ray)) {
+            if (hit.side >= 0) return FaceRef{editor_.scene().objects()[hit.object].id, hit.side};
+        }
+        return std::nullopt;
+    };
+    if (tool_ == Tool::paint) {
+        const auto hits = editor_.visible_hits(ray);
+        const auto hit = std::find_if(hits.begin(), hits.end(), [&](const Hit& h) { return editor_.scene().objects()[h.object].primitive != nullptr; });
+        if (hit == hits.end()) return editor_.select({});
+        const SceneObject& object = editor_.scene().objects()[hit->object];
+        const FaceRef face{object.id, hit->side};
+        const Brush* brush = object.primitive->brush();
+        const auto& names = editor_.document().content().shaders;
+        if (io.KeyAlt) {
+            const ShaderId shader = brush ? brush->faces[static_cast<std::size_t>(hit->side)].shader : object.primitive->patch() ? object.primitive->patch()->shader : 0;
+            editor_.use_texture(names.name(shader));
+            if (brush) editor_.copied_face = brush->faces[static_cast<std::size_t>(hit->side)], editor_.copied_format = brush->format;
+            return editor_.report(Severity::info, "Took the texture " + names.name(shader) + ".");
+        }
+        const std::string texture = editor_.settings.texture;
+        editor_.edit("Paint", [&](MapEdit& e) { return brush ? e.set_face_shader(face.brush, static_cast<std::size_t>(face.side), texture) : e.set_shader(std::span(&face.brush, 1), texture); });
+        if (brush) editor_.select_face(face, io.KeyCtrl);
+        else editor_.select({face.brush});
+        return;
+    }
+    if (draws_shape(tool_)) {
+        const auto at = ground(pane);
+        if (!at) return;
+        start_ = *at;
+        make_shape(pane, true);
+        level_ = pane.flat() ? level_ : start_.z;
+        if (editor_.finish_live()) {
+            editor_.select(made_);
+            done_with_tool();
+        }
+        return;
+    }
+    if (tool_ == Tool::opening) {
+        const auto opening = opening_at(pane, true);
+        if (!opening) return editor_.report(Severity::info, "Click a wall. The opening goes through it.");
+        cut_opening(*opening);
+        return done_with_tool();
+    }
+    if (tool_ == Tool::entity) return add_entity(pane);
+    if (tool_ == Tool::path) return add_path_point(pane);
+    if (tool_ == Tool::points) {
+        make_handles(pane);
+        if (const Handle* handle = handle_under(pane)) {
+            if (handle->kind != HandleKind::point) return;
+            const auto it = std::find(chosen_grips_.begin(), chosen_grips_.end(), handle->point);
+            const bool had = it != chosen_grips_.end();
+            if (!io.KeyCtrl) chosen_grips_ = {handle->point};
+            else if (had) chosen_grips_.erase(it);
+            else chosen_grips_.push_back(handle->point);
+            return;
+        }
+        chosen_grips_.clear();
+    }
+    if (tool_ == Tool::cut) line_ready_ = false;
+    if (io.KeyShift) {
+        if (const auto face = surface()) editor_.select_face(*face, io.KeyCtrl);
+        return;
+    }
+    const auto id = editor_.pick(ray, !io.KeyCtrl, pane.flat());
+    if (!id) {
+        if (!io.KeyCtrl) editor_.select({});
+    } else if (io.KeyCtrl) {
+        editor_.toggle(*id);
+    } else {
+        editor_.select({*id});
+    }
+}
+
+// ---- Openings
+
+std::optional<Tools::Opening> Tools::opening_at(const PaneInput& pane, bool one_click) const {
+    Vec3 normal = wall_normal_, a = start_, b = now_;
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    if (one_click) {
+        const auto hits = editor_.visible_hits(ray);
+        if (hits.empty() || hits.front().side < 0) return std::nullopt;
+        const Brush* brush = editor_.scene().objects()[hits.front().object].primitive->brush();
+        normal = brush->faces[static_cast<std::size_t>(hits.front().side)].plane().normal;
+        a = b = tidy(ray.origin + ray.direction * hits.front().distance);
+    } else if (!wall_) {
+        return std::nullopt;
+    }
+    const bool upright = std::abs(normal.z) < 0.7;
+    const Vec3 right = normalized(upright ? cross(Vec3{0, 0, 1}, normal) : cross(Vec3{0, 1, 0}, normal)), up = cross(normal, right);
+    const auto grid = [&](double v) { return std::round(v / editor_.settings.grid_size) * editor_.settings.grid_size; };
+    double u0 = dot(a, right), u1 = dot(b, right), v0 = dot(a, up), v1 = dot(b, up);
+    if (one_click) {
+        const double w = window_opening_ ? window_width_ : door_width_, h = window_opening_ || !upright ? window_height_ : door_height_;
+        u0 = grid(u0 - w / 2);
+        u1 = u0 + w;
+        if (window_opening_ || !upright) {
+            v0 = grid(v0 - h / 2);
+        } else {
+            // A door stands on the floor in front of the wall.
+            const Vec3 before = a + normal * 1;
+            double floor = 1e9;
+            for (const Hit& hit : editor_.scene().pick({before, {0, 0, -1}})) floor = std::min(floor, hit.distance);
+            v0 = floor < 1024 ? dot(before - Vec3{0, 0, floor}, up) : grid(v0 - h / 2);
+        }
+        v1 = v0 + h;
+    } else {
+        u0 = grid(u0), u1 = grid(u1), v0 = grid(v0), v1 = grid(v1);
+        const std::vector<double> typed = typed_numbers();
+        if (!typed.empty() && typed[0] > 0) u1 = u0 + (u1 < u0 ? -typed[0] : typed[0]);
+        if (typed.size() > 1 && typed[1] > 0) v1 = v0 + (v1 < v0 ? -typed[1] : typed[1]);
+    }
+    if (u0 > u1) std::swap(u0, u1);
+    if (v0 > v1) std::swap(v0, v1);
+    if (u1 - u0 < 0.5 || v1 - v0 < 0.5) return std::nullopt;
+    const double w = dot(a, normal);
+    const auto point = [&](double u, double v) { return right * u + up * v + normal * w; };
+    Opening out;
+    out.corners[0] = point(u0, v0);
+    out.corners[1] = point(u1, v0);
+    out.corners[2] = point(u1, v1);
+    out.corners[3] = point(u0, v1);
+    out.inwards = -normal;
+    // Every wall behind that touches this one gets the same hole.
+    Aabb behind;
+    for (const Vec3 c : out.corners) {
+        behind.add(c);
+        behind.add(c + out.inwards * 512);
+    }
+    const std::vector<ObjectId> brushes = editor_.touching(behind);
+    out.depth = std::max(wall_thickness(editor_.document(), brushes, a, out.inwards), wall_thickness(editor_.document(), brushes, point((u0 + u1) / 2, (v0 + v1) / 2), out.inwards));
+    if (out.depth <= 0) return std::nullopt;
+    out.depth = std::min(out.depth, 512.0);
+    return out;
+}
+
+void Tools::cut_opening(const Opening& o) {
+    std::vector<Vec3> points;
+    for (const Vec3 c : o.corners) {
+        points.push_back(c - o.inwards * 0.0);
+        points.push_back(c + o.inwards * o.depth);
+    }
+    const auto hole = make_hull(points, 0, editor_.document().content().brush_format);
+    if (!hole) return;
+    Aabb box;
+    for (const Vec3 p : points) box.add(p);
+    const std::vector<ObjectId> brushes = editor_.touching(box);
+    if (editor_.edit(window_opening_ ? "Cut window" : "Cut door", [&](MapEdit& e) -> Status {
+            const auto count = carve(editor_.document(), e, std::span(&*hole, 1), brushes);
+            if (!count) return count.error();
+            return *count > 0 ? Status() : Status(Error{ErrorCode::invalid_argument, "there is no wall here.", "", "Click a brush."});
+        })) editor_.select({});
+}
+
+// ---- Cutting in two
+
+std::optional<Plane> Tools::cut_plane() const {
+    const Vec3 normal = normalized(cross(now_ - start_, plane_normal_));
+    if (length(normal) < 0.5) return std::nullopt;
+    return Plane{normal, dot(normal, start_)};
+}
+
+void Tools::apply_cut(Keep keep) {
+    const auto plane = cut_plane();
+    if (!plane) return;
+    std::vector<ObjectId> made;
+    const std::vector<ObjectId> ids = editor_.selection().empty() ? line_objects_ : editor_.selection();
+    if (editor_.edit("Cut", [&](MapEdit& e) -> Status {
+            auto parts = split(editor_.document(), e, ids, *plane, keep);
+            if (!parts) return parts.error();
+            made = std::move(*parts);
+            return {};
+        })) {
+        editor_.select(std::move(made));
+        line_ready_ = false;
+        done_with_tool();
+    }
+}
+
+// ---- Entities
+
+std::optional<Vec3> Tools::entity_place(const PaneInput& pane, std::string_view classname) const {
+    const EntityClass* c = editor_.catalogue->find(classname);
+    const Aabb box = c && !c->box.empty() ? c->box : Aabb{{-8, -8, -8}, {8, 8, 8}};
+    const auto grid = [&](double v) { return std::round(v / editor_.settings.grid_size) * editor_.settings.grid_size; };
+    if (pane.flat()) {
+        Vec3 p = *ground(pane);
+        for (int i = 0; i < 3; ++i) p[i] = std::abs(pane.view.forward[i]) > 0.5 && i != 2 ? p[i] : grid(p[i]);
+        if (std::abs(pane.view.forward.z) > 0.5) p.z = level_ - box.min.z;
+        return p;
+    }
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const auto hits = editor_.visible_hits(ray);
+    Vec3 normal{0, 0, 1}, at;
+    if (hits.empty()) {
+        const auto plane = on_plane(pane, {0, 0, level_}, {0, 0, 1});
+        if (!plane) return std::nullopt;
+        at = *plane;
+    } else {
+        at = ray.origin + ray.direction * hits.front().distance;
+        const SceneObject& object = editor_.scene().objects()[hits.front().object];
+        if (object.primitive && object.primitive->brush() && hits.front().side >= 0) normal = object.primitive->brush()->faces[static_cast<std::size_t>(hits.front().side)].plane().normal;
+    }
+    // Far enough from the surface that its box touches it.
+    double reach = 0;
+    for (int i = 0; i < 8; ++i) reach = std::max(reach, -dot(corner_of(box, i), normal));
+    Vec3 p = at;
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(normal[i]) < 0.7) p[i] = grid(p[i]);
+    }
+    return tidy(p + normal * reach);
+}
+
+void Tools::add_entity(const PaneInput& pane) {
+    if (!entity_key_.empty() && entity_value_.empty()) return editor_.report(Severity::warning, entity_key_ == "model" ? "Choose a model in Assets first, then click here again." : "Choose a sound in Assets first, then click here again.");
+    const auto at = entity_place(pane, entity_);
+    if (!at) return;
+    const bool faces = entity_.starts_with("team_CTF_") || entity_.starts_with("info_player");
+    const double angle = faces ? std::round(view_yaw / 45) * 45 : 0;
+    ObjectId made = 0;
+    if (editor_.edit(("Place " + entity_).c_str(), [&](MapEdit& e) -> Status {
+            const auto entity = add_point_entity(e, *editor_.catalogue, entity_, *at, angle < 0 ? angle + 360 : angle);
+            if (!entity) return entity.error();
+            made = *entity;
+            if (!entity_key_.empty()) {
+                if (auto s = e.set_key(made, entity_key_, entity_value_); !s) return s;
+            }
+            return editor_.active_layer > 0 ? e.set_layer(std::span(&made, 1), editor_.active_layer) : Status();
+        })) {
+        editor_.select({made});
+        done_with_tool();
+    }
+}
+
+void Tools::add_path_point(const PaneInput& pane) {
+    const auto at = entity_place(pane, "info_train_spline_main");
+    if (!at) return;
+    ObjectId made = 0;
+    const MapContent& map = editor_.document().content();
+    const auto last = editor_.document().locate(last_path_);
+    if (editor_.edit("Add path point", [&](MapEdit& e) -> Status {
+            // SP_info_train_spline_main in g_mover.c: a name, the next point as target, and control points.
+            const auto point = add_point_entity(e, *editor_.catalogue, "info_train_spline_main", *at);
+            if (!point) return point.error();
+            made = *point;
+            const std::string name = unused_name(map, "path");
+            if (auto s = e.set_key(made, "targetname", name); !s) return s;
+            if (!last.found()) return {};
+            if (auto s = e.set_key(last_path_, "target", name); !s) return s;
+            if (!curved_) return {};
+            const Vec3 from = place_of(last.entity);
+            // Goes on in the direction that the path had, so that the corner is round.
+            Vec3 bend = (from + *at) * 0.5;
+            for (const EntityLink& link : links_) {
+                if (link.kind == EntityLink::Kind::path && link.to == last_path_) {
+                    const Vec3 before = link.controls.empty() ? place_of(link.from_entity) : link.controls.back();
+                    bend = from + normalized(from - before) * (length(*at - from) / 2);
+                }
+            }
+            for (int i = 0; i < 3; ++i) bend[i] = std::round(bend[i]);
+            const auto control = add_point_entity(e, *editor_.catalogue, "info_train_spline_control", bend);
+            if (!control) return control.error();
+            const std::string control_name = unused_name(map, "path_control");
+            if (auto s = e.set_key(*control, "targetname", control_name); !s) return s;
+            return e.set_key(last_path_, "control", control_name);
+        })) {
+        last_path_ = made;
+        editor_.select({made});
+    }
+}
+
+Vec3 Tools::place_of(std::uint32_t index) const {
+    const Entity& entity = editor_.document().content().entities[index];
+    if (entity.primitives.empty()) return entity_transform(entity).origin;
+    Aabb box;
+    for (const PrimitivePtr& p : entity.primitives) {
+        if (const auto slot = editor_.scene().find(p->id)) box.add(editor_.scene().objects()[*slot].bounds);
+    }
+    return box.center();
+}
+
+// ---- What is drawn over the map
+
+void Tools::draw_links(const PaneInput& pane, ImDrawList* list) {
+    if (links_version_ != editor_.selection_version) {
+        links_version_ = editor_.selection_version;
+        links_ = find_links(editor_.document().content());
+    }
+    const bool many = links_.size() > 400;
+    const double seconds = ImGui::GetTime();
+    for (const EntityLink& link : links_) {
+        const bool mine = editor_.selected(link.from) || editor_.selected(link.to);
+        if (!mine && (many || !editor_.settings.entities)) continue;
+        const Vec3 from = place_of(link.from_entity), to = place_of(link.to_entity);
+        const ImVec4 base = link.kind == EntityLink::Kind::path ? ImVec4{0.95f, 0.8f, 0.3f, 1} : link.kind == EntityLink::Kind::control ? ImVec4{0.95f, 0.8f, 0.3f, 0.45f} : ImVec4{0.4f, 0.85f, 0.9f, 1};
+        const ImU32 color = ImGui::GetColorU32({base.x, base.y, base.z, base.w * (mine ? 1.0f : 0.5f)});
+        if (link.kind == EntityLink::Kind::path) {
+            Vec3 last = from;
+            for (int i = 1; i <= 32; ++i) {
+                const Vec3 next = path_point(from, link.controls, to, i / 32.0);
+                draw_line(pane, list, last, next, color, mine ? 2.5f : 1.5f);
+                last = next;
+            }
+            if (play_path_) {
+                ImVec2 p;
+                if (to_screen(pane.view, path_point(from, link.controls, to, std::fmod(seconds / 2, 1.0)), p)) list->AddCircleFilled({pane.corner.x + p.x, pane.corner.y + p.y}, ImGui::GetFontSize() * 0.4f, ImGui::GetColorU32(colors::selected));
+            }
+        } else {
+            draw_line(pane, list, from, to, color, mine ? 2.0f : 1.0f);
+        }
+        // An arrow in the middle shows the direction.
+        ImVec2 a, b;
+        const Vec3 half = path_point(from, link.controls, to, 0.5), after = path_point(from, link.controls, to, 0.52);
+        if (link.kind != EntityLink::Kind::control && to_screen(pane.view, half, a) && to_screen(pane.view, after, b)) {
+            const float x = b.x - a.x, y = b.y - a.y, size = std::hypot(x, y);
+            if (size > 0.01f) {
+                const float s = ImGui::GetFontSize() * 0.45f, dx = x / size * s, dy = y / size * s;
+                const ImVec2 at{pane.corner.x + a.x, pane.corner.y + a.y};
+                list->AddTriangleFilled({at.x + dx, at.y + dy}, {at.x - dx - dy, at.y - dy + dx}, {at.x - dx + dy, at.y - dy - dx}, color);
+            }
+        }
+    }
+}
+
+void Tools::draw_measure(const PaneInput& pane, ImDrawList* list) const {
+    const ImVec2 mouse{pane.corner.x + static_cast<float>(pane.x) + ImGui::GetFontSize() * 1.3f, pane.corner.y + static_cast<float>(pane.y) + ImGui::GetFontSize()};
+    std::string text;
+    switch (drag_) {
+    case Drag::shape: text = text_of(box_.size()); break;
+    case Drag::plane:
+    case Drag::axis:
+    case Drag::points:
+        for (int i = 0; i < 3; ++i) {
+            if (offset_[i] != 0) text += (text.empty() ? "" : "  ") + std::string(axis_names[i]) + " " + (offset_[i] > 0 ? "+" : "") + text_of(offset_[i]);
+        }
+        if (text.empty()) text = "0";
+        break;
+    case Drag::resize: text = std::string(axis_names[axis_]) + " " + text_of(box_.max[axis_] - box_.min[axis_] + (upper_ ? 1 : -1) * offset_[axis_]); break;
+    case Drag::turn: text = text_of(offset_[axis_]) + " degrees"; break;
+    case Drag::opening:
+        if (const auto o = opening_at(pane, false)) text = text_of(length(o->corners[1] - o->corners[0])) + " x " + text_of(length(o->corners[3] - o->corners[0]));
+        break;
+    case Drag::line: text = text_of(length(now_ - start_)); break;
+    default: return;
+    }
+    if (!typed_.empty()) text += "   typed: " + typed_;
+    if (!error_.empty()) text += "\n" + error_;
+    label(list, mouse, text, ImGui::GetColorU32(error_.empty() ? colors::text : colors::warning));
+}
+
+void Tools::draw(const PaneInput& pane, ImDrawList* list) {
+    draw_links(pane, list);
+    const ImVec2 corner = pane.corner;
+    const float unit = ImGui::GetFontSize();
+    const ImU32 orange = ImGui::GetColorU32(colors::selected);
+    // The selected sides.
+    for (const FaceRef& f : editor_.faces()) {
+        const auto slot = editor_.scene().find(f.brush);
+        const Brush* brush = slot && editor_.scene().objects()[*slot].primitive ? editor_.scene().objects()[*slot].primitive->brush() : nullptr;
+        if (!brush || editor_.faces().size() > 500) continue;
+        const BrushShape shape = build_shape(*brush);
+        if (static_cast<std::size_t>(f.side) >= shape.sides.size()) continue;
+        const auto& side = shape.sides[static_cast<std::size_t>(f.side)];
+        for (std::size_t i = 0; i < side.size(); ++i) draw_line(pane, list, side[i], side[(i + 1) % side.size()], orange, 2.5f);
+    }
+    if (drag_ != Drag::none && pane.number == pane_) {
+        if (drag_ == Drag::box) {
+            const ImVec2 a{corner.x + static_cast<float>(press_x_), corner.y + static_cast<float>(press_y_)}, b{corner.x + static_cast<float>(pane.x), corner.y + static_cast<float>(pane.y)};
+            const ImVec2 low{std::min(a.x, b.x), std::min(a.y, b.y)}, high{std::max(a.x, b.x), std::max(a.y, b.y)};
+            list->AddRectFilled(low, high, IM_COL32(90, 160, 220, 40));
+            list->AddRect(low, high, ImGui::GetColorU32(colors::accent));
+        }
+        if (drag_ == Drag::axis || drag_ == Drag::resize) {
+            const ImU32 color = ImGui::GetColorU32(axis_colors[axis_]);
+            draw_line(pane, list, start_ - axis_of(axis_) * 4096, start_ + axis_of(axis_) * 4096, color, 1);
+        }
+        if (drag_ == Drag::turn) {
+            const Vec3 middle = box_.center();
+            const auto points = ring_points(middle, axis_, ring_radius(pane.view, middle));
+            for (std::size_t i = 0; i + 1 < points.size(); ++i) draw_line(pane, list, points[i], points[i + 1], ImGui::GetColorU32(axis_colors[axis_]), 2);
+            draw_line(pane, list, middle, start_, ImGui::GetColorU32(ImGuiCol_TextDisabled), 1);
+            draw_line(pane, list, middle, now_, orange, 1.5f);
+        }
+    }
+    const bool show_opening = tool_ == Tool::opening && ((drag_ == Drag::opening && pane.number == pane_) || (drag_ == Drag::none && pane.hovered));
+    if (show_opening) {
+        if (const auto o = opening_at(pane, drag_ == Drag::none)) {
+            for (int i = 0; i < 4; ++i) {
+                const Vec3 a = o->corners[i], b = o->corners[(i + 1) % 4], in = o->inwards * o->depth;
+                draw_line(pane, list, a, b, orange, 2.5f);
+                draw_line(pane, list, a + in, b + in, orange, 1);
+                draw_line(pane, list, a, a + in, orange, 1);
+            }
+        }
+    }
+    if (draws_shape(tool_) && drag_ == Drag::none && pane.hovered) {
+        // Where the first corner will be.
+        if (const auto at = ground(pane)) {
+            Vec3 p = snap(*at);
+            if (!pane.flat()) p.z = at->z;
+            const double size = editor_.settings.grid_size;
+            for (int i = 0; i < 3; ++i) draw_line(pane, list, p - axis_of(i) * (i == 2 ? 0 : size * 2), p + axis_of(i) * size * 2, ImGui::GetColorU32(axis_colors[i]), 2);
+        }
+    }
+    if ((tool_ == Tool::entity || tool_ == Tool::path) && pane.hovered) {
+        const std::string name = tool_ == Tool::path ? "info_train_spline_main" : entity_;
+        if (const auto at = entity_place(pane, name)) {
+            const EntityClass* c = editor_.catalogue->find(name);
+            Aabb box = c && !c->box.empty() ? c->box : Aabb{{-8, -8, -8}, {8, 8, 8}};
+            box.min = box.min + *at;
+            box.max = box.max + *at;
+            draw_box(pane, list, box, orange, 2);
+            if (const auto last = editor_.document().locate(last_path_); tool_ == Tool::path && last.found()) draw_line(pane, list, place_of(last.entity), *at, orange, 1);
+        }
+    }
+    if (tool_ == Tool::cut && ((drag_ == Drag::line && pane.number == pane_) || line_ready_)) {
+        draw_line(pane, list, start_, now_, orange, 2.5f);
+        if (const auto plane = cut_plane()) {
+            // A short mark on the side that "in front" means.
+            const Vec3 middle = (start_ + now_) * 0.5;
+            const double size = pixel_size(pane.view, middle) * unit * 2;
+            draw_line(pane, list, middle, middle + plane->normal * size, ImGui::GetColorU32(colors::accent), 3);
+            ImVec2 p;
+            if (to_screen(pane.view, middle + plane->normal * (size * 1.2), p)) label(list, {corner.x + p.x, corner.y + p.y}, "A", ImGui::GetColorU32(colors::accent));
+            const Vec3 in = plane_normal_ * (pane.flat() ? 0 : -1);
+            Aabb box = bounds_of(editor_.document(), line_objects_);
+            const double depth = box.empty() ? 0 : std::abs(dot(box.size(), Vec3{std::abs(in.x), std::abs(in.y), std::abs(in.z)}));
+            draw_line(pane, list, start_, start_ + in * depth, orange, 1);
+            draw_line(pane, list, now_, now_ + in * depth, orange, 1);
+            draw_line(pane, list, start_ + in * depth, now_ + in * depth, orange, 1);
+        }
+    }
+
+    find_grips();
+    make_handles(pane);
+    const Handle* hot = pane.hovered && !pressed_ ? handle_under(pane) : nullptr;
+    const auto at_screen = [&](ImVec2 p) { return ImVec2{corner.x + p.x, corner.y + p.y}; };
+    for (const Handle& h : handles_) {
+        const bool on = &h == hot;
+        const ImU32 color = on ? orange : ImGui::GetColorU32(axis_colors[h.axis]);
+        const ImVec2 a = at_screen(h.at), b = at_screen(h.end);
+        if (h.kind == HandleKind::dot) {
+            const float r = unit * (on ? 0.42f : 0.32f);
+            list->AddRectFilled({a.x - r, a.y - r}, {a.x + r, a.y + r}, IM_COL32(20, 22, 26, 255), 2);
+            list->AddRectFilled({a.x - r + 1.5f, a.y - r + 1.5f}, {a.x + r - 1.5f, a.y + r - 1.5f}, on ? orange : IM_COL32(240, 240, 240, 255), 2);
+        } else if (h.kind == HandleKind::arrow) {
+            const float x = b.x - a.x, y = b.y - a.y, size = std::hypot(x, y);
+            if (size < 6) continue; // it points at the viewer
+            const float s = unit * 0.55f, dx = x / size * s, dy = y / size * s;
+            list->AddLine(a, b, IM_COL32(20, 22, 26, 200), on ? 7.0f : 5.5f);
+            list->AddLine(a, b, color, on ? 4.5f : 3.0f);
+            list->AddTriangleFilled({b.x + dx * 1.4f, b.y + dy * 1.4f}, {b.x - dx * 0.2f - dy * 0.8f, b.y - dy * 0.2f + dx * 0.8f}, {b.x - dx * 0.2f + dy * 0.8f, b.y - dy * 0.2f - dx * 0.8f}, color);
+        } else if (h.kind == HandleKind::ring) {
+            const Vec3 middle = editor_.selection_bounds().center();
+            const auto points = ring_points(middle, h.axis, ring_radius(pane.view, middle));
+            for (std::size_t i = 0; i + 1 < points.size(); ++i) draw_line(pane, list, points[i], points[i + 1], color, on ? 4.5f : 2.5f);
+        } else {
+            const bool chosen = std::find(chosen_grips_.begin(), chosen_grips_.end(), h.point) != chosen_grips_.end();
+            const float r = unit * (on ? 0.38f : 0.27f);
+            list->AddRectFilled({a.x - r, a.y - r}, {a.x + r, a.y + r}, IM_COL32(20, 22, 26, 255));
+            list->AddRectFilled({a.x - r + 1.5f, a.y - r + 1.5f}, {a.x + r - 1.5f, a.y + r - 1.5f}, on || chosen ? orange : ImGui::GetColorU32(colors::accent));
+        }
+    }
+    if (pane.number == pane_ && drag_ != Drag::none) {
+        if (drag_ == Drag::shape) draw_box(pane, list, box_, IM_COL32(255, 255, 255, 110), 1);
+        draw_measure(pane, list);
+    } else if (hot && (hot->kind == HandleKind::dot || hot->kind == HandleKind::arrow)) {
+        const Aabb box = editor_.selection_bounds();
+        const std::string text = hot->kind == HandleKind::dot ? "Drag to resize, " + std::string(axis_names[hot->axis]) + " is " + text_of(box.size()[hot->axis]) : std::string("Drag to move along ") + axis_names[hot->axis];
+        label(list, {corner.x + static_cast<float>(pane.x) + unit * 1.3f, corner.y + static_cast<float>(pane.y) + unit}, text, ImGui::GetColorU32(ImGuiCol_Text));
+    }
+}
+
+std::string Tools::hint(const PaneInput& pane) const {
+    const char* camera = pane.flat() ? "" : "   |   Hold the right button and W A S D to fly";
+    if (drag_ != Drag::none && drag_ != Drag::box && drag_ != Drag::line) return "Type a number for an exact value, hold Ctrl to leave the grid, Escape cancels";
+    std::string text;
+    switch (tool_) {
+    case Tool::select:
+        text = editor_.selection().empty() ? "Click selects. Choose Room or Block on the left to build. Shift+click selects one side" : "Drag it to move, arrows for one direction, dots to resize. Shift+drag copies, Delete removes, click again goes deeper";
+        break;
+    case Tool::rotate: text = "Drag a ring to turn. Ctrl turns freely"; break;
+    case Tool::points: text = "Click a point, Ctrl+click adds, a frame takes many. Then drag them"; break;
+    case Tool::cut: text = line_ready_ ? "Enter keeps both parts. The buttons above keep only one" : "Draw a line across the brush that you want to cut"; break;
+    case Tool::paint: text = "Click paints one side. Alt+click takes the texture from a side. Pick others in Assets below"; break;
+    case Tool::opening: text = "Click a wall for this size, or drag your own"; break;
+    case Tool::entity: text = "Click where it should stand. Shift+click places several"; break;
+    case Tool::path: text = "Click the next point. Enter or Escape ends the path"; break;
+    case Tool::stairs:
+    case Tool::ramp: text = "Drag on the ground in the direction that goes up, or click for a standard size"; break;
+    default: text = "Drag on the ground, or click for a standard size. Shift keeps the tool"; break;
+    }
+    return text + camera;
+}
+
+void Tools::draw_options() {
+    Settings& s = editor_.settings;
+    const float unit = ImGui::GetFontSize();
+    bool save = false;
+    const auto number = [&](const char* name, double& value, double low, double high, const char* help) {
+        auto v = static_cast<float>(value);
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(name);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(unit * 4.5f);
+        if (ImGui::DragFloat((std::string("##") + name).c_str(), &v, 1, static_cast<float>(low), static_cast<float>(high), "%.6g", ImGuiSliderFlags_AlwaysClamp)) value = v;
+        save |= ImGui::IsItemDeactivatedAfterEdit();
+        tooltip(help);
+    };
+    const auto texture = [&](const char* name, std::string& value) {
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(name);
+        ImGui::SameLine();
+        ImGui::PushID(name);
+        if (draw_texture) draw_texture(value, ImGui::GetFrameHeight());
+        ImGui::PopID();
+        tooltip((value + "\nClick to use the texture that is chosen in Assets. Dragging one here works too.").c_str());
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(AssetDrag::type)) {
+                const auto* drag = static_cast<const AssetDrag*>(payload->Data);
+                const std::string_view asset = drag->name;
+                if (asset.starts_with("textures/")) value = std::string(asset.substr(9)), save = true;
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (&value != &s.texture && ImGui::IsItemClicked()) value = s.texture, save = true;
+    };
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + unit * 0.3f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(colors::selected, "%s", info(tool_).name);
+    tooltip(info(tool_).help);
+    const auto choice = [&](const char* name, int& value, int mine) {
+        ImGui::SameLine();
+        ImGui::RadioButton(name, &value, mine);
+    };
+    switch (tool_) {
+    case Tool::select:
+    case Tool::rotate: {
+        ImGui::SameLine(0, unit);
+        ImGui::BeginDisabled(editor_.selection().empty());
+        if (ImGui::Button("Turn left")) editor_.turn({0, 0, 1}, 90);
+        ImGui::SameLine();
+        if (ImGui::Button("Turn right")) editor_.turn({0, 0, 1}, -90);
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror X")) editor_.flip(0);
+        ImGui::SameLine();
+        if (ImGui::Button("Mirror Y")) editor_.flip(1);
+        ImGui::SameLine();
+        if (ImGui::Button("Copy")) editor_.duplicate({s.grid_size, s.grid_size, 0});
+        tooltip("Makes a second one beside it. Shift+drag does the same.");
+        ImGui::SameLine();
+        if (ImGui::Button("Delete")) editor_.delete_selection();
+        ImGui::EndDisabled();
+        if (tool_ == Tool::rotate) number("Steps of", turn_step_, 1, 90, "Degrees. Hold Ctrl to turn freely.");
+        ImGui::SameLine(0, unit);
+        save |= ImGui::Checkbox("Textures move along", &s.texture_lock);
+        break;
+    }
+    case Tool::room:
+        number("Height", s.room_height, 8, 4096, "From floor to ceiling");
+        number("Walls", s.wall, 1, 256, "Thickness of walls, floor and ceiling");
+        texture("Wall", s.texture);
+        texture("Floor", s.floor_texture);
+        texture("Ceiling", s.ceiling_texture);
+        ImGui::SameLine();
+        if (ImGui::Button("Open sky")) s.ceiling_texture = "skies/sd_siwa", save = true;
+        tooltip("Makes the ceiling of new rooms a sky.");
+        break;
+    case Tool::block:
+    case Tool::ramp:
+    case Tool::cylinder:
+    case Tool::cone:
+    case Tool::stairs:
+    case Tool::arch:
+    case Tool::curve:
+        number("Height", s.block_height, 1, 4096, "How high new ones are. Drag the upper dot to change it later.");
+        if (tool_ == Tool::stairs) number("Step", s.step, 1, 64, "Height of one step. Players climb at most 18.");
+        if (tool_ == Tool::arch) number("Thickness", s.wall, 1, 256, "Of the arch");
+        if (tool_ == Tool::cylinder || tool_ == Tool::cone || tool_ == Tool::arch) {
+            auto sides = static_cast<double>(s.sides);
+            number("Sides", sides, 3, 64, "More look rounder and cost more");
+            s.sides = static_cast<int>(sides);
+        }
+        if (tool_ == Tool::curve) {
+            int kind = static_cast<int>(curve_);
+            const std::pair<const char*, CurveKind> kinds[] = {{"Pipe", CurveKind::pipe}, {"Rounded corner", CurveKind::quarter}, {"Half round", CurveKind::end_cap}, {"Cone", CurveKind::cone}, {"Sheet", CurveKind::sheet}};
+            for (const auto& [name, k] : kinds) choice(name, kind, static_cast<int>(k));
+            curve_ = static_cast<CurveKind>(kind);
+            ImGui::SameLine();
+            ImGui::Checkbox("Closed ends", &caps_);
+        }
+        texture("Texture", s.texture);
+        break;
+    case Tool::opening: {
+        int window = window_opening_;
+        ImGui::SameLine(0, unit);
+        choice("Door", window, 0);
+        choice("Window", window, 1);
+        window_opening_ = window != 0;
+        number("Width", window_opening_ ? window_width_ : door_width_, 1, 2048, "Of an opening made with one click. A player is 36 wide.");
+        number("Height", window_opening_ ? window_height_ : door_height_, 1, 2048, "Of an opening made with one click. A player is 72 high.");
+        break;
+    }
+    case Tool::cut:
+        ImGui::SameLine(0, unit);
+        ImGui::BeginDisabled(!line_ready_);
+        if (ImGui::Button("Keep both parts")) apply_cut(Keep::both);
+        ImGui::SameLine();
+        if (ImGui::Button("Keep only A")) apply_cut(Keep::front);
+        ImGui::SameLine();
+        if (ImGui::Button("Remove A")) apply_cut(Keep::back);
+        ImGui::EndDisabled();
+        break;
+    case Tool::points:
+        ImGui::SameLine(0, unit);
+        choice("Corners", grip_mode_, 0);
+        choice("Edges", grip_mode_, 1);
+        choice("Sides", grip_mode_, 2);
+        ImGui::SameLine(0, unit);
+        if (ImGui::Button("Put on grid")) editor_.snap_to_grid();
+        break;
+    case Tool::paint: texture("Texture", s.texture); break;
+    case Tool::entity:
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(entity_.c_str());
+        if (const EntityClass* c = editor_.catalogue->find(entity_)) tooltip(c->text.c_str());
+        if (!entity_key_.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", entity_value_.empty() ? "Choose one in Assets below" : entity_value_.c_str());
+        }
+        break;
+    case Tool::path:
+        ImGui::SameLine(0, unit);
+        ImGui::Checkbox("Curved", &curved_);
+        tooltip("Adds a control point between two points. Drag it to bend the path.");
+        ImGui::SameLine();
+        ImGui::Checkbox("Play", &play_path_);
+        tooltip("Moves a dot along every path. Each part takes the same time here. The script sets the real speed.");
+        break;
+    }
+    if (tool_ != Tool::select && tool_ != Tool::rotate && tool_ != Tool::points && tool_ != Tool::paint && tool_ != Tool::path) {
+        ImGui::SameLine(0, unit);
+        ImGui::Checkbox("Make several", &several_);
+        tooltip("Keeps this tool after each use. Holding Shift does the same.");
+        if (tool_ != Tool::cut) {
+            ImGui::SameLine();
+            if (ImGui::Button("Done")) choose(Tool::select);
+        }
+    }
+    if (save) editor_.save_settings_soon();
+}
+
+} // namespace spline

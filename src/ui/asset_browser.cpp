@@ -163,6 +163,10 @@ void AssetBrowser::draw_item(std::size_t index, float side) {
     if (ImGui::Selectable("##item", chosen, ImGuiSelectableFlags_AllowDoubleClick, {side, side + line + 4})) {
         chosen_ = item.name;
         chosen_kind_ = item.kind;
+        if (const std::string_view name = item.name; (item.kind == AssetKind::texture || item.kind == AssetKind::shader) && name.starts_with("textures/")) {
+            editor_.use_texture(std::string(name.substr(9)));
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) editor_.apply_texture(std::string(name.substr(9)));
+        }
         if (item.kind == AssetKind::sound && editor_.assets) sounds_.play(editor_.assets->vfs, item.name, [this](const Error& e) { editor_.report(e); });
     }
     if (ImGui::BeginDragDropSource()) {
@@ -208,7 +212,7 @@ void AssetBrowser::draw_details() {
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("Choose something to see where it comes from.");
         ImGui::Spacing();
-        ImGui::TextDisabled("Drag a texture onto a surface to use it there. Drag a model or a sound into the map to place it.");
+        ImGui::TextDisabled("Click a texture to build and paint with it. Double-click puts it on everything that is selected, and dragging puts it on one side. Drag a model or a sound into the map to place it.");
         ImGui::PopTextWrapPos();
         return;
     }
@@ -224,6 +228,10 @@ void AssetBrowser::draw_details() {
     } else if (ImGui::Button(sounds_.playing() && sounds_.name() == chosen_ ? "Stop" : "Play")) {
         if (sounds_.playing() && sounds_.name() == chosen_) sounds_.stop();
         else sounds_.play(assets.vfs, chosen_, [this](const Error& e) { editor_.report(e); });
+    }
+    if ((chosen_kind_ == AssetKind::texture || chosen_kind_ == AssetKind::shader) && chosen_.starts_with("textures/")) {
+        if (ImGui::Button("Use on selection")) editor_.apply_texture(chosen_.substr(9));
+        tooltip("Puts it on the selected sides or objects.");
     }
     bool favourite = editor_.settings.favourites.contains(chosen_);
     if (ImGui::Checkbox("Favourite", &favourite)) {

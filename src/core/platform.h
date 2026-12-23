@@ -28,6 +28,8 @@ struct HardwareInfo {
 
 const HardwareInfo& hardware_info();
 std::uint64_t process_memory_bytes();
+std::uint32_t process_id();
+bool process_runs(std::uint32_t id);
 
 // The command line as UTF-8. On Windows argv loses characters outside the
 // system code page, so this reads the wide command line instead.

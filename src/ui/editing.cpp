@@ -1,0 +1,575 @@
+// What the editor does to the selection, and what it hides, fixes and keeps
+// for after a crash.
+#include "ui/editor.h"
+
+#include "core/log.h"
+#include "core/platform.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+
+namespace fs = std::filesystem;
+
+namespace spline {
+
+namespace {
+
+Status done(const Result<std::vector<ObjectId>>& result) { return result ? Status() : Status(result.error()); }
+
+Aabb around(Vec3 half) { return {-half, half}; }
+
+} // namespace
+
+void Editor::set_sizes(Scene& scene) const {
+    scene.set_looks([known = catalogue](std::string_view name) {
+        Scene::Look look;
+        const EntityClass* c = known->find(name);
+        if (!c) return look;
+        look.box = c->box.empty() ? around({8, 8, 8}) : c->box;
+        // Black and the lone green of lights say nothing on a dark background.
+        const float most = std::max({c->color[0], c->color[1], c->color[2]});
+        if (most > 0.25f) look.color = c->color;
+        look.model = c->model;
+        return look;
+    });
+}
+
+void Editor::set_catalogue(Catalogue loaded) {
+    catalogue = std::make_shared<const Catalogue>(std::move(loaded));
+    set_sizes(scene_);
+    check_soon();
+}
+
+void Editor::show_changes() {
+    scene_changed(scene_.sync(document_->content(), &hidden_));
+    ++selection_version; // the outline follows moved objects
+    check_soon();
+}
+
+std::span<const ObjectId> Editor::targets(const char* what) {
+    if (selection_.empty()) report(Severity::info, std::string("Select something to ") + what + " first.");
+    return selection_;
+}
+
+// ---- Selection
+
+ObjectId Editor::whole(ObjectId object) const {
+    const auto at = document_->locate(object);
+    return at.found() && at.is_primitive() && at.entity != 0 ? document_->content().entities[at.entity].id : object;
+}
+
+bool Editor::locked(const SceneObject& object) const {
+    if (locked_.empty() && locked_layers_.empty()) return false;
+    if (locked_.contains(object.id) || locked_.contains(object.entity)) return true;
+    int layer = 0;
+    if (object.primitive) layer = object.primitive->layer;
+    else if (const auto at = document_->locate(object.id); at.found()) layer = document_->content().entities[at.entity].layer;
+    return locked_layers_.contains(layer);
+}
+
+void Editor::select_face(FaceRef face, bool add) {
+    std::vector<FaceRef> faces = add ? faces_ : std::vector<FaceRef>();
+    if (const auto it = std::find(faces.begin(), faces.end(), face); it != faces.end()) faces.erase(it);
+    else faces.push_back(face);
+    select_faces(std::move(faces));
+}
+
+void Editor::select_faces(std::vector<FaceRef> faces) {
+    selection_.clear();
+    faces_ = std::move(faces);
+    ++selection_version;
+}
+
+std::vector<ObjectId> Editor::inside(const std::function<bool(const Aabb&)>& test) const {
+    // A group counts when all of it is inside.
+    std::map<ObjectId, bool> found;
+    for (const SceneObject& object : scene_.objects()) {
+        if (object.id == 0 || locked(object) || (!object.primitive && !settings.entities)) continue;
+        const bool in = test(object.bounds);
+        const auto [it, fresh] = found.emplace(whole(object.id), in);
+        if (!fresh) it->second = it->second && in;
+    }
+    std::vector<ObjectId> out;
+    for (const auto& [id, in] : found) {
+        if (in) out.push_back(id);
+    }
+    return out;
+}
+
+void Editor::select_all() {
+    select(inside([](const Aabb&) { return true; }));
+}
+
+void Editor::select_inverse() {
+    std::vector<ObjectId> all = inside([](const Aabb&) { return true; });
+    const std::unordered_set<ObjectId> old(selection_.begin(), selection_.end());
+    std::erase_if(all, [&](ObjectId id) { return old.contains(id); });
+    select(std::move(all));
+}
+
+void Editor::select_same_texture() {
+    std::unordered_set<ShaderId> wanted;
+    const auto& entities = document_->content().entities;
+    for (const FaceRef& f : chosen_faces()) {
+        const auto at = document_->locate(f.brush);
+        wanted.insert(entities[at.entity].primitives[at.primitive]->brush()->faces[static_cast<std::size_t>(f.side)].shader);
+    }
+    if (wanted.empty()) return report(Severity::info, "Select a side with this texture first: Shift+click.");
+    std::vector<FaceRef> out;
+    for (const SceneObject& object : scene_.objects()) {
+        const Brush* brush = object.id != 0 && object.primitive ? object.primitive->brush() : nullptr;
+        if (!brush || locked(object)) continue;
+        for (std::size_t i = 0; i < brush->faces.size(); ++i) {
+            if (wanted.contains(brush->faces[i].shader)) out.push_back({object.id, static_cast<int>(i)});
+        }
+    }
+    select_faces(std::move(out));
+}
+
+std::vector<ObjectId> Editor::touching(const Aabb& box) const {
+    std::vector<ObjectId> out;
+    for (const SceneObject& object : scene_.objects()) {
+        if (object.id != 0 && object.primitive && object.bounds.intersects(box)) out.push_back(object.id);
+    }
+    return out;
+}
+
+std::vector<ObjectId> Editor::selected_entities() const {
+    std::vector<ObjectId> out;
+    for (const ObjectId id : selection_) {
+        const ObjectId entity = whole(id);
+        const auto at = document_->locate(entity);
+        if (at.found() && !at.is_primitive() && std::find(out.begin(), out.end(), entity) == out.end()) out.push_back(entity);
+    }
+    return out;
+}
+
+bool Editor::has_brushes() const {
+    return std::any_of(selection_.begin(), selection_.end(), [&](ObjectId id) {
+        const auto at = document_->locate(id);
+        return at.found() && (at.is_primitive() || !document_->content().entities[at.entity].primitives.empty());
+    });
+}
+
+// ---- Changes
+
+void Editor::delete_selection() {
+    if (const auto ids = targets("delete"); !ids.empty()) edit("Delete", [&](MapEdit& e) { return e.remove(ids); });
+}
+
+std::string Editor::copy() const { return selection_.empty() ? std::string() : write_map(copy_objects(document_->content(), selection_)); }
+
+void Editor::duplicate(Vec3 offset) {
+    const auto ids = targets("copy");
+    if (ids.empty()) return;
+    std::vector<ObjectId> made;
+    if (edit("Duplicate", [&](MapEdit& e) {
+            auto copies = e.insert(copy_objects(document_->content(), ids), offset);
+            if (copies) made = *copies;
+            return done(copies);
+        })) select(std::move(made));
+}
+
+void Editor::paste(const std::string& text, std::optional<Vec3> center) {
+    if (text.find('{') == std::string::npos) return report(Severity::info, "The clipboard holds no map objects. Copy some first.");
+    auto parsed = parse_map(text, "clipboard");
+    if (!parsed) return report(parsed.error());
+    Vec3 offset;
+    if (center) {
+        const MapDocument other(parsed->map);
+        std::vector<ObjectId> all;
+        for (const Entity& entity : other.content().entities) all.push_back(entity.id);
+        const Aabb box = bounds_of(other, all);
+        if (!box.empty()) {
+            // The middle of the bottom goes to this place.
+            offset = *center - Vec3{box.center().x, box.center().y, box.min.z};
+            for (int i = 0; i < 3; ++i) offset[i] = std::round(offset[i] / settings.grid_size) * settings.grid_size;
+        }
+    }
+    std::vector<ObjectId> made;
+    if (edit("Paste", [&](MapEdit& e) {
+            auto copies = e.insert(parsed->map, offset);
+            if (copies) made = *copies;
+            return done(copies);
+        })) select(std::move(made));
+}
+
+void Editor::nudge(Vec3 offset) {
+    if (!selection_.empty()) edit("Move", [&](MapEdit& e) { return e.transform(selection_, Transform::move(offset), settings.texture_lock); });
+}
+
+static Vec3 turning_point(const Aabb& box, double grid) {
+    Vec3 middle = box.center();
+    // On the grid, or brushes would leave it when their sides turn.
+    for (int i = 0; i < 3; ++i) middle[i] = std::round(middle[i] / grid) * grid;
+    return middle;
+}
+
+void Editor::turn(Vec3 axis, double degrees) {
+    if (const auto ids = targets("turn"); !ids.empty()) {
+        const auto entities = selected_entities();
+        const bool one_point = ids.size() == 1 && !has_brushes() && entities.size() == 1;
+        Vec3 center = turning_point(selection_bounds(), std::min(settings.grid_size, 8.0));
+        if (one_point) {
+            const auto at = document_->locate(entities[0]);
+            center = entity_transform(document_->content().entities[at.entity]).origin;
+        }
+        edit("Turn", [&](MapEdit& e) { return e.transform(ids, Transform::rotate(axis, degrees, center), settings.texture_lock); });
+    }
+}
+
+void Editor::flip(int axis) {
+    if (const auto ids = targets("mirror"); !ids.empty()) {
+        Vec3 factor{1, 1, 1};
+        factor[axis] = -1;
+        edit("Mirror", [&](MapEdit& e) { return e.transform(ids, Transform::scale(factor, selection_bounds().center()), settings.texture_lock); });
+    }
+}
+
+void Editor::hollow() {
+    const auto ids = targets("make hollow");
+    if (ids.empty()) return;
+    std::vector<ObjectId> made;
+    if (edit("Make hollow", [&](MapEdit& e) {
+            auto result = hollow_out(*document_, e, ids, settings.wall);
+            if (result) made = *result;
+            return done(result);
+        })) select(std::move(made));
+}
+
+void Editor::carve() {
+    const auto ids = targets("cut out of its surroundings");
+    if (ids.empty()) return;
+    std::vector<Brush> holes;
+    const auto mine = primitives_of(document_->content(), *document_, ids);
+    for (const ObjectId id : mine) {
+        const auto at = document_->locate(id);
+        if (const Brush* brush = document_->content().entities[at.entity].primitives[at.primitive]->brush()) holes.push_back(*brush);
+    }
+    std::vector<ObjectId> others = touching(selection_bounds());
+    const std::unordered_set<ObjectId> own(mine.begin(), mine.end());
+    std::erase_if(others, [&](ObjectId id) { return own.contains(id); });
+    edit("Cut out", [&](MapEdit& e) -> Status {
+        const auto count = spline::carve(*document_, e, holes, others);
+        if (!count) return count.error();
+        if (*count == 0) return Error{ErrorCode::invalid_argument, "nothing overlaps the selected brushes.", "", "Move them into the brush that should get the hole."};
+        return {};
+    });
+}
+
+void Editor::join() {
+    const auto ids = targets("join");
+    if (ids.empty()) return;
+    ObjectId made = 0;
+    if (edit("Join", [&](MapEdit& e) -> Status {
+            const auto one = spline::join(*document_, e, ids);
+            if (!one) return one.error();
+            made = *one;
+            return {};
+        })) select({made});
+}
+
+void Editor::make_entity(std::string_view classname) {
+    const auto ids = targets("turn into an entity");
+    if (ids.empty()) return;
+    ObjectId made = 0;
+    const auto primitives = primitives_of(document_->content(), *document_, ids);
+    if (edit(classname == "worldspawn" ? "Move to world" : "Make entity", [&](MapEdit& e) -> Status {
+            const auto one = spline::make_entity(*document_, e, ids, classname);
+            if (!one) return one.error();
+            made = *one;
+            return {};
+        })) select(classname == "worldspawn" ? primitives : std::vector<ObjectId>{made});
+}
+
+void Editor::group() { make_entity("func_group"); }
+void Editor::ungroup() { make_entity("worldspawn"); }
+
+void Editor::set_detail(bool detail) {
+    if (const auto ids = targets("change"); !ids.empty()) edit(detail ? "Make detail" : "Make structural", [&](MapEdit& e) { return spline::set_detail(e, ids, detail); });
+}
+
+void Editor::connect_selection() {
+    const auto entities = selected_entities();
+    if (entities.size() < 2) return report(Severity::info, "Select two entities first: the one that starts it, then Ctrl+click the one that reacts.");
+    edit("Connect", [&](MapEdit& e) -> Status {
+        for (std::size_t i = 0; i + 1 < entities.size(); ++i) {
+            if (auto s = connect(*document_, e, entities[i], entities.back()); !s) return s;
+        }
+        return {};
+    });
+}
+
+void Editor::ready_room() {
+    std::vector<ObjectId> made;
+    if (edit("Add ready room", [&](MapEdit& e) {
+            auto room = add_ready_room(*document_, e, *catalogue, {settings.texture, settings.floor_texture, settings.ceiling_texture});
+            if (room) made = *room;
+            return done(room);
+        })) select(std::move(made));
+}
+
+void Editor::snap_to_grid() {
+    const auto ids = targets("put on the grid");
+    if (ids.empty()) return;
+    const double grid = settings.grid_size;
+    edit("Put on grid", [&](MapEdit& e) -> Status {
+        const auto snap = [&](Vec3 p) {
+            for (int i = 0; i < 3; ++i) p[i] = std::round(p[i] / grid) * grid;
+            return p;
+        };
+        for (const ObjectId id : selected_entities()) {
+            const auto at = document_->locate(id);
+            const std::string* text = at.entity == 0 ? nullptr : document_->content().entities[at.entity].find("origin");
+            Vec3 origin;
+            if (!text || !parse_vector(*text, origin)) continue;
+            if (auto s = e.transform(std::span(&id, 1), Transform::move(snap(origin) - origin), settings.texture_lock); !s) return s;
+        }
+        return e.change(ids, [&](Primitive& p) -> Status {
+            if (auto* patch = std::get_if<Patch>(&p.data)) {
+                for (PatchPoint& point : patch->points) point.position = snap(point.position);
+            }
+            auto* brush = std::get_if<Brush>(&p.data);
+            if (!brush) return {};
+            std::vector<Vec3> corners = corners_of(build_shape(*brush));
+            for (Vec3& c : corners) c = snap(c);
+            auto fresh = make_hull(corners, brush->faces.empty() ? 0 : brush->faces[0].shader, brush->format);
+            if (!fresh) return Error{ErrorCode::invalid_argument, "a brush is too small for this grid.", "", "Choose a smaller grid."};
+            // Each new side takes the texture of the old side that looks the same way.
+            for (Face& face : fresh->faces) {
+                const Face* best = nullptr;
+                double most = -2;
+                for (const Face& old : brush->faces) {
+                    const double same = dot(old.plane().normal, face.plane().normal);
+                    if (same > most) most = same, best = &old;
+                }
+                if (!best) continue;
+                face.shader = best->shader;
+                face.tex = best->tex;
+                face.flags = best->flags;
+                face.has_flags = best->has_flags;
+            }
+            brush->faces = std::move(fresh->faces);
+            return {};
+        });
+    });
+}
+
+void Editor::set_key(const std::string& key, const std::string& value) {
+    const std::vector<ObjectId> entities = selected_entities();
+    const ObjectId world = document_->content().entities[0].id;
+    edit("Change value", [&](MapEdit& e) -> Status {
+        for (const ObjectId id : entities.empty() ? std::vector<ObjectId>{world} : entities) {
+            const auto at = document_->locate(id);
+            const std::string* old = document_->content().entities[at.entity].find(key);
+            if (value.empty() ? !old : old && *old == value) continue;
+            if (auto s = value.empty() ? e.remove_key(id, key) : e.set_key(id, key, value); !s) return s;
+        }
+        return {};
+    });
+}
+
+// ---- Textures
+
+void Editor::use_texture(const std::string& name) {
+    settings.texture = name;
+    save_settings_soon();
+}
+
+std::vector<FaceRef> Editor::chosen_faces() const {
+    if (!faces_.empty()) return faces_;
+    std::vector<FaceRef> out;
+    for (const ObjectId id : primitives_of(document_->content(), *document_, selection_)) {
+        const auto at = document_->locate(id);
+        const Brush* brush = document_->content().entities[at.entity].primitives[at.primitive]->brush();
+        for (std::size_t i = 0; brush && i < brush->faces.size(); ++i) out.push_back({id, static_cast<int>(i)});
+    }
+    return out;
+}
+
+Status Editor::change_faces(MapEdit& step, const FaceChange& change, const PatchChange& patch_change) const {
+    std::map<ObjectId, std::vector<int>> sides;
+    for (const FaceRef& f : chosen_faces()) sides[f.brush].push_back(f.side);
+    std::vector<ObjectId> ids;
+    for (const auto& [id, list] : sides) ids.push_back(id);
+    if (patch_change && faces_.empty()) {
+        for (const ObjectId id : primitives_of(document_->content(), *document_, selection_)) {
+            const auto at = document_->locate(id);
+            if (document_->content().entities[at.entity].primitives[at.primitive]->patch()) ids.push_back(id);
+        }
+    }
+    if (ids.empty()) return Error{ErrorCode::invalid_argument, "no surface is selected.", "", "Shift+click a side of a brush, or select whole brushes."};
+    const auto size_of = [&](ShaderId shader) { return texture_size ? texture_size(document_->content().shaders.name(shader)) : TextureSize{}; };
+    return step.change(ids, [&](Primitive& p) -> Status {
+        if (auto* patch = std::get_if<Patch>(&p.data)) {
+            patch_change(*patch, size_of(patch->shader));
+            return {};
+        }
+        auto* brush = std::get_if<Brush>(&p.data);
+        if (!brush) return {};
+        const BrushShape shape = build_shape(*brush);
+        for (const int side : sides[p.id]) {
+            const auto i = static_cast<std::size_t>(side);
+            if (i < shape.sides.size() && shape.sides[i].size() >= 3) change(brush->faces[i], brush->format, shape.sides[i], size_of(brush->faces[i].shader));
+        }
+        return {};
+    });
+}
+
+void Editor::edit_faces(const char* label, const FaceChange& change, const PatchChange& patch) {
+    edit(label, [&](MapEdit& step) { return change_faces(step, change, patch); });
+}
+
+void Editor::apply_texture(const std::string& name) {
+    use_texture(name);
+    if (faces_.empty() && selection_.empty()) return;
+    edit("Set texture", [&](MapEdit& step) -> Status {
+        if (faces_.empty()) return step.set_shader(selection_, name);
+        for (const FaceRef& f : faces_) {
+            if (auto s = step.set_face_shader(f.brush, static_cast<std::size_t>(f.side), name); !s) return s;
+        }
+        return {};
+    });
+}
+
+// ---- Hiding and locking
+
+void Editor::hide_selection() {
+    if (targets("hide").empty()) return;
+    hidden_.objects.insert(selection_.begin(), selection_.end());
+    select({});
+    show_changes();
+}
+
+void Editor::hide_others() {
+    if (targets("keep in view").empty()) return;
+    const std::vector<ObjectId> all = inside([](const Aabb&) { return true; });
+    std::unordered_set<ObjectId> kept;
+    for (const ObjectId id : selection_) kept.insert(whole(id));
+    for (const ObjectId id : all) {
+        if (!kept.contains(id)) hidden_.objects.insert(id);
+    }
+    show_changes();
+}
+
+void Editor::show_all() {
+    hidden_ = {};
+    show_changes();
+}
+
+void Editor::set_layer_hidden(int layer, bool hide) {
+    if (layer < 0) return;
+    if (hidden_.layers.size() <= static_cast<std::size_t>(layer)) hidden_.layers.resize(static_cast<std::size_t>(layer) + 1);
+    hidden_.layers[static_cast<std::size_t>(layer)] = hide;
+    show_changes();
+}
+
+void Editor::set_object_hidden(ObjectId id, bool hide) {
+    if (hide) hidden_.objects.insert(id);
+    else hidden_.objects.erase(id);
+    show_changes();
+}
+
+void Editor::set_layer_locked(int layer, bool lock) {
+    if (lock) locked_layers_.insert(layer);
+    else locked_layers_.erase(layer);
+    select({});
+}
+
+void Editor::set_object_locked(ObjectId id, bool lock) {
+    if (lock) locked_.insert(id);
+    else locked_.erase(id);
+    std::vector<ObjectId> kept = selection_;
+    std::erase_if(kept, [&](ObjectId s) { return locked_.contains(s) || locked_.contains(whole(s)); });
+    select(std::move(kept));
+}
+
+// ---- Problems
+
+void Editor::fix(const Problem& problem) {
+    edit("Fix problem", [&](MapEdit& e) { return apply_fix(e, problem.object, problem.fix); });
+}
+
+void Editor::fix_all() {
+    const std::vector<Problem> all = problems_;
+    std::size_t fixed = 0;
+    edit("Fix problems", [&](MapEdit& e) -> Status {
+        for (const Problem& p : all) {
+            if (p.fix == Fix::none || !document_->locate(p.object).found()) continue;
+            if (auto s = apply_fix(e, p.object, p.fix); !s) return s;
+            ++fixed;
+        }
+        return {};
+    });
+    report(Severity::info, "Fixed " + std::to_string(fixed) + (fixed == 1 ? " problem." : " problems.") + " Undo takes it back.");
+}
+
+// ---- Copies for after a crash
+
+fs::path Editor::autosave_file() const { return data_folder / "autosave" / (std::to_string(process_id()) + ".map"); }
+
+double Editor::seconds_to_autosave() const {
+    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || document_->history().state() == autosaved_state_) return -1;
+    const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - changed_at_).count();
+    return std::max(settings.autosave_minutes * 60 - waited, 0.0);
+}
+
+void Editor::autosave() {
+    if (data_folder.empty() || autosave_job_) return;
+    autosaved_state_ = document_->history().state();
+    autosave_written_ = true;
+    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, &system = jobs](Job&) {
+        std::error_code ec;
+        fs::create_directories(file.parent_path(), ec);
+        // The note goes first, so that a copy always says where it belongs.
+        const nlohmann::json note{{"original", path_to_utf8(original)}};
+        fs::path note_file = file;
+        note_file.replace_extension(".json");
+        Status status = save_file(note_file, note.dump(), {.backups = 0});
+        if (status) status = save_file(file, write_map(map), {.backups = 0});
+        system.post_to_main([this, status] {
+            autosave_job_.reset();
+            if (!status) {
+                report(status.error());
+            } else {
+                for (fs::path& old : replaced_copies_) {
+                    std::error_code gone;
+                    fs::remove(old, gone);
+                    fs::remove(old.replace_extension(".json"), gone);
+                }
+                replaced_copies_.clear();
+            }
+            if (!modified()) remove_autosave();
+        });
+    });
+}
+
+void Editor::remove_autosave() {
+    if (!autosave_written_ || autosave_job_) return;
+    autosave_written_ = false;
+    std::error_code ec;
+    fs::path file = autosave_file();
+    fs::remove(file, ec);
+    fs::remove(file.replace_extension(".json"), ec);
+}
+
+void Editor::open_recovered(const Recovered& item) {
+    const Recovered copy = item;
+    std::erase_if(recovered, [&](const Recovered& r) { return r.file == copy.file; });
+    open_file(copy.file, copy);
+}
+
+void Editor::forget_recovered() {
+    for (const Recovered& item : recovered) {
+        std::error_code ec;
+        fs::path file = item.file;
+        fs::remove(file, ec);
+        fs::remove(file.replace_extension(".json"), ec);
+    }
+    recovered.clear();
+}
+
+} // namespace spline

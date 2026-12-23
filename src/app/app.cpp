@@ -96,6 +96,8 @@ Status App::start(const AppOptions& options) {
         SDL_PushEvent(&event);
     });
     editor_ = std::make_unique<Editor>(*jobs_, data_folder, std::move(*settings));
+    if (auto catalogue = Catalogue::load(path_from_utf8(base ? base : "") / "data" / "catalogue" / "entities.json"); catalogue) editor_->set_catalogue(std::move(*catalogue));
+    else editor_->report(catalogue.error());
     if (settings_error) editor_->report(*settings_error);
     auto renderer = MapRenderer::create();
     if (!renderer) return renderer.error();
@@ -188,8 +190,13 @@ void App::step() {
     const bool minimized = !hidden_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) != 0;
     const bool now = !minimized && (redraws_ > 0 || workbench_->needs_frames() || materials_->waiting());
     SDL_Event event;
-    bool any = now ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, minimized ? -1 : settling_ ? 500 : ImGui::GetIO().WantTextInput ? 400 : -1);
-    if (!now && !any) {
+    int wait = minimized ? -1 : settling_ ? 500 : ImGui::GetIO().WantTextInput ? 400 : -1;
+    const double due = editor_->seconds_to_autosave();
+    const int until_copy = due < 0 ? -1 : static_cast<int>(std::min(due, 3600.0) * 1000) + 10;
+    const bool for_copy = until_copy >= 0 && (wait < 0 || until_copy < wait);
+    if (for_copy) wait = until_copy;
+    bool any = now ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, wait);
+    if (!now && !any && !for_copy) {
         settling_ = false;
         redraws_ = 1; // the pause is over: tooltips and the text cursor
     }

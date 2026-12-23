@@ -28,7 +28,9 @@ void Settings::remember_map(const std::string& path) {
 SettingsFiles write_settings(const Settings& s) {
     const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
-                   {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"brightness", s.brightness}};
+                   {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"brightness", s.brightness},
+                   {"look_inside", s.look_inside}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"texture", s.texture}, {"floor_texture", s.floor_texture},
+                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}};
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
 }
 
@@ -73,6 +75,24 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("mouse_speed", s.mouse_speed);
     get("brightness", s.brightness);
     get("text_size", s.text_size);
+    get("look_inside", s.look_inside);
+    get("texture_lock", s.texture_lock);
+    get("autosave_minutes", s.autosave_minutes);
+    get("key_preset", s.key_preset);
+    get("texture", s.texture);
+    get("floor_texture", s.floor_texture);
+    get("ceiling_texture", s.ceiling_texture);
+    get("wall", s.wall);
+    get("step", s.step);
+    get("room_height", s.room_height);
+    get("block_height", s.block_height);
+    get("sides", s.sides);
+    s.autosave_minutes = std::clamp(s.autosave_minutes, 0.0, 60.0);
+    s.wall = std::clamp(s.wall, 1.0, 256.0);
+    s.step = std::clamp(s.step, 1.0, 64.0);
+    s.room_height = std::clamp(s.room_height, 8.0, 4096.0);
+    s.block_height = std::clamp(s.block_height, 1.0, 4096.0);
+    s.sides = std::clamp(s.sides, 3, 64);
     s.grid_size = std::clamp(s.grid_size, 0.125, 1024.0);
     s.fly_speed = std::clamp(s.fly_speed, 10.0, 20000.0);
     s.mouse_speed = std::clamp(s.mouse_speed, 0.05, 10.0);

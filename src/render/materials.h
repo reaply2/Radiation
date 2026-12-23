@@ -48,6 +48,7 @@ public:
         GLuint sky_box = 0; // array texture with six layers
         int width = 64, height = 64;
         bool ready = false, missing = false;
+        bool hidden_side = false; // caulk
         bool plain = false; // a tool surface without a picture, drawn in its colour
         std::uint64_t stamp = 0; // of the files it came from
         std::array<float, 3> color{0.5f, 0.5f, 0.5f}; // from the name, for the flat mode

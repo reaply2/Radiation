@@ -49,7 +49,7 @@ Transform entity_transform(const Entity& entity) {
 
 namespace {
 
-// Until entity definitions come with milestone 3, names give the colour.
+// For classes that the catalogue does not describe.
 std::array<float, 3> entity_color(std::string_view name) {
     const auto starts = [&](const char* prefix) { return name.starts_with(prefix); };
     if (starts("light")) return {1.0f, 0.85f, 0.35f};
@@ -167,7 +167,8 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
         SceneObject& object = objects_[slot];
         object.id = object.entity = entity.id;
         object.transform = entity_transform(entity);
-        object.color = entity_color(entity.classname());
+        const Look look = looks_ ? looks_(entity.classname()) : Look{};
+        object.color = look.color.value_or(entity_color(entity.classname()));
         object.light = 0;
         if (entity.classname() == "light") {
             // CreateEntityLights in q3map2/light.cpp
@@ -182,8 +183,8 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
             }
         }
         const std::string* model = entity.find("model");
-        object.model = model && !model->starts_with('*') ? normalize_asset_name(*model) : std::string();
-        object.box = sizes_ ? sizes_(entity.classname()) : Aabb{};
+        object.model = model && !model->starts_with('*') ? normalize_asset_name(*model) : normalize_asset_name(look.model);
+        object.box = look.box;
         update_bounds(object);
         changes_.updated.push_back(slot);
     }

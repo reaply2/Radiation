@@ -3,6 +3,8 @@
 #include "ui/actions.h"
 #include "ui/asset_browser.h"
 #include "ui/game_setup.h"
+#include "ui/inspector.h"
+#include "ui/outliner.h"
 #include "ui/viewport.h"
 
 namespace spline {
@@ -26,8 +28,12 @@ private:
     void add_actions();
     void draw_menus();
     void draw_toolbar();
+    void draw_tools();
+    void draw_start(ImVec2 low, ImVec2 high); // what to do with an empty map
+    void draw_context_menu();
+    void draw_recovery();
+    void place_entity(const char* classname);
     void draw_status_bar();
-    void draw_inspector();
     void draw_problems();
     void draw_messages();
     void draw_dialogs();
@@ -46,10 +52,13 @@ private:
     Viewports views_;
     AssetBrowser browser_;
     GameSetup setup_;
+    Inspector inspector_;
+    Outliner outliner_;
 
     bool quit_ = false, reset_layout_ = false;
     bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
-    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true;
+    bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog
     bool ask_unsaved_ = false, ask_conflict_ = false;
     std::filesystem::path conflict_path_;

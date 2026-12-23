@@ -1,0 +1,593 @@
+#include "ui/inspector.h"
+
+#include "core/platform.h"
+#include "ui/theme.h"
+
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <numbers>
+#include <set>
+
+namespace spline {
+namespace {
+
+bool begin_table(const char* id) { return ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable); }
+
+void row(const char* name, const std::string& value) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextDisabled("%s", name);
+    ImGui::TableNextColumn();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(value.c_str());
+    ImGui::PopTextWrapPos();
+}
+
+double number_of(const std::string& text, double otherwise = 0) {
+    double value = otherwise;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return std::isfinite(value) ? value : otherwise;
+}
+
+std::string text_of(double v) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.6g", v + 0.0);
+    return text;
+}
+
+// A small round dial for a direction seen from above. East is 0, north is 90.
+bool dial(const char* id, double& degrees, float size) {
+    const ImVec2 at = ImGui::GetCursorScreenPos(), middle{at.x + size / 2, at.y + size / 2};
+    ImGui::InvisibleButton(id, {size, size});
+    bool changed = false;
+    if (ImGui::IsItemActive()) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        if (std::hypot(mouse.x - middle.x, mouse.y - middle.y) > 2) {
+            const double step = ImGui::GetIO().KeyCtrl ? 1 : 15;
+            double value = std::atan2(middle.y - mouse.y, mouse.x - middle.x) * 180 / std::numbers::pi;
+            value = std::round(value / step) * step;
+            if (value < 0) value += 360;
+            if (value >= 360) value = 0;
+            changed = value != degrees;
+            degrees = value;
+        }
+    }
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    list->AddCircleFilled(middle, size / 2, ImGui::GetColorU32(ImGuiCol_FrameBg));
+    list->AddCircle(middle, size / 2, ImGui::GetColorU32(ImGui::IsItemHovered() ? colors::accent : colors::quiet));
+    const double a = degrees * std::numbers::pi / 180;
+    const ImVec2 tip{middle.x + static_cast<float>(std::cos(a)) * size * 0.42f, middle.y - static_cast<float>(std::sin(a)) * size * 0.42f};
+    list->AddLine(middle, tip, ImGui::GetColorU32(colors::selected), 2.5f);
+    list->AddCircleFilled(tip, size * 0.07f, ImGui::GetColorU32(colors::selected));
+    tooltip("Drag to turn it. Hold Ctrl for single degrees.");
+    return changed;
+}
+
+} // namespace
+
+bool Inspector::class_list(bool brushes, std::string& chosen) {
+    const float unit = ImGui::GetFontSize();
+    if (ImGui::IsWindowAppearing()) {
+        class_text_[0] = 0;
+        ImGui::SetKeyboardFocusHere();
+    }
+    ImGui::SetNextItemWidth(unit * 20);
+    ImGui::InputTextWithHint("##class", "Search", class_text_, sizeof class_text_);
+    const std::string query = ascii_lower(class_text_);
+    bool done = false;
+    if (ImGui::BeginChild("##classes", {unit * 20, unit * 18})) {
+        for (const auto& [lower, c] : editor_.catalogue->classes()) {
+            if (c.brush != brushes || c.name == "worldspawn" || !c.in(editor_.game()) || lower.find(query) == std::string::npos) continue;
+            if (ImGui::Selectable(c.name.c_str())) {
+                chosen = c.name;
+                done = true;
+            }
+            if (!c.text.empty()) tooltip(c.text.c_str());
+        }
+    }
+    ImGui::EndChild();
+    if (done) ImGui::CloseCurrentPopup();
+    return done;
+}
+
+bool Inspector::live_field(const char* name, double& value, float speed, const char* format) {
+    auto v = static_cast<float>(value);
+    const bool changed = ImGui::DragFloat(name, &v, speed, 0, 0, format);
+    if (changed) value = v;
+    return changed;
+}
+
+// ---- Nothing selected
+
+void Inspector::draw_map() {
+    const MapDocument& doc = editor_.document();
+    const MapStats stats = count_objects(doc.content());
+    ImGui::SeparatorText(editor_.title().c_str());
+    if (begin_table("##map")) {
+        row("Entities", std::to_string(stats.entities));
+        row("Brushes", std::to_string(stats.brushes) + " (" + std::to_string(stats.detail_brushes) + " detail)");
+        row("Patches", std::to_string(stats.patches));
+        row("Faces", std::to_string(stats.faces));
+        row("Textures", std::to_string(editor_.used->size()));
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("Click something in the map to see and change its values.");
+    ImGui::PopTextWrapPos();
+    if (!doc.content().entities.empty()) draw_entity(doc.content().entities[0].id);
+}
+
+// ---- Place and size
+
+void Inspector::draw_placement() {
+    const Aabb box = editor_.selection_bounds();
+    if (box.empty()) return;
+    const bool sized = editor_.has_brushes();
+    Vec3 place = box.min, size = box.size();
+    if (!sized && editor_.selection().size() == 1) {
+        const auto at = editor_.document().locate(editor_.selection()[0]);
+        if (at.found() && !at.is_primitive()) place = entity_transform(editor_.document().content().entities[at.entity]).origin;
+    }
+    const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 4.2f) / 3 - ImGui::GetStyle().ItemSpacing.x;
+    const auto fields = [&](const char* name, Vec3 value, const auto& change) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", name);
+        for (int i = 0; i < 3; ++i) {
+            ImGui::SameLine(i == 0 ? ImGui::GetFontSize() * 4.2f : 0);
+            ImGui::SetNextItemWidth(width);
+            ImGui::PushID(i);
+            ImGui::PushID(name);
+            double v = value[i];
+            const bool changed = live_field("##v", v, static_cast<float>(std::max(editor_.settings.grid_size / 8, 0.125)));
+            if (ImGui::IsItemActivated()) base_ = value;
+            if (changed) change(i, v);
+            if (ImGui::IsItemDeactivated() && editor_.live_active()) {
+                if (!editor_.finish_live() && !editor_.live_error().empty()) editor_.report(Severity::warning, "This does not work: " + editor_.live_error());
+            }
+            tooltip(i == 0 ? "X. Drag sideways, or double-click to type." : i == 1 ? "Y. Drag sideways, or double-click to type." : "Z. Drag sideways, or double-click to type.");
+            ImGui::PopID();
+            ImGui::PopID();
+        }
+    };
+    const std::vector<ObjectId> ids = editor_.selection();
+    fields("Place", place, [&](int i, double v) {
+        Vec3 offset;
+        offset[i] = v - base_[i];
+        editor_.live("Move", [&](MapEdit& e) { return offset[i] == 0 ? Status() : e.transform(ids, Transform::move(offset), editor_.settings.texture_lock); });
+    });
+    if (sized) {
+        fields("Size", size, [&](int i, double v) {
+            editor_.live("Resize", [&](MapEdit& e) { return resize(editor_.document(), e, ids, i, true, v - base_[i], editor_.settings.texture_lock); });
+        });
+    }
+}
+
+// ---- Entities
+
+void Inspector::draw_key(const EntityClass* known, const std::string& key, const std::string& value) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(key.c_str());
+    if (const EntityKey* k = known ? known->key(key) : nullptr) tooltip(k->text.c_str());
+    ImGui::TableNextColumn();
+    ImGui::PushID(key.c_str());
+    const std::string lower = ascii_lower(key);
+    const float height = ImGui::GetFrameHeight(), gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    float extra = height + gap; // for the remove button
+    if (lower == "_color" || lower == "color") {
+        Vec3 c{1, 1, 1};
+        parse_vector(value, c);
+        float rgb[3] = {static_cast<float>(c.x), static_cast<float>(c.y), static_cast<float>(c.z)};
+        ImGui::SetNextItemWidth(-extra);
+        if (ImGui::ColorEdit3("##color", rgb, ImGuiColorEditFlags_Float)) {
+            const std::string text = text_of(std::round(rgb[0] * 1000) / 1000.0) + " " + text_of(std::round(rgb[1] * 1000) / 1000.0) + " " + text_of(std::round(rgb[2] * 1000) / 1000.0);
+            const auto ids = editor_.selected_entities();
+            editor_.live("Change colour", [&](MapEdit& e) -> Status {
+                for (const ObjectId id : ids) {
+                    if (auto s = e.set_key(id, key, text); !s) return s;
+                }
+                return {};
+            });
+        }
+        // The picker is a window of its own, so the end shows only when it no longer has the mouse.
+        if (editor_.live_active() && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::GetIO().WantTextInput) editor_.finish_live();
+    } else {
+        const bool angle = lower == "angle", names = lower.starts_with("target") || lower == "control" || lower.starts_with("control") || lower == "killtarget", model = lower == "model" || lower == "model2", sound = lower == "noise";
+        if (angle) {
+            double degrees = number_of(value);
+            const auto ids = editor_.selected_entities();
+            if (dial("##dial", degrees, height * 1.6f)) {
+                editor_.live("Turn", [&](MapEdit& e) -> Status {
+                    for (const ObjectId id : ids) {
+                        if (auto s = e.set_key(id, key, text_of(degrees)); !s) return s;
+                    }
+                    return {};
+                });
+            }
+            if (ImGui::IsItemDeactivated()) editor_.finish_live();
+            ImGui::SameLine();
+        }
+        if (names || model || sound) extra += height + gap;
+        char text[1024];
+        std::snprintf(text, sizeof text, "%s", value.c_str());
+        ImGui::SetNextItemWidth(-extra);
+        if (opened_key_ == key) {
+            ImGui::SetKeyboardFocusHere();
+            opened_key_.clear();
+        }
+        ImGui::InputText("##value", text, sizeof text);
+        if (ImGui::IsItemDeactivatedAfterEdit() && value != text) editor_.set_key(key, text);
+        if (names) {
+            ImGui::SameLine(0, gap);
+            if (ImGui::ArrowButton("##pick", ImGuiDir_Down)) ImGui::OpenPopup("##names");
+            tooltip("Choose one of the names in this map");
+            if (ImGui::BeginPopup("##names")) {
+                std::set<std::string> all;
+                for (const Entity& e : editor_.document().content().entities) {
+                    if (const std::string* name = e.find("targetname")) all.insert(*name);
+                }
+                if (all.empty()) ImGui::TextDisabled("Nothing in this map has a targetname yet.");
+                for (const std::string& name : all) {
+                    if (ImGui::Selectable(name.c_str(), name == value)) editor_.set_key(key, name);
+                }
+                ImGui::EndPopup();
+            }
+        } else if (model || sound) {
+            ImGui::SameLine(0, gap);
+            const std::string& chosen = browser_.chosen();
+            const bool fits = browser_.chosen_kind() == (model ? AssetKind::model : AssetKind::sound) && !chosen.empty();
+            if (ImGui::Button("<", {height, height})) {
+                if (fits) editor_.set_key(key, chosen);
+                else if (model && show_models) show_models();
+                else browser_.set_kind(AssetKind::sound);
+            }
+            tooltip(fits ? ("Use " + chosen).c_str() : "Choose one in Assets below, then press this again.");
+        }
+    }
+    if (lower != "classname") {
+        ImGui::SameLine(0, gap);
+        if (ImGui::Button("x", {height, height})) editor_.set_key(key, "");
+        tooltip("Remove this value");
+    }
+    ImGui::PopID();
+}
+
+void Inspector::draw_entity(ObjectId id) {
+    const MapDocument& doc = editor_.document();
+    const auto at = doc.locate(id);
+    if (!at.found() || at.is_primitive()) return;
+    // A copy, because each change replaces the entity while this is drawn.
+    const std::vector<KeyValue> keys = doc.content().entities[at.entity].keys;
+    const std::string classname(doc.content().entities[at.entity].classname());
+    const EntityClass* known = editor_.catalogue->find(classname);
+    const std::size_t count = editor_.selected_entities().size();
+    ImGui::SeparatorText(at.entity == 0 ? "World settings" : count > 1 ? (std::to_string(count) + " entities").c_str() : classname.c_str());
+    if (known && !known->text.empty() && ImGui::TreeNode("What it does")) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("%s", known->text.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::TreePop();
+    }
+    const auto find = [&](std::string_view key) -> const std::string* {
+        for (const KeyValue& kv : keys) {
+            if (iequals(kv.key, key)) return &kv.value;
+        }
+        return nullptr;
+    };
+    if (known && std::any_of(known->flags.begin(), known->flags.end(), [](const std::string& f) { return !f.empty(); })) {
+        const std::string* text = find("spawnflags");
+        auto flags = static_cast<unsigned>(std::clamp(text ? number_of(*text) : 0, 0.0, 4294967295.0));
+        for (std::size_t i = 0; i < known->flags.size(); ++i) {
+            if (known->flags[i].empty()) continue;
+            bool on = (flags >> i & 1) != 0;
+            if (ImGui::Checkbox(known->flags[i].c_str(), &on)) {
+                flags = on ? flags | 1u << i : flags & ~(1u << i);
+                editor_.set_key("spawnflags", flags ? std::to_string(flags) : "");
+            }
+        }
+    }
+    if (begin_table("##keys")) {
+        for (const KeyValue& kv : keys) {
+            if (kv.key == "classname" && at.entity == 0) continue;
+            draw_key(known, kv.key, kv.value);
+        }
+        ImGui::EndTable();
+    }
+    if (ImGui::Button("Add a value...")) ImGui::OpenPopup("##add");
+    if (ImGui::BeginPopup("##add")) {
+        const float unit = ImGui::GetFontSize();
+        const auto add = [&](const std::string& key) {
+            // It needs some text, because an empty value removes the key.
+            editor_.set_key(key, key == "_color" || key == "color" ? "1 1 1" : "0");
+            opened_key_ = key;
+            ImGui::CloseCurrentPopup();
+        };
+        ImGui::SetNextItemWidth(unit * 18);
+        const bool enter = ImGui::InputTextWithHint("##new", "Any name", new_key_, sizeof new_key_, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if ((ImGui::Button("Add") || enter) && new_key_[0]) {
+            add(new_key_);
+            new_key_[0] = 0;
+        }
+        std::vector<EntityKey> offered = known ? known->keys : std::vector<EntityKey>();
+        for (const char* common : {"targetname", "target", "scriptname", "angle"}) {
+            if (at.entity != 0 && !(known && known->key(common))) offered.push_back({common, std::string_view(common) == "scriptname" ? "The name of its block in the map script" : ""});
+        }
+        if (classname == "light" && !known->key("_color")) offered.push_back({"_color", "Red, green and blue from 0 to 1"});
+        for (const EntityKey& k : offered) {
+            if (find(k.name)) continue;
+            if (ImGui::Selectable(k.name.c_str())) add(k.name);
+            ImGui::PushTextWrapPos(unit * 26);
+            ImGui::TextDisabled("%s", k.text.substr(0, 160).c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndPopup();
+    }
+    if (at.entity != 0) {
+        ImGui::SameLine();
+        if (ImGui::Button("Change class...")) ImGui::OpenPopup("##class");
+        if (ImGui::BeginPopup("##class")) {
+            std::string chosen;
+            if (class_list(!doc.content().entities[at.entity].primitives.empty(), chosen)) editor_.set_key("classname", chosen);
+            ImGui::EndPopup();
+        }
+    }
+}
+
+// ---- Surfaces
+
+void Inspector::draw_uv(float side) {
+    const auto faces = editor_.chosen_faces();
+    if (faces.empty()) return;
+    const auto at = editor_.document().locate(faces[0].brush);
+    const Brush& brush = *editor_.document().content().entities[at.entity].primitives[at.primitive]->brush();
+    const BrushShape shape = build_shape(brush);
+    const auto n = static_cast<std::size_t>(faces[0].side);
+    if (n >= shape.sides.size() || shape.sides[n].size() < 3) return;
+    const std::string& name = editor_.document().content().shaders.name(brush.faces[n].shader);
+    const Materials::Material& m = materials_[materials_.find("textures/" + name)];
+    const auto outline = texture_outline(brush.faces[n], brush.format, shape.sides[n], editor_.texture_size(name));
+    std::array<double, 2> low{1e9, 1e9}, high{-1e9, -1e9};
+    for (const auto& p : outline) {
+        for (std::size_t i = 0; i < 2; ++i) low[i] = std::min(low[i], p[i]), high[i] = std::max(high[i], p[i]);
+    }
+    const double span = std::clamp(std::max({high[0] - low[0], high[1] - low[1], 1.0}) * 1.15, 0.1, 64.0);
+    const double u0 = (low[0] + high[0]) / 2 - span / 2, v0 = (low[1] + high[1]) / 2 - span / 2;
+    const ImVec2 corner = ImGui::GetCursorScreenPos(), end{corner.x + side, corner.y + side};
+    ImGui::InvisibleButton("##uv", {side, side});
+    tooltip("The side on its texture. Drag to move the texture.");
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(corner, end, IM_COL32(20, 22, 26, 255));
+    list->AddImage(static_cast<ImTextureID>(m.texture), corner, end, {static_cast<float>(u0), static_cast<float>(v0)}, {static_cast<float>(u0 + span), static_cast<float>(v0 + span)}, IM_COL32(255, 255, 255, 170));
+    ImVec2 points[64];
+    int count = 0;
+    for (const auto& p : outline) {
+        if (count < 64) points[count++] = {corner.x + static_cast<float>((p[0] - u0) / span) * side, corner.y + static_cast<float>((p[1] - v0) / span) * side};
+    }
+    list->PushClipRect(corner, end, true);
+    list->AddPolyline(points, count, ImGui::GetColorU32(colors::selected), ImDrawFlags_Closed, 2.5f);
+    list->PopClipRect();
+    if (ImGui::IsItemActivated()) drag_start_ = ImGui::GetIO().MousePos, base_ = {span, 0, 0};
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2)) {
+        const TextureSize size = editor_.texture_size(name);
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const double x = std::round((mouse.x - drag_start_.x) / side * base_.x * size.width), y = std::round((mouse.y - drag_start_.y) / side * base_.x * size.height);
+        editor_.live("Move texture", [&](MapEdit& e) {
+            return editor_.change_faces(e, [&](Face& f, FaceFormat format, const std::vector<Vec3>& polygon, TextureSize s) { shift_texture(f, format, polygon, s, x, y); });
+        });
+    }
+    if (ImGui::IsItemDeactivated()) editor_.finish_live();
+}
+
+void Inspector::draw_surfaces() {
+    const auto& content = editor_.document().content();
+    const auto faces = editor_.chosen_faces();
+    std::vector<ShaderId> shaders;
+    for (const FaceRef& f : faces) {
+        const auto at = editor_.document().locate(f.brush);
+        shaders.push_back(content.entities[at.entity].primitives[at.primitive]->brush()->faces[static_cast<std::size_t>(f.side)].shader);
+    }
+    bool patches = false;
+    if (editor_.faces().empty()) {
+        for (const ObjectId id : primitives_of(content, editor_.document(), editor_.selection())) {
+            const auto at = editor_.document().locate(id);
+            if (const Patch* patch = content.entities[at.entity].primitives[at.primitive]->patch()) shaders.push_back(patch->shader), patches = true;
+        }
+    }
+    if (shaders.empty()) return;
+    std::sort(shaders.begin(), shaders.end());
+    shaders.erase(std::unique(shaders.begin(), shaders.end()), shaders.end());
+    ImGui::SeparatorText(editor_.faces().empty() ? "Textures" : editor_.faces().size() == 1 ? "This side" : (std::to_string(editor_.faces().size()) + " sides").c_str());
+    const float unit = ImGui::GetFontSize(), side = unit * 3;
+    for (std::size_t i = 0; i < shaders.size() && i < 8; ++i) {
+        const std::string name = content.shaders.name(shaders[i]);
+        ImGui::PushID(static_cast<int>(i));
+        const auto* picture = browser_.thumbnails().get(normalize_asset_name("textures/" + name));
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##texture", {side, side})) editor_.use_texture(name);
+        tooltip("Click to paint with this texture.");
+        if (picture && picture->texture) ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(picture->texture), at, {at.x + side, at.y + side});
+        else ImGui::GetWindowDrawList()->AddRectFilled(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGuiCol_FrameBg));
+        ImGui::SameLine();
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::PopID();
+    }
+    if (shaders.size() > 8) ImGui::TextDisabled("and %zu more", shaders.size() - 8);
+    if (ImGui::Button(("Use " + editor_.settings.texture).c_str())) editor_.apply_texture(editor_.settings.texture);
+    tooltip("Puts the texture that is chosen in Assets on everything that is selected.");
+    if (!ImGui::CollapsingHeader("Fit and align", editor_.faces().empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    if (ImGui::Button("Fit")) {
+        editor_.edit_faces("Fit texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize s) { fit_texture(f, format, p, s, repeat_[0], repeat_[1]); },
+                           [&](Patch& p, TextureSize) { fit_texture(p, repeat_[0], repeat_[1]); });
+    }
+    tooltip("Stretches the texture so that it fits this many times.");
+    for (int i = 0; i < 2; ++i) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(unit * 3);
+        ImGui::PushID(i);
+        auto v = static_cast<float>(repeat_[i]);
+        if (ImGui::DragFloat("##repeat", &v, 0.05f, 0.05f, 64, "%.4g", ImGuiSliderFlags_AlwaysClamp)) repeat_[i] = v;
+        tooltip(i == 0 ? "Times across" : "Times up");
+        ImGui::PopID();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset")) {
+        editor_.edit_faces("Reset texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>&, TextureSize s) { reset_texture(f, format, s); }, [&](Patch& p, TextureSize s) { spread_texture(p, s.width / 2, s.height / 2); });
+    }
+    tooltip("The usual size, straight.");
+    const std::pair<const char*, TextureEdge> edges[] = {{"Left", TextureEdge::left}, {"Right", TextureEdge::right}, {"Top", TextureEdge::top}, {"Bottom", TextureEdge::bottom}, {"Middle", TextureEdge::middle}};
+    for (const auto& [name, edge] : edges) {
+        if (edge != TextureEdge::left) ImGui::SameLine();
+        if (ImGui::Button(name)) editor_.edit_faces("Align texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize s) { align_texture(f, format, p, s, edge); });
+        tooltip("Puts the texture against this edge.");
+    }
+    const auto turn = [&](const char* name, double degrees) {
+        if (ImGui::Button(name)) editor_.edit_faces("Turn texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize) { turn_texture(f, format, p, degrees); });
+    };
+    turn("Turn 90", 90);
+    ImGui::SameLine();
+    if (ImGui::Button("Mirror across")) editor_.edit_faces("Mirror texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize) { scale_texture(f, format, p, -1, 1); });
+    ImGui::SameLine();
+    if (ImGui::Button("Mirror up")) editor_.edit_faces("Mirror texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize) { scale_texture(f, format, p, 1, -1); });
+
+    const std::tuple<const char*, float, const char*> fields[] = {{"Move across", 1.0f, "%.0f pixels"}, {"Move up", 1.0f, "%.0f pixels"}, {"Turn", 0.5f, "%.4g degrees"}, {"Size", 0.5f, "%.4g %%"}};
+    bool released = false;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto& [name, speed, format_text] = fields[i];
+        ImGui::SetNextItemWidth(unit * 9);
+        if (live_field(name, change_[i], speed, format_text)) {
+            change_[3] = std::clamp(change_[3], 1.0, 10000.0);
+            editor_.live("Change texture", [&](MapEdit& e) {
+                return editor_.change_faces(e, [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize s) {
+                    if (i == 3) scale_texture(f, format, p, change_[3] / 100, change_[3] / 100);
+                    else if (i == 2) turn_texture(f, format, p, change_[2]);
+                    else shift_texture(f, format, p, s, change_[0], change_[1]);
+                });
+            });
+        }
+        released |= ImGui::IsItemDeactivated();
+    }
+    if (released) {
+        editor_.finish_live();
+        change_[0] = change_[1] = change_[2] = 0;
+        change_[3] = 100;
+    }
+    if (faces.size() == 1 && ImGui::Button("Copy")) {
+        const auto at = editor_.document().locate(faces[0].brush);
+        const Brush& brush = *content.entities[at.entity].primitives[at.primitive]->brush();
+        editor_.copied_face = brush.faces[static_cast<std::size_t>(faces[0].side)];
+        editor_.copied_format = brush.format;
+        editor_.use_texture(content.shaders.name(editor_.copied_face->shader));
+    }
+    if (faces.size() == 1) tooltip("Remembers the texture of this side and how it lies.");
+    if (editor_.copied_face) {
+        const Face from = *editor_.copied_face;
+        if (faces.size() == 1) ImGui::SameLine();
+        if (ImGui::Button("Paste")) {
+            editor_.edit_faces("Paste texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize) {
+                f.shader = from.shader;
+                if (format == editor_.copied_format) set_projection(f, format, texture_projection(from, format), p[0]);
+            });
+        }
+        tooltip("The same texture in the same place, as if it was thrown on both from the same direction.");
+        ImGui::SameLine();
+        if (ImGui::Button("Wrap around")) {
+            editor_.edit_faces("Wrap texture", [&](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize) {
+                f.shader = from.shader;
+                if (format == editor_.copied_format) wrap_texture(from, f, format, p);
+            });
+        }
+        tooltip("Continues the copied texture around the corner to this side.");
+    }
+    if (patches) {
+        const auto lines = [&](const char* name, bool add, PatchLines which) {
+            if (ImGui::Button(name)) {
+                const std::vector<ObjectId> ids = editor_.selection();
+                editor_.edit(name, [&](MapEdit& e) {
+                    return e.change(ids, [&](Primitive& p) -> Status {
+                        auto* patch = std::get_if<Patch>(&p.data);
+                        return !patch ? Status() : add ? add_lines(*patch, which) : remove_lines(*patch, which);
+                    });
+                });
+            }
+        };
+        ImGui::SeparatorText("Curve");
+        lines("More columns", true, PatchLines::columns);
+        ImGui::SameLine();
+        lines("Fewer columns", false, PatchLines::columns);
+        lines("More rows", true, PatchLines::rows);
+        ImGui::SameLine();
+        lines("Fewer rows", false, PatchLines::rows);
+        const auto extra = [&](const char* name, const char* help, const auto& make) {
+            if (ImGui::Button(name)) {
+                const auto ids = primitives_of(content, editor_.document(), editor_.selection());
+                editor_.edit(name, [&](MapEdit& e) -> Status {
+                    for (const ObjectId id : ids) {
+                        const auto at = editor_.document().locate(id);
+                        const PrimitivePtr p = editor_.document().content().entities[at.entity].primitives[at.primitive];
+                        if (!p->patch()) continue;
+                        std::vector<std::variant<Brush, Patch, RawBlock>> data;
+                        for (Patch& part : make(*p->patch())) data.push_back(std::move(part));
+                        const ObjectId owner = editor_.document().content().entities[at.entity].id;
+                        if (auto s = e.add_primitives(owner, std::move(data), p->layer); !s) return s.error();
+                    }
+                    return {};
+                });
+            }
+            tooltip(help);
+        };
+        extra("Close ends", "Adds flat caps to a pipe or a half round.", [](const Patch& p) { return make_caps(p); });
+        ImGui::SameLine();
+        extra("Thicken", "Adds the other side and the edges, as thick as the walls of new rooms.", [&](const Patch& p) { return thicken(p, editor_.settings.wall); });
+        ImGui::SameLine();
+        if (ImGui::Button("Turn inside out")) {
+            const std::vector<ObjectId> ids = editor_.selection();
+            editor_.edit("Turn inside out", [&](MapEdit& e) {
+                return e.change(ids, [](Primitive& p) -> Status {
+                    if (auto* patch = std::get_if<Patch>(&p.data)) turn_inside_out(*patch);
+                    return {};
+                });
+            });
+        }
+        tooltip("Curves can be seen from one side only. This is the other one.");
+    }
+    if (faces.size() <= 64) draw_uv(std::min(ImGui::GetContentRegionAvail().x, unit * 15));
+}
+
+void Inspector::draw() {
+    if (editor_.selection().empty()) {
+        if (editor_.faces().empty()) draw_map();
+        else draw_surfaces();
+        return;
+    }
+    const MapDocument& doc = editor_.document();
+    const std::vector<ObjectId> entities = editor_.selected_entities();
+    if (editor_.selection().size() == 1) ImGui::SeparatorText(to_text(editor_.selection()[0], doc).c_str());
+    else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
+    draw_placement();
+    const auto primitives = primitives_of(doc.content(), doc, editor_.selection());
+    if (!primitives.empty()) {
+        const auto at = doc.locate(primitives[0]);
+        const Primitive& first = *doc.content().entities[at.entity].primitives[at.primitive];
+        if (const auto* raw = std::get_if<RawBlock>(&first.data)) ImGui::TextWrapped("This block is kept as it is: %s", raw->reason.c_str());
+        if (const Brush* brush = first.brush(); brush && !brush->faces.empty()) {
+            bool detail = (brush->faces[0].flags[0] & contents_detail) != 0;
+            if (ImGui::Checkbox("Detail", &detail)) editor_.set_detail(detail);
+            tooltip("Detail brushes do not block the view for the compiler. Use it for small things, never for outer walls.");
+        }
+    }
+    // Something that is only in the world has no values of its own.
+    if (!entities.empty() && doc.locate(entities[0]).entity != 0) {
+        if (const auto at = doc.locate(editor_.selection()[0]); at.is_primitive() && ImGui::SmallButton("Select the whole entity")) editor_.select({entities[0]});
+        draw_entity(entities[0]);
+    }
+    draw_surfaces();
+}
+
+} // namespace spline

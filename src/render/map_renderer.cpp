@@ -593,7 +593,7 @@ void MapRenderer::build_chunks(const Scene& scene, const Materials& materials) {
     bool other_kinds = kinds_.size() != materials.size();
     kinds_.resize(materials.size(), kind_solid);
     for (MaterialId m = 0; m < materials.size(); ++m) {
-        const Kind kind = kind_of(materials[m].surface);
+        const Kind kind = (materials[m].hidden_side ? kind_tool : kind_of(materials[m].surface));
         other_kinds |= kinds_[m] != kind;
         kinds_[m] = kind;
     }
@@ -758,7 +758,8 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
     for (MaterialId m = 0; m < materials.size(); ++m) {
         const Surface& s = materials[m].surface;
         const bool blended = s.opacity < 1 || s.blend != BlendMode::none || s.fog;
-        passes_[m] = s.tool && !options.tool_surfaces ? hidden : options.mode == DrawMode::overdraw ? solid : s.sky ? sky : blended ? see_through : solid;
+        const bool inside = options.look_inside && options.mode != DrawMode::overdraw && materials[m].hidden_side;
+        passes_[m] = (s.tool && !options.tool_surfaces) || inside ? hidden : options.mode == DrawMode::overdraw ? solid : s.sky ? sky : blended ? see_through : solid;
     }
 
     std::size_t kept = 0, total = 0, lines = 0;
@@ -876,6 +877,29 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
         draw_grid();
     }
     gl::Disable(GL_CULL_FACE);
+
+    // Objects without any other surface would be gone.
+    if (options.look_inside && options.tool_surfaces && !lines_only && !options.edges && lines > 0) {
+        auto* commands = reinterpret_cast<DrawCommand*>(take_commands(lines * sizeof(DrawCommand), offset));
+        std::size_t n = 0;
+        for (const std::uint32_t i : visible_chunks_) {
+            const Chunk& chunk = chunks_[i];
+            if (chunk.tool_edges > 0) commands[n++] = {chunk.tool_edges, 1, chunk.edge + chunk.edges, 0, 0};
+        }
+        if (n > 0) {
+            gl::BindBuffer(GL_DRAW_INDIRECT_BUFFER, command_buffer_);
+            gl::BindVertexArray(lines_array_);
+            gl::UseProgram(line_.id);
+            matrix(line_);
+            gl::ProgramUniform2f(line_.id, line_.at("pull"), 1.001f, 0.0f);
+            gl::ProgramUniform4f(line_.id, line_.at("base_color"), 0.62f, 0.5f, 0.72f, 0.7f);
+            gl::Enable(GL_BLEND);
+            gl::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            gl::MultiDrawElementsIndirect(GL_LINES, GL_UNSIGNED_INT, reinterpret_cast<const void*>(offset), static_cast<GLsizei>(n), 0);
+            gl::Disable(GL_BLEND);
+            ++stats_.batches;
+        }
+    }
 
     if ((lines_only || options.edges) && lines > 0) {
         auto* commands = reinterpret_cast<DrawCommand*>(take_commands(lines * sizeof(DrawCommand), offset));

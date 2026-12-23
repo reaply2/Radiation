@@ -39,6 +39,7 @@ ImGuiKeyChord key_from_text(std::string_view text) {
 
 void Actions::add(Action action) {
     action.keys = action.default_keys;
+    own_keys_[action.id] = action.default_keys;
     actions_.push_back(std::move(action));
 }
 
@@ -78,10 +79,34 @@ void Actions::run(std::string_view id) {
     if (a && (!a->enabled || a->enabled())) a->run();
 }
 
-void Actions::run_shortcuts() {
+void Actions::use_preset(const std::map<std::string, std::string>& keys) {
+    std::vector<ImGuiKeyChord> taken;
+    for (const auto& [id, text] : keys) taken.push_back(key_from_text(text));
+    for (Action& a : actions_) {
+        const auto it = keys.find(a.id);
+        const ImGuiKeyChord own = own_keys_[a.id];
+        a.default_keys = it != keys.end() ? key_from_text(it->second) : std::find(taken.begin(), taken.end(), own) == taken.end() ? own : 0;
+    }
+}
+
+const std::map<std::string, std::string>& netradiant_keys() {
+    // From the GlobalCommands_insert calls in radiant/ of NetRadiant-custom: select.cpp,
+    // mainframe.cpp, csg.cpp, grid.cpp, entity.cpp and others.
+    static const std::map<std::string, std::string> keys = {
+        {"edit.duplicate", "Space"}, {"edit.delete", "Backspace"}, {"edit.invert", "I"}, {"edit.hide", "H"}, {"edit.show_all", "Shift+H"}, {"edit.same_texture", "Ctrl+Shift+A"},
+        {"edit.snap", "Ctrl+G"}, {"edit.connect", "Ctrl+K"}, {"edit.carve", "Shift+U"}, {"edit.join", "Ctrl+U"}, {"edit.detail", "Alt+D"}, {"edit.structural", "Alt+S"}, {"edit.fit", "Ctrl+F"},
+        {"tool.select", "Q"}, {"tool.rotate", "R"}, {"tool.block", "B"}, {"tool.cut", "X"}, {"tool.points", "V"}, {"tool.paint", "G"},
+        {"view.grid", "0"}, {"view.grid_1", "1"}, {"view.grid_2", "2"}, {"view.grid_4", "3"}, {"view.grid_8", "4"}, {"view.grid_16", "5"}, {"view.grid_32", "6"}, {"view.grid_64", "7"}, {"view.grid_128", "8"}, {"view.grid_256", "9"},
+        {"view.frame", "Tab"}, {"window.inspector", "N"}, {"window.messages", "O"}, {"window.outliner", "L"}, {"edit.preferences", "P"},
+        {"edit.left", "Alt+LeftArrow"}, {"edit.right", "Alt+RightArrow"}, {"edit.up", "Alt+UpArrow"}, {"edit.down", "Alt+DownArrow"}, {"edit.raise", "KeypadAdd"}, {"edit.lower", "KeypadSubtract"},
+    };
+    return keys;
+}
+
+void Actions::run_shortcuts(bool map_focused) {
     if (!rebinding_.empty()) return;
     for (Action& a : actions_) {
-        if (!a.keys) continue;
+        if (!a.keys || (a.map_only && !map_focused)) continue;
         // Plain keys belong to a text field while one is active.
         const ImGuiInputFlags flags = ImGuiInputFlags_RouteGlobal;
         if (ImGui::Shortcut(a.keys, flags) && (!a.enabled || a.enabled())) {

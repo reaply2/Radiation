@@ -83,7 +83,10 @@ void read_definition(const std::string& comment, std::map<std::string, Definitio
     d.brush = question;
     if (d.box.size() != 6) d.box.clear();
     std::istringstream flags(rest);
-    for (std::string flag; flags >> flag && d.flags.size() < 16;) d.flags.push_back(flag == "x" || flag == "-" || flag == "?" ? "" : flag);
+    for (std::string flag; flags >> flag && d.flags.size() < 16;) {
+        // A question mark after a box is no flag: STARTACTIVE of the spawn points is 2 in g_team.c.
+        if (flag != "?") d.flags.push_back(flag == "x" || flag == "-" ? "" : flag);
+    }
     while (!d.flags.empty() && d.flags.back().empty()) d.flags.pop_back();
 
     std::string* target = &d.text;

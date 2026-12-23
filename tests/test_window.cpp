@@ -8,7 +8,9 @@
 #include <SDL3/SDL_main.h>
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 using namespace spline;
 
@@ -55,8 +57,8 @@ struct Window {
         options.hidden = true;
         options.game = dir / "game";
         options.map = dir / "a.map";
-        options.width = 1000;
-        options.height = 700;
+        options.width = 1400;
+        options.height = 960;
         auto made = App::create(options);
         if (!made) SKIP(made.error().text());
         app = std::move(*made);
@@ -114,6 +116,40 @@ struct Window {
             SDL_PushEvent(&e);
             app->settle(0.05);
         }
+    }
+    // Where this point of the map is on the screen, in the 3D view.
+    ImVec2 at(Vec3 p) const {
+        const Viewports& views = app->workbench().views();
+        const View view = const_cast<Viewports&>(views).camera().view(static_cast<int>(views.size().x), static_cast<int>(views.size().y));
+        double x = 0, y = 0;
+        REQUIRE(view.project(p, x, y));
+        return {views.middle().x - views.size().x / 2 + static_cast<float>(x), views.middle().y - views.size().y / 2 + static_cast<float>(y)};
+    }
+    void start_drag(ImVec2 from, ImVec2 to) {
+        mouse(from);
+        mouse(from, SDL_BUTTON_LEFT, true);
+        mouse({(from.x + to.x) / 2, (from.y + to.y) / 2});
+        mouse(to);
+    }
+    void drag(ImVec2 from, ImVec2 to) {
+        start_drag(from, to);
+        mouse(to, SDL_BUTTON_LEFT, false);
+    }
+    void look(Vec3 from, double yaw, double pitch) {
+        Camera& camera = app->workbench().views().camera();
+        camera.position = from;
+        camera.yaw = yaw;
+        camera.pitch = pitch;
+        app->settle(0.05);
+    }
+    void empty_map() {
+        app->editor().new_map();
+        app->settle(5);
+    }
+    Tools& tools() { return app->workbench().views().tools(); }
+    void run(const char* id) {
+        app->workbench().actions().run(id);
+        app->settle(0.05);
     }
     TempDir dir;
     std::unique_ptr<App> app;
@@ -187,5 +223,237 @@ TEST_CASE("Every view mode and window draws without OpenGL errors", "[window]") 
     editor.new_map();
     w.app->settle(5);
     CHECK_FALSE(w.pixel().red());
+    CHECK(gl::GetError() == 0u);
+}
+
+namespace {
+
+bool solid(const MapContent& map, Vec3 p) {
+    for (const Entity& e : map.entities) {
+        for (const PrimitivePtr& part : e.primitives) {
+            bool in = part->brush() != nullptr;
+            for (std::size_t i = 0; in && i < part->brush()->faces.size(); ++i) in = part->brush()->faces[i].plane().distance_to(p) < 0;
+            if (in) return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("A room with a door is drawn with the mouse", "[window][build]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    w.look({-300, -300, 500}, 45, -45);
+    w.run("tool.room");
+    CHECK(w.tools().tool() == Tool::room);
+    w.drag(w.at({0, 0, 0}), w.at({256, 192, 0}));
+    const MapContent& map = editor.document().content();
+    REQUIRE(map.entities.size() == 2);
+    CHECK(map.entities[1].classname() == "func_group");
+    CHECK(map.entities[1].primitives.size() == 6);
+    CHECK(editor.document().history().size() == 1);
+    CHECK(editor.selected(map.entities[1].id));
+    CHECK(w.tools().tool() == Tool::select); // the tool is done after one use
+    const double wall = editor.settings.wall, top = editor.settings.room_height;
+    CHECK(solid(map, {-wall / 2, 96, 64}));
+    CHECK(solid(map, {256 + wall / 2, 96, 64}));
+    CHECK(solid(map, {128, 96, -wall / 2}));
+    CHECK(solid(map, {128, 96, top + wall / 2}));
+    CHECK_FALSE(solid(map, {128, 96, 64}));
+    CHECK_FALSE(solid(map, {2, 2, 2}));
+    CHECK_FALSE(solid(map, {254, 190, top - 2}));
+
+    // One looks into the room from outside, and one click on a wall makes a door.
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    w.run("tool.opening");
+    w.look({128, -200, 100}, 90, 0);
+    w.click(w.at({128, 192, 60}));
+    CHECK_FALSE(solid(map, {128, 192 + wall / 2, 30}));
+    CHECK_FALSE(solid(map, {128, 192 + wall / 2, 2})); // it stands on the floor
+    CHECK(solid(map, {128, 192 + wall / 2, 120}));
+    CHECK(solid(map, {200, 192 + wall / 2, 30}));
+    CHECK(editor.document().history().size() == 2);
+
+    // Undo takes back one step each.
+    w.key(SDLK_Z, SDL_SCANCODE_Z, SDL_KMOD_LCTRL);
+    CHECK(solid(map, {128, 192 + wall / 2, 30}));
+    w.key(SDLK_Z, SDL_SCANCODE_Z, SDL_KMOD_LCTRL);
+    CHECK(map.entities.size() == 1);
+    CHECK(gl::GetError() == 0u);
+}
+
+TEST_CASE("Blocks are drawn, moved, resized, copied and deleted with the mouse", "[window][build]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.block_height = 64;
+    const MapContent& map = editor.document().content();
+    w.look({64, -150, 230}, 90, -45);
+    w.run("tool.block");
+    w.drag(w.at({0, 0, 0}), w.at({128, 64, 0}));
+    REQUIRE(map.entities[0].primitives.size() == 1);
+    const ObjectId block = map.entities[0].primitives[0]->id;
+    const auto bounds = [&] { return bounds_of(editor.document(), std::vector<ObjectId>{block}); };
+    CHECK(bounds().min == Vec3{0, 0, 0});
+    CHECK(bounds().max == Vec3{128, 64, 64});
+
+    SECTION("a drag moves it on the ground") {
+        if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.mouse(w.at({30, 12, 64})), w.keep((std::string(folder) + "/block.png").c_str());
+        w.drag(w.at({30, 12, 64}), w.at({62, 44, 64}));
+        CAPTURE(bounds().min.x, bounds().min.y, bounds().min.z);
+        CHECK(bounds().min == Vec3{32, 32, 0});
+        CHECK(editor.document().history().size() == 2);
+    }
+    SECTION("the dot on a side resizes it, and typed numbers win") {
+        w.drag(w.at({128, 32, 32}), w.at({160, 32, 32}));
+        CHECK(bounds().max.x == 160);
+        CHECK(bounds().min.x == 0);
+        w.start_drag(w.at({160, 32, 32}), w.at({190, 32, 32}));
+        for (const auto& [code, scan] : {std::pair(SDLK_2, SDL_SCANCODE_2), std::pair(SDLK_0, SDL_SCANCODE_0), std::pair(SDLK_0, SDL_SCANCODE_0)}) w.key(code, scan);
+        w.mouse(w.at({190, 32, 32}), SDL_BUTTON_LEFT, false);
+        CHECK(bounds().max.x == 200);
+        CHECK(editor.settings.view_mode == "textured"); // the digits did not change the view
+    }
+    SECTION("Shift and a drag make a copy") {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.windowID = w.app->window_id();
+        e.key.key = SDLK_LSHIFT;
+        e.key.scancode = SDL_SCANCODE_LSHIFT;
+        e.key.mod = SDL_KMOD_LSHIFT;
+        e.key.down = true;
+        SDL_PushEvent(&e);
+        w.drag(w.at({30, 12, 64}), w.at({30, 140, 64}));
+        CHECK(map.entities[0].primitives.size() == 2);
+        CHECK(bounds().min == Vec3{0, 0, 0});
+        CHECK_FALSE(editor.selected(block)); // the copy is
+    }
+    SECTION("Escape gives a drag up") {
+        w.start_drag(w.at({30, 12, 64}), w.at({62, 44, 64}));
+        CHECK(bounds().min.x == 32);
+        w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+        CHECK(bounds().min.x == 0);
+        w.mouse(w.at({62, 44, 64}), SDL_BUTTON_LEFT, false);
+        CHECK(bounds().min.x == 0);
+        CHECK(editor.document().history().size() == 1);
+    }
+    SECTION("arrow keys move it, Delete removes it") {
+        w.key(SDLK_RIGHT, SDL_SCANCODE_RIGHT);
+        CHECK(bounds().min.x == editor.settings.grid_size);
+        w.key(SDLK_PAGEUP, SDL_SCANCODE_PAGEUP);
+        CHECK(bounds().min.z == editor.settings.grid_size);
+        w.key(SDLK_DELETE, SDL_SCANCODE_DELETE);
+        CHECK(map.entities[0].primitives.empty());
+    }
+    SECTION("a line cuts it in two") {
+        w.run("tool.cut");
+        w.drag(w.at({64, 0, 64}), w.at({64, 64, 64}));
+        CHECK(w.tools().waiting());
+        w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+        CHECK(map.entities[0].primitives.size() == 2);
+        CHECK(bounds().size().x == 64);
+    }
+    SECTION("a corner can be pulled") {
+        w.run("tool.points");
+        w.drag(w.at({128, 0, 64}), w.at({128, -32, 64}));
+        CHECK(bounds().min.y == Catch::Approx(-32));
+        CHECK(bounds().max.y == 64);
+    }
+    SECTION("a ring turns it") {
+        w.run("tool.rotate");
+        const Vec3 middle = bounds().center();
+        // Far out on the X axis lies the ring around Z.
+        const View view = w.app->workbench().views().camera().view(static_cast<int>(w.app->workbench().views().size().x), static_cast<int>(w.app->workbench().views().size().y));
+        const double radius = dot(middle - view.eye, view.forward) * 2 * view.scale / view.height * ImGui::GetFontSize() * 7;
+        w.drag(w.at(middle + Vec3{radius, 0, 0}), w.at(middle + Vec3{0, radius, 0}));
+        CHECK(bounds().size().x == Catch::Approx(64));
+        CHECK(bounds().size().y == Catch::Approx(128));
+    }
+    SECTION("a click paints one side") {
+        editor.use_texture("test/red");
+        w.run("tool.paint");
+        w.click(w.at({30, 30, 64}));
+        int red = 0;
+        for (const Face& f : map.entities[0].primitives[0]->brush()->faces) red += map.shaders.name(f.shader) == "test/red";
+        CHECK(red == 1);
+        REQUIRE(editor.faces().size() == 1);
+    }
+    CHECK(gl::GetError() == 0u);
+}
+
+TEST_CASE("Entities and paths are placed by clicking", "[window][build]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    const MapContent& map = editor.document().content();
+    w.look({0, -400, 400}, 90, -45);
+    w.run("place.allies");
+    w.click(w.at({0, 0, 0}));
+    REQUIRE(map.entities.size() == 2);
+    CHECK(map.entities[1].classname() == "team_CTF_bluespawn");
+    REQUIRE(map.entities[1].find("spawnflags"));
+    CHECK(*map.entities[1].find("spawnflags") == "2");
+    CHECK(*map.entities[1].find("angle") == "90");
+    CHECK(editor.selection_bounds().min.z == Catch::Approx(0)); // it stands on the ground
+    w.run("tool.path");
+    for (const Vec3 p : {Vec3{-100, 100, 0}, Vec3{0, 200, 0}, Vec3{100, 100, 0}}) w.click(w.at(p));
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    CHECK(w.tools().tool() == Tool::select);
+    int curves = 0;
+    for (const EntityLink& link : find_links(map)) curves += link.kind == EntityLink::Kind::path && link.controls.size() == 1;
+    CHECK(curves == 2);
+    CHECK(gl::GetError() == 0u);
+}
+
+TEST_CASE("Every button on the left can be reached with the mouse", "[window][build]") {
+    Window w;
+    w.empty_map();
+    std::set<Tool> found;
+    std::set<std::string> placed;
+    ImGuiWindow* panel = ImGui::FindWindowByName("Tools");
+    REQUIRE(panel);
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/tools.png").c_str());
+    for (float y = panel->InnerRect.Min.y + 10; y < panel->InnerRect.Max.y - 40; y += 24) {
+        for (float x = panel->InnerRect.Min.x + 25; x < panel->InnerRect.Max.x - 10; x += 50) {
+            w.click({x, y});
+            found.insert(w.tools().tool());
+            if (w.tools().tool() == Tool::entity) placed.insert(w.tools().entity());
+        }
+    }
+    CHECK(found.size() == all_tools().size());
+    CHECK(placed.contains("team_CTF_redspawn"));
+    CHECK(placed.contains("light"));
+}
+
+TEST_CASE("The right mouse button opens a menu, and every panel shows every kind of object", "[window][build]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    w.mouse(w.middle());
+    w.mouse(w.middle(), SDL_BUTTON_RIGHT, true);
+    w.mouse(w.middle(), SDL_BUTTON_RIGHT, false);
+    CHECK(editor.selection().size() == 1);
+    CHECK(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    w.empty_map();
+    editor.ready_room();
+    const MapContent& map = editor.document().content();
+    REQUIRE(editor.edit("Curve", [&](MapEdit& e) -> Status {
+        const auto made = add_curve(editor.document(), e, CurveKind::pipe, {{0, 0, 0}, {64, 64, 64}}, Heading::north, "test/red", true);
+        return made ? Status() : Status(made.error());
+    }));
+    std::vector<ObjectId> all;
+    for (std::size_t i = 1; i < map.entities.size(); ++i) all.push_back(map.entities[i].id);
+    for (const PrimitivePtr& p : map.entities[0].primitives) all.push_back(p->id);
+    for (const ObjectId id : all) {
+        editor.select({id});
+        w.app->settle(0.05);
+    }
+    editor.select(all);
+    w.app->settle(0.05);
+    editor.select_face({map.entities[1].primitives[0]->id, 0}, false);
+    w.app->settle(0.05);
+    CHECK(editor.chosen_faces().size() == 1);
     CHECK(gl::GetError() == 0u);
 }

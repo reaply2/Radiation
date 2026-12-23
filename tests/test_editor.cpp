@@ -150,10 +150,12 @@ TEST_CASE("The editor opens, edits, saves and notices other programs", "[editor]
     CHECK_FALSE(editor.modified());
     CHECK(editor.settings.recent.size() == 1);
 
-    const auto hit = editor.pick({{32, 32, 500}, {0, 0, -1}}, false, false, true);
+    const Ray down{{32, 32, 500}, {0, 0, -1}};
+    REQUIRE(editor.visible_hits(down).size() == 1);
+    CHECK(editor.visible_hits(down)[0].distance == Approx(436));
+    const auto hit = editor.pick(down, false);
     REQUIRE(hit);
-    CHECK(hit->distance == Approx(436));
-    const ObjectId cube = editor.scene().objects()[hit->object].id;
+    const ObjectId cube = *hit;
     CHECK(to_text(cube, editor.document()) == "brush 0 in worldspawn");
     editor.select({cube});
     REQUIRE(editor.edit("Move", [&](MapEdit& e) { return e.translate(std::vector<ObjectId>{cube}, {8, 0, 0}); }));

@@ -3297,7 +3297,6 @@
     12.0
    ],
    "flags": [
-    "",
     "NO_JUNK"
    ],
    "keys": [
@@ -4478,7 +4477,6 @@
     32.0
    ],
    "flags": [
-    "",
     "INVULNERABLE",
     "STARTACTIVE"
    ],
@@ -4548,7 +4546,6 @@
     32.0
    ],
    "flags": [
-    "",
     "INVULNERABLE",
     "STARTACTIVE"
    ],

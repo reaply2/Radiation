@@ -1,0 +1,160 @@
+#pragma once
+// The tools on the left: what the mouse does in the map, the row of options
+// above it, and the arrows, dots and sizes that are drawn over it.
+#include "map/links.h"
+#include "render/camera.h"
+#include "ui/actions.h"
+#include "ui/editor.h"
+
+#include <array>
+
+namespace spline {
+
+enum class Tool { select, rotate, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path };
+
+struct ToolInfo {
+    Tool tool;
+    const char* id;    // of its action
+    const char* name;
+    const char* help;
+    const char* icon;  // lines on a 10 by 10 grid, see draw_icon
+    ImGuiKeyChord keys;
+};
+std::span<const ToolInfo> all_tools();
+
+// Draws "x y x y, x y x y" as lines.
+void draw_icon(ImDrawList* list, const char* icon, ImVec2 at, float size, ImU32 color);
+
+// One view and the mouse in it.
+struct PaneInput {
+    View view;
+    ImVec2 corner;
+    double x = 0, y = 0;    // of the mouse, from the corner
+    bool hovered = false;
+    int number = 0;
+    bool flat() const { return view.kind != ViewKind::perspective; }
+};
+
+class Tools {
+public:
+    explicit Tools(Editor& editor) : editor_(editor) {}
+
+    Tool tool() const { return tool_; }
+    void choose(Tool tool);
+    void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
+    // Escape: first the running drag, then the tool, then the selection.
+    void cancel();
+    bool waiting() const { return line_ready_ || tool_ == Tool::path; } // for Enter
+    bool confirm(); // Enter. False when there was nothing to confirm
+
+    const std::string& entity() const { return entity_; }
+    void set_entity_value(const std::string& value) { entity_value_ = value; }
+
+    void draw_options(); // one line of settings for the tool
+    // The left mouse button in a view. Call it once per view and frame.
+    void input(const PaneInput& pane);
+    void draw(const PaneInput& pane, ImDrawList* list);
+    std::string hint(const PaneInput& pane) const;
+    bool dragging() const { return drag_ != Drag::none; }
+
+    // For the pickers in the options.
+    std::function<void(const std::string& name, float side)> draw_texture;
+    bool animating() const { return play_path_ && !links_.empty(); } // a path is played
+    double view_yaw = 0; // new spawn points look the same way as the camera
+
+private:
+    enum class Drag { none, box, plane, axis, resize, turn, shape, opening, line, points };
+    enum class HandleKind { arrow, dot, ring, point };
+    struct Handle {
+        HandleKind kind;
+        int axis = 0;
+        bool upper = true;
+        ImVec2 at, end;        // in the view
+        std::size_t point = 0; // index into points_
+    };
+    // Points on brushes and patches that can be dragged.
+    struct Grip {
+        Vec3 at;
+        std::vector<Vec3> corners; // that move along
+    };
+
+    void make_handles(const PaneInput& pane);
+    const Handle* handle_under(const PaneInput& pane) const;
+    void begin(const PaneInput& pane);
+    void update(const PaneInput& pane);
+    void finish(const PaneInput& pane);
+    void click(const PaneInput& pane);
+
+    double snap(double value) const;
+    Vec3 snap(Vec3 value) const;
+    // The place to build on under the mouse.
+    std::optional<Vec3> ground(const PaneInput& pane) const;
+    std::optional<Vec3> on_plane(const PaneInput& pane, Vec3 point, Vec3 normal) const;
+    Aabb shape_box(const PaneInput& pane, Vec3 a, Vec3 b) const;
+    Aabb beside_walls(Aabb inside) const; // walls of a new room meet those that are there
+    void make_shape(const PaneInput& pane, bool one_click);
+    struct Opening {
+        Vec3 corners[4];
+        Vec3 inwards;
+        double depth = 0;
+    };
+    std::optional<Opening> opening_at(const PaneInput& pane, bool one_click) const;
+    void cut_opening(const Opening& opening);
+    std::optional<Plane> cut_plane() const;
+    void apply_cut(Keep keep);
+    std::optional<Vec3> entity_place(const PaneInput& pane, std::string_view classname) const;
+    void add_entity(const PaneInput& pane);
+    void add_path_point(const PaneInput& pane);
+    Vec3 place_of(std::uint32_t entity) const; // its origin, or the middle of its brushes
+    void find_grips();
+    void typed_input();
+    std::vector<double> typed_numbers() const;
+    void done_with_tool();
+    void draw_measure(const PaneInput& pane, ImDrawList* list) const;
+    void draw_links(const PaneInput& pane, ImDrawList* list);
+
+    Editor& editor_;
+    Tool tool_ = Tool::select;
+    Drag drag_ = Drag::none;
+    int pane_ = -1;             // where the button went down
+    bool pressed_ = false;
+    double press_x_ = 0, press_y_ = 0;
+    Vec3 start_, now_;          // in the map
+    Vec3 plane_normal_{0, 0, 1};
+    int axis_ = 0;
+    bool upper_ = true, copy_ = false;
+    Aabb box_;                  // of the selection when the drag began
+    std::vector<ObjectId> objects_; // that the drag changes
+    std::vector<ObjectId> made_;
+    double amount_ = 0;         // of the drag: units or degrees
+    Vec3 offset_, start_anchor_;
+    std::string typed_, error_;
+
+    std::vector<Handle> handles_;
+    std::optional<Hit> wall_;   // where an opening began
+    Vec3 wall_normal_;
+    bool line_ready_ = false;
+    std::vector<ObjectId> line_objects_;
+
+    std::vector<Grip> grips_;
+    std::vector<std::size_t> chosen_grips_;
+    std::uint64_t grips_version_ = UINT64_MAX;
+    int grip_mode_ = 0, grips_mode_ = 0; // corners, edges, sides
+
+    bool several_ = false;      // the tool stays after use
+    bool window_opening_ = false;
+    double door_width_ = 64, door_height_ = 112, window_width_ = 96, window_height_ = 64;
+    CurveKind curve_ = CurveKind::pipe;
+    bool caps_ = true;
+    double turn_step_ = 15;
+    std::string entity_ = "light", entity_key_, entity_value_;
+    ObjectId last_path_ = 0;    // the point that the next one follows
+    bool curved_ = true, play_path_ = false;
+    double level_ = 0;          // the height that was built on last
+
+    // Lines between entities that start each other, and spline paths.
+    std::vector<EntityLink> links_;
+    std::uint64_t links_version_ = UINT64_MAX;
+};
+
+} // namespace spline

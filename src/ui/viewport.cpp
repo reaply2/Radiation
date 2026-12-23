@@ -54,7 +54,7 @@ DrawMode draw_mode_from(std::string_view id) {
     return DrawMode::textured;
 }
 
-Viewports::Viewports(Editor& editor, MapRenderer& renderer, Materials& materials) : editor_(editor), renderer_(renderer), materials_(materials) {
+Viewports::Viewports(Editor& editor, MapRenderer& renderer, Materials& materials) : editor_(editor), renderer_(renderer), materials_(materials), tools_(editor) {
     panes_[0].perspective = true;
     panes_[1].flat.kind = ViewKind::top;
     panes_[2].flat.kind = ViewKind::front;
@@ -69,6 +69,7 @@ DrawOptions Viewports::options(double seconds) const {
     o.grid = s.grid;
     o.grid_size = s.grid_size;
     o.tool_surfaces = s.tool_surfaces;
+    o.look_inside = s.look_inside;
     o.entities = s.entities;
     o.brightness = s.brightness;
     o.seconds = s.animate ? seconds : 0;
@@ -80,7 +81,7 @@ void Viewports::frame_all() {
     const Pane& main = panes_[0];
     camera_.yaw = 45;
     camera_.pitch = -30;
-    if (box.empty()) camera_.position = {-256, -256, 256};
+    if (box.empty()) camera_.position = {-420, -420, 380}; // looks at the middle of the grid
     else camera_.frame(box, static_cast<double>(std::max(main.target.width(), 1)) / std::max(main.target.height(), 1));
     for (std::size_t i = 1; i < panes_.size(); ++i) panes_[i].flat.frame(box, panes_[i].target.width(), panes_[i].target.height());
 }
@@ -98,26 +99,40 @@ void Viewports::show(ObjectId object) {
     frame_selection();
 }
 
-void Viewports::click(const View& view, double x, double y) {
-    const bool add = ImGui::GetIO().KeyCtrl;
-    const auto hit = editor_.pick(view.ray(x, y), !editor_.settings.tool_surfaces, !editor_.settings.entities, !add, view.kind != ViewKind::perspective);
-    if (!hit) {
-        if (!add) editor_.select({});
-        return;
+Vec3 Viewports::seen_from_camera(Vec3 way) const {
+    // The flat views show X to the right, so that is right there.
+    const int quarter = flat_used_ ? 0 : static_cast<int>(std::lround((camera_.yaw - 90) / 90)) & 3;
+    for (int i = 0; i < quarter; ++i) way = {-way.y, way.x, way.z};
+    return way;
+}
+
+void Viewports::right_click(const PaneInput& pane) {
+    const Ray ray = pane.view.ray(pane.x, pane.y);
+    const auto hits = editor_.visible_hits(ray);
+    menu_place_.reset();
+    if (!hits.empty() && !pane.flat()) menu_place_ = ray.origin + ray.direction * hits.front().distance;
+    // The menu is about what lies under the mouse, unless that is selected already.
+    const bool mine = std::any_of(hits.begin(), hits.end(), [&](const Hit& h) {
+        const ObjectId id = editor_.scene().objects()[h.object].id;
+        return editor_.selected(id) || editor_.selected(editor_.whole(id));
+    });
+    if (!mine) {
+        const auto id = editor_.pick(ray, false, pane.flat());
+        editor_.select(id ? std::vector<ObjectId>{*id} : std::vector<ObjectId>{});
     }
-    const ObjectId id = editor_.scene().objects()[hit->object].id;
-    if (add) editor_.toggle(id);
-    else editor_.select({id});
+    if (on_menu) on_menu();
 }
 
 void Viewports::fly(float seconds_passed) {
     const ImGuiIO& io = ImGui::GetIO();
     Settings& s = editor_.settings;
+    turned_ += std::abs(look_x_) + std::abs(look_y_);
     camera_.turn(-look_x_ * 0.15 * s.mouse_speed, -look_y_ * 0.15 * s.mouse_speed);
     look_x_ = look_y_ = 0;
     if (io.MouseWheel != 0) s.fly_speed = std::clamp(s.fly_speed * std::pow(1.2, io.MouseWheel), 10.0, 20000.0);
     const auto axis = [](ImGuiKey plus, ImGuiKey minus) { return (ImGui::IsKeyDown(plus) ? 1.0 : 0.0) - (ImGui::IsKeyDown(minus) ? 1.0 : 0.0); };
     Vec3 way = camera_.forward() * axis(ImGuiKey_W, ImGuiKey_S) + camera_.right() * axis(ImGuiKey_D, ImGuiKey_A) + Vec3{0, 0, 1} * axis(ImGuiKey_E, ImGuiKey_Q);
+    if (way != Vec3{} || io.MouseWheel != 0) turned_ = 1e9;
     way = normalized(way);
     const double speed = s.fly_speed * (io.KeyShift ? 3 : 1);
     // A long pause must not throw the camera out of the map.
@@ -141,11 +156,11 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     const double x = io.MousePos.x - corner.x, y = io.MousePos.y - corner.y;
     const ViewKind kind = pane.perspective ? ViewKind::perspective : pane.flat.kind;
 
-    if (pane.perspective) middle_ = {corner.x + width / 2, corner.y + height / 2};
+    if (pane.perspective) middle_ = {corner.x + width / 2, corner.y + height / 2}, size_ = {width, height};
     if (pane.perspective) {
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             flying_ = true;
-            look_x_ = look_y_ = 0;
+            look_x_ = look_y_ = turned_ = 0;
             lock_mouse(true);
         }
         if (flying_) {
@@ -168,17 +183,18 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     } else if (hovered || active) {
         flat_input(pane, pane.flat.view(w, h), x, y);
     }
+    if (hovered || active) {
+        tools_.view_yaw = camera_.yaw;
+    }
 
     const View view = pane.perspective ? camera_.view(w, h) : pane.flat.view(w, h);
-    if (ImGui::IsItemDeactivated()) {
-        // A click, not the end of a drag.
-        const bool still = io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 16;
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && still && !orbiting_ && hovered) click(view, x, y);
-        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) orbiting_ = false;
-    }
+    PaneInput input{view, corner, x, y, hovered, static_cast<int>(&pane - panes_.data())};
+    if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right))) flat_used_ = !pane.perspective;
+    if (!orbiting_ && !flying_) tools_.input(input);
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) orbiting_ = false;
+    if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && (pane.perspective ? turned_ < 6 : io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Right] < 16)) right_click(input);
     if (hovered) {
-        hint_ = pane.perspective ? (flying_ ? "W A S D fly, Q E down and up, Shift faster, wheel changes the speed" : "Click selects, click again goes deeper, Ctrl+click adds. Hold the right button to fly, middle pans, Alt+drag orbits")
-                                 : "Click selects, Ctrl+click adds. Drag with the right button to move, wheel zooms";
+        hint_ = flying_ ? "W A S D fly, Q E down and up, Shift faster, wheel changes the speed" : tools_.hint(input);
         const Ray ray = view.ray(x, y);
         char text[128];
         if (pane.perspective) {
@@ -218,7 +234,7 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     DrawOptions o = options(seconds);
     if (!pane.perspective) o.mode = DrawMode::wireframe; // solid surfaces would hide the map
     std::array<double, 21> now{view.eye.x, view.eye.y, view.eye.z, view.forward.x, view.forward.y, view.forward.z, view.center.x, view.center.y, view.center.z, view.scale,
-                               static_cast<double>(o.mode), static_cast<double>(o.edges), static_cast<double>(o.grid), o.grid_size, static_cast<double>(o.tool_surfaces), static_cast<double>(o.entities), o.seconds,
+                               static_cast<double>(o.mode), static_cast<double>(o.edges), static_cast<double>(o.grid), o.grid_size, static_cast<double>(o.tool_surfaces), static_cast<double>(o.entities) + (o.look_inside ? 2 : 0), o.seconds,
                                o.brightness, static_cast<double>(scene_version_), static_cast<double>(materials_version_), static_cast<double>(editor_.selection_version)};
     if (resized || pane.drawn.size() != now.size() || !std::equal(now.begin(), now.end(), pane.drawn.begin())) {
         renderer_.draw(editor_.scene(), view, o, materials_, pane.target);
@@ -228,6 +244,9 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     const ImVec2 end{corner.x + static_cast<float>(w), corner.y + static_cast<float>(h)};
     list->AddImage(static_cast<ImTextureID>(pane.target.texture()), corner, end, {0, 1}, {1, 0});
     const float unit = ImGui::GetFontSize();
+    list->PushClipRect(corner, end, true);
+    if (!flying_) tools_.draw(input, list);
+    list->PopClipRect();
     list->AddText({corner.x + unit * 0.5f, corner.y + unit * 0.4f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), pane.perspective ? to_string(o.mode) : view_name(kind));
 }
 

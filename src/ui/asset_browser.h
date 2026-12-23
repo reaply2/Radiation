@@ -54,6 +54,8 @@ public:
     void set_kind(AssetKind kind);
     std::size_t shown() const { return shown_->size(); }
     bool searching() const { return searching_; }
+    const std::string& chosen() const { return chosen_; }
+    AssetKind chosen_kind() const { return chosen_kind_; }
 
 private:
     struct Filter {

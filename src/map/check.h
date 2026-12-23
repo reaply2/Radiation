@@ -1,5 +1,7 @@
 #pragma once
+#include "map/catalogue.h"
 #include "map/document.h"
+#include "map/edit.h"
 
 namespace spline {
 
@@ -10,7 +12,16 @@ struct MapLimits {
     std::size_t entities = 4096;      // MAX_MAP_ENTITIES
 };
 
-// Problems that a mapper should know about. Milestone 3 adds more checks.
-std::vector<Diagnostic> check_map(const MapContent& map, const MapLimits& limits = {});
+// What one click can do about a problem, without a decision that is the user's.
+enum class Fix { none, remove_object, remove_unused_sides, remove_target };
+const char* to_string(Fix fix); // as shown on a button
+
+struct MapProblem : Diagnostic {
+    Fix fix = Fix::none;
+};
+// Problems that a mapper should know about. Without a catalogue and a game the
+// classes of entities are not checked.
+std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits = {}, const Catalogue* catalogue = nullptr, GameKind game = GameKind::etlegacy);
+Status apply_fix(MapEdit& edit, ObjectId object, Fix fix);
 
 } // namespace spline

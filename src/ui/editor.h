@@ -3,6 +3,8 @@
 // work runs in jobs, and results arrive on the main thread.
 #include "core/jobs.h"
 #include "map/asset_check.h"
+#include "map/building.h"
+#include "map/check.h"
 #include "map/edit.h"
 #include "map/io.h"
 #include "map/scene.h"
@@ -10,7 +12,9 @@
 #include "ui/settings.h"
 #include "vfs/watch.h"
 
+#include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <unordered_set>
@@ -35,6 +39,13 @@ struct Problem {
     Severity severity = Severity::warning;
     std::string text, hint;
     ObjectId object = 0; // 0 when there is nothing to jump to
+    Fix fix = Fix::none; // what one click can do about it
+};
+
+struct FaceRef {
+    ObjectId brush = 0;
+    int side = 0;
+    friend bool operator==(const FaceRef&, const FaceRef&) = default;
 };
 
 class Editor {
@@ -46,6 +57,9 @@ public:
     const std::filesystem::path data_folder;
     Settings settings;
     void save_settings_soon(); // in a job
+    std::shared_ptr<const Catalogue> catalogue = std::make_shared<Catalogue>();
+    void set_catalogue(Catalogue loaded);
+    GameKind game() const { return settings.active() ? settings.active()->kind : GameKind::etlegacy; }
 
     // ---- Game files
     AssetsPtr assets;                        // null until the first folder is ready
@@ -76,8 +90,17 @@ public:
 
     // Runs an edit as one undo step and reports a failure.
     bool edit(const char* label, const std::function<Status(MapEdit&)>& change);
+    // A change that follows the mouse. Each call takes the last one back first,
+    // and finish_live makes one undo step of it. A failure shows nothing and
+    // is kept in live_error.
+    bool live(const char* label, const std::function<Status(MapEdit&)>& change);
+    bool finish_live(); // false when there was nothing to keep
+    void cancel_live();
+    bool live_active() const { return live_ != nullptr; }
+    const std::string& live_error() const { return live_error_; }
     void undo();
     void redo();
+    void go_to_step(std::size_t position); // in the undo history
     std::function<void(const Scene::Changes&)> on_scene; // after every change of the scene
 
     // ---- Selection
@@ -86,10 +109,74 @@ public:
     void select(std::vector<ObjectId> objects);
     void toggle(ObjectId object);
     bool selected(ObjectId object) const;
+    // Single sides of brushes, for textures. Selecting objects forgets them.
+    const std::vector<FaceRef>& faces() const { return faces_; }
+    void select_face(FaceRef face, bool add);
+    void select_faces(std::vector<FaceRef> faces);
+    void select_all();
+    void select_inverse();
+    void select_same_texture();
+    std::vector<ObjectId> inside(const std::function<bool(const Aabb&)>& test) const; // whole objects, groups as one
+    // The entity when it is a brush entity such as a group or a door, or the object itself.
+    ObjectId whole(ObjectId object) const;
     Aabb selection_bounds() const;
     // What a click on this ray picks. Another click on the same place goes one deeper.
-    std::optional<Hit> pick(const Ray& ray, bool hidden_tools, bool hidden_entities, bool deeper, bool smallest = false);
+    // A click on a part of a group picks the group first.
+    std::optional<ObjectId> pick(const Ray& ray, bool deeper, bool smallest = false);
+    // What can be seen on this ray, nearest first. It respects the view options.
+    std::vector<Hit> visible_hits(const Ray& ray) const;
+    std::vector<ObjectId> touching(const Aabb& box) const; // brushes and patches
     std::function<void(ObjectId)> on_show; // look at this object
+
+    // ---- Changes to the selection, each one undo step
+    void delete_selection();
+    void duplicate(Vec3 offset);
+    std::string copy() const; // as map text, which other map editors understand
+    void paste(const std::string& text, std::optional<Vec3> center);
+    void nudge(Vec3 offset);
+    void turn(Vec3 axis, double degrees);
+    void flip(int axis);
+    void hollow();
+    void carve();
+    void join();
+    void group();
+    void ungroup();
+    void make_entity(std::string_view classname);
+    void set_detail(bool detail);
+    void connect_selection();
+    void ready_room();
+    void snap_to_grid();
+    void set_key(const std::string& key, const std::string& value); // on all selected entities. Empty removes it
+    std::vector<ObjectId> selected_entities() const;
+    bool has_brushes() const;
+
+    // ---- Textures
+    void use_texture(const std::string& name); // the one to paint with
+    void apply_texture(const std::string& name); // to the selected sides or objects
+    using FaceChange = std::function<void(Face&, FaceFormat, const std::vector<Vec3>&, TextureSize)>;
+    using PatchChange = std::function<void(Patch&, TextureSize)>;
+    Status change_faces(MapEdit& step, const FaceChange& change, const PatchChange& patch = {}) const;
+    void edit_faces(const char* label, const FaceChange& change, const PatchChange& patch = {});
+    std::vector<FaceRef> chosen_faces() const; // the selected sides, or all sides of the selected brushes
+    std::function<TextureSize(const std::string&)> texture_size; // set by the window
+    std::optional<Face> copied_face;
+    FaceFormat copied_format = FaceFormat::quake;
+
+    // ---- Hiding and locking. Neither changes the map.
+    void hide_selection();
+    void hide_others();
+    void show_all();
+    bool anything_hidden() const { return hidden_.any(); }
+    bool object_hidden(ObjectId id) const { return hidden_.objects.contains(id); }
+    bool layer_hidden(int layer) const { return hidden_.layer(layer); }
+    void set_layer_hidden(int layer, bool hide);
+    void set_object_hidden(ObjectId id, bool hide);
+    bool layer_locked(int layer) const { return locked_layers_.contains(layer); }
+    void set_layer_locked(int layer, bool lock);
+    bool object_locked(ObjectId id) const { return locked_.contains(id); }
+    void set_object_locked(ObjectId id, bool lock);
+    std::map<std::string, std::vector<ObjectId>> selection_sets; // until the map is closed
+    int active_layer = 0; // for new objects
 
     // ---- Drops from the asset browser
     void drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view = false);
@@ -99,6 +186,8 @@ public:
     const std::vector<MissingAsset>& missing() const { return missing_; }
     std::shared_ptr<const std::unordered_set<std::string>> used = std::make_shared<std::unordered_set<std::string>>(); // asset names in this map
     void check_soon();
+    void fix(const Problem& problem);
+    void fix_all();
 
     struct Note {
         Severity severity;
@@ -112,6 +201,16 @@ public:
     // Call once per frame. Starts checks that became due.
     void update();
     bool busy() const { return mounting() || loading() || saving() || check_job_ != nullptr; }
+
+    // ---- Copies for after a crash, in the data folder
+    struct Recovered {
+        std::filesystem::path file, original;
+    };
+    std::vector<Recovered> recovered; // what an editor that ended badly left behind
+    void open_recovered(const Recovered& item);
+    void forget_recovered();
+    void autosave(); // now, in a job
+    double seconds_to_autosave() const; // negative when nothing waits
     std::string activity() const; // what the running job does, for the status bar
 
 private:
@@ -119,6 +218,13 @@ private:
     void sync();
     void scene_changed(const Scene::Changes& changes);
     void load_model(const std::string& name);
+    void open_file(const std::filesystem::path& path, std::optional<Recovered> copy);
+    void show_changes(); // hidden objects are different
+    bool locked(const SceneObject& object) const;
+    void set_sizes(Scene& scene) const;
+    void remove_autosave();
+    std::filesystem::path autosave_file() const;
+    std::span<const ObjectId> targets(const char* what); // the selection, or a message when it is empty
 
     std::unique_ptr<MapDocument> document_ = std::make_unique<MapDocument>();
     Scene scene_;
@@ -131,6 +237,17 @@ private:
     std::vector<MissingAsset> missing_;
     std::vector<Note> notes_;
     std::vector<ObjectId> last_picks_;
+    std::vector<FaceRef> faces_;
+    std::unique_ptr<MapEdit> live_;
+    std::string live_error_;
+    Scene::Hidden hidden_;
+    std::unordered_set<ObjectId> locked_;
+    std::unordered_set<int> locked_layers_;
+    std::uint64_t autosaved_state_ = 0;
+    std::chrono::steady_clock::time_point changed_at_{};
+    bool autosave_written_ = false;
+    JobPtr autosave_job_;
+    std::vector<std::filesystem::path> replaced_copies_; // of an older editor, until ours is written
 
     JobPtr mount_job_, load_job_, save_job_, check_job_;
     bool mount_again_ = false, check_due_ = false;

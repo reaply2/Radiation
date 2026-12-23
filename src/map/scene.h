@@ -54,9 +54,14 @@ public:
         bool layer(int n) const { return n >= 0 && static_cast<std::size_t>(n) < layers.size() && layers[static_cast<std::size_t>(n)]; }
     };
     const Changes& sync(const MapContent& map, const Hidden* hidden = nullptr);
-    // How large the boxes of point entities are, by class name.
-    using Sizes = std::function<Aabb(std::string_view)>;
-    void set_sizes(Sizes sizes) { sizes_ = std::move(sizes); }
+    // How point entities look, by class name.
+    struct Look {
+        Aabb box;
+        std::optional<std::array<float, 3>> color;
+        std::string model; // for entities that have no model of their own
+    };
+    using Looks = std::function<Look(std::string_view)>;
+    void set_looks(Looks looks) { looks_ = std::move(looks); }
     void clear();
 
     const std::vector<SceneObject>& objects() const { return objects_; }
@@ -92,7 +97,7 @@ private:
     std::vector<Aabb> boxes_;
     Bvh bvh_;
     int refits_ = 0;
-    Sizes sizes_;
+    Looks looks_;
     Changes changes_;
 };
 
