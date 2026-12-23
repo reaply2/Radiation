@@ -1,0 +1,58 @@
+// made for SplineEditor tests, no game content
+//@$& layerdef "Roof" -1 255 0 0
+// entity 0
+{
+"classname" "worldspawn"
+"_color" "1 0.95 0.9"   // trailing note
+// a note about the next key
+"mapcoordsmins" "-1024 1024"
+"empty" ""
+// brush 0
+{
+( 64 64 64 ) ( 64 0 64 ) ( 0 64 64 ) common/caulk 0 0 0 0.500000 0.500000 0 0 0
+( 64 64 64 ) ( 0 64 64 ) ( 64 64 0 ) common/caulk 0 0 0 0.500000 0.500000 0 0 0
+( 64 64 64 ) ( 64 64 0 ) ( 64 0 64 ) spline_test/wall 12.5 -3 45 0.25 -0.25 134217728 0 0
+// about the lower sides
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+( 0 0 0 ) ( 0 0 64 ) ( 64 0 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+( 0 0 0 ) ( 0 64 0 ) ( 0 0 64 ) common/caulk 0 0 0 0.5 0.5 0 0 0
+}
+//@$& layer 1
+// brush 1
+{
+patchDef2
+{
+spline_test/curve
+( 3 3 0 0 0 )
+(
+( ( 0 0 0 0 0 ) ( 0 32 8.125 0 0.5 ) ( 0 64 0 0 1 ) )
+( ( 32 0 0 0.5 0 ) ( 32 32 8 0.5 0.5 ) ( 32 64 0 0.5 1 ) )
+( ( 64 0 0 1 0 ) ( 64 32 8 1 0.5 ) ( 64 64 0 1 1 ) )
+)
+}
+}
+// brush 2
+{
+terrainDef
+{
+something this editor does not know "a } brace"
+}
+}
+}
+//@$& layer 0
+/* a block
+   comment */
+// entity 1
+{
+"classname" "script_mover"
+"targetname" "tank"
+"origin" "10 20.5 -30"
+"spawnflags" "3"
+"unknown_key" "keep; me # please // ok"
+}
+// entity 2
+{
+"classname" "target_relay"
+"target" "tank"
+}
+// the end

@@ -1,0 +1,333 @@
+// Uses every tool the way a client does, through the protocol, and checks what
+// really happened. A tool or edit operation without a test here fails the run.
+#include "mcp/self_test.h"
+
+#include "core/log.h"
+#include "core/platform.h"
+#include "mcp/server.h"
+#include "vfs/pk3_writer.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <random>
+#include <stdexcept>
+
+namespace spline::mcp {
+namespace {
+
+namespace fs = std::filesystem;
+
+void check(bool ok, const std::string& what) {
+    if (!ok) throw std::runtime_error(what);
+}
+
+struct Skip {
+    std::string reason;
+};
+
+class Bench {
+public:
+    Bench() : folder_(fs::temp_directory_path() / ("spline_self_test_" + std::to_string(std::random_device{}()))) {
+        const fs::path game = folder_ / "game" / "etmain";
+        fs::create_directories(game);
+        fs::create_directories(folder_ / "project" / "maps");
+        Pk3Writer pak;
+        good(pak.add("scripts/common.shader", "textures/common/caulk\n{\n\tsurfaceparm nodraw\n}\n"));
+        good(pak.add("textures/self_test/wall.tga", "x"));
+        good(save_file(game / "pak0.pk3", pak.finish()));
+        WorkspaceConfig config;
+        config.roots = {folder_ / "project"};
+        config.assets = {folder_ / "game"};
+        GameProfile profile;
+        profile.name = "test";
+        profile.base_path = folder_ / "game";
+        config.profiles = {profile};
+        auto workspace = Workspace::open(std::move(config));
+        if (!workspace) throw std::runtime_error(workspace.error().text());
+        workspace_ = std::move(*workspace);
+        server_ = std::make_unique<Server>(*workspace_);
+        server_->check_outputs(true);
+    }
+    ~Bench() {
+        server_.reset();
+        workspace_.reset();
+        std::error_code ec;
+        fs::remove_all(folder_, ec);
+    }
+    Bench(const Bench&) = delete;
+    Bench& operator=(const Bench&) = delete;
+
+    static void good(const Status& status) {
+        if (!status) throw std::runtime_error(status.error().text());
+    }
+
+    json request(const std::string& method, json params) {
+        params["_meta"] = {{"io.modelcontextprotocol/protocolVersion", protocol_version}, {"io.modelcontextprotocol/clientCapabilities", json::object()}};
+        const auto reply = server_->handle(json{{"jsonrpc", "2.0"}, {"id", ++id_}, {"method", method}, {"params", std::move(params)}}.dump());
+        check(reply.has_value(), method + " gave no answer");
+        const json answer = json::parse(*reply);
+        if (answer.contains("error")) throw std::runtime_error(answer["error"]["message"].get<std::string>());
+        return answer["result"];
+    }
+    json call(const std::string& tool, json arguments = json::object()) {
+        const json result = request("tools/call", {{"name", tool}, {"arguments", std::move(arguments)}});
+        if (result["isError"].get<bool>()) throw std::runtime_error(tool + ": " + result["content"][0]["text"].get<std::string>());
+        return result["structuredContent"];
+    }
+    std::string failure(const std::string& tool, json arguments) {
+        const json result = request("tools/call", {{"name", tool}, {"arguments", std::move(arguments)}});
+        check(result["isError"].get<bool>(), tool + " should have refused this");
+        return result["content"][0]["text"];
+    }
+    json finish(const json& started) {
+        for (int i = 0; i < 600; ++i) {
+            const json job = call("get_job", {{"job_id", started["job_id"]}, {"wait_ms", 1000}});
+            if (job["state"] == "succeeded") return job["result"];
+            check(job["state"] == "queued" || job["state"] == "running", "the job ended as " + job["state"].get<std::string>() + ": " + job["message"].get<std::string>());
+        }
+        throw std::runtime_error("the job never finished");
+    }
+
+    // A new map with one box. Returns the document id and sets box and world.
+    std::string map_with_box() {
+        const json made = call("create_map");
+        world = made["world_id"];
+        const std::string id = made["document_id"];
+        box = edit(id, {{{"op", "add_box"}, {"min", {0, 0, 0}}, {"max", {64, 64, 64}}, {"texture", "common/caulk"}}})["created"][0]["id"];
+        return id;
+    }
+    json edit(const std::string& id, json edits) { return call("apply_edits", {{"document_id", id}, {"edits", std::move(edits)}}); }
+    json objects(const std::string& id, bool detail = false) {
+        return call("query_map", {{"document_id", id}, {"kind", "objects"}, {"detail", detail}})["items"];
+    }
+    json entities(const std::string& id) { return call("query_map", {{"document_id", id}, {"kind", "entities"}})["items"]; }
+
+    const fs::path& folder() const { return folder_; }
+    json box, world;
+
+private:
+    fs::path folder_;
+    std::unique_ptr<Workspace> workspace_;
+    std::unique_ptr<Server> server_;
+    int id_ = 0;
+};
+
+bool near(const json& a, double b) { return std::abs(a.get<double>() - b) < 0.001; }
+
+struct Entry {
+    SelfTest test;
+    void (*run)(Bench&);
+};
+
+const std::vector<Entry>& entries() {
+    static const std::vector<Entry> list{
+        {{"info", {"get_capabilities", "get_status", "list_profiles"}},
+         [](Bench& b) {
+             const json about = b.call("get_capabilities");
+             check(about["mode"] == "headless", "the mode is wrong");
+             b.map_with_box();
+             const json status = b.call("get_status");
+             check(status["documents"].size() == 1 && status["documents"][0]["modified"] == true, "the open document is missing");
+             const json profiles = b.call("list_profiles")["profiles"];
+             check(profiles.size() == 1 && profiles[0]["ready"] == true, "the test profile is not ready");
+         }},
+        {{"validate_assets", {"validate_assets", "get_job"}},
+         [](Bench& b) {
+             const std::string id = b.map_with_box();
+             b.edit(id, {{{"op", "add_box"}, {"min", {0, 0, 0}}, {"max", {8, 8, 8}}, {"texture", "self_test/WALL"}},
+                         {{"op", "add_box"}, {"min", {0, 0, 0}}, {"max", {8, 8, 8}}, {"texture", "self_test/missing"}},
+                         {{"op", "add_entity"}, {"classname", "misc_model"}, {"keys", {{"model", "models/none.md3"}}}}});
+             const json result = b.finish(b.call("validate_assets", {{"document_id", id}, {"profile", "test"}}));
+             check(result["missing"].size() == 2, "expected one missing texture and one missing model");
+             check(result["missing"][0]["name"] == "self_test/missing" && result["missing"][0]["uses"] == 6, "the missing texture is wrong");
+             check(result["missing"][1]["name"] == "models/none.md3", "the missing model is wrong");
+         }},
+        {{"save_and_open", {"create_map", "save_map", "open_map", "close_map"}},
+         [](Bench& b) {
+             const std::string id = b.map_with_box();
+             const json saved = b.call("save_map", {{"document_id", id}, {"path", "maps/a.map"}});
+             const fs::path file = b.folder() / "project" / "maps" / "a.map";
+             check(fs::file_size(file) == saved["bytes"].get<std::uintmax_t>(), "the file has the wrong size");
+             check(b.call("get_status")["documents"][0]["modified"] == false, "the document still counts as modified");
+             const json opened = b.call("open_map", {{"path", "maps/a.map"}});
+             check(opened["stats"]["brushes"] == 1, "the brush did not come back");
+             check(near(b.objects(opened["document_id"])[0]["bounds"]["max"][0], 64), "the brush has the wrong size");
+             b.failure("save_map", {{"document_id", id}, {"path", "../outside.map"}});
+             b.failure("save_map", {{"document_id", id}, {"path", "maps/a.cfg"}});
+             Bench::good(save_file(file, "// another program\n", {.backups = 0}));
+             b.failure("save_map", {{"document_id", id}});
+             const json forced = b.call("save_map", {{"document_id", id}, {"overwrite", true}});
+             check(fs::exists(path_from_utf8(forced["backup"].get<std::string>())), "there is no backup");
+             b.edit(id, {{{"op", "set_key"}, {"id", b.world}, {"key", "message"}, {"value", "x"}}});
+             b.failure("close_map", {{"document_id", id}});
+             b.call("close_map", {{"document_id", id}, {"discard_changes", true}});
+             b.failure("query_map", {{"document_id", id}, {"kind", "summary"}});
+         }},
+        {{"query_map", {"query_map"}},
+         [](Bench& b) {
+             const std::string id = b.map_with_box();
+             b.edit(id, {{{"op", "add_entity"}, {"classname", "light"}, {"keys", {{"origin", "1 2 3"}}}}, {{"op", "add_entity"}, {"classname", "target_relay"}, {"keys", {{"target", "nobody"}}}}});
+             const auto query = [&](json args) {
+                 args["document_id"] = id;
+                 return b.call("query_map", args);
+             };
+             const json summary = query({{"kind", "summary"}})["items"][0];
+             check(summary["classes"]["light"] == 1 && summary["textures"]["common/caulk"] == 6, "the summary is wrong");
+             check(query({{"kind", "entities"}, {"classname", "LIGHT"}})["total"] == 1, "the class filter is wrong");
+             check(query({{"kind", "entities"}, {"key", "origin"}, {"value", "1 2 3"}})["total"] == 1, "the key filter is wrong");
+             check(query({{"kind", "entities"}, {"offset", 1}, {"limit", 1}})["items"].size() == 1, "paging is wrong");
+             check(query({{"kind", "objects"}, {"texture", "caulk"}, {"box", {{"min", {60, 0, 0}}, {"max", {99, 1, 1}}}}})["total"] == 1, "the box filter is wrong");
+             check(query({{"kind", "objects"}, {"box", {{"min", {90, 0, 0}}, {"max", {99, 1, 1}}}}})["total"] == 0, "the box filter finds too much");
+             check(query({{"kind", "objects"}, {"detail", true}})["items"][0]["sides"][0]["polygon"].size() == 4, "a side of the box is not a square");
+             check(query({{"kind", "problems"}})["total"] == 1, "the missing target was not found");
+             check(query({{"kind", "history"}})["total"] == 2, "the history is wrong");
+         }},
+        {{"edit_entities", {"apply_edits", "edit:add_entity", "edit:set_key", "edit:remove_key", "edit:move_to_entity"}},
+         [](Bench& b) {
+             const std::string id = b.map_with_box();
+             const json made = b.edit(id, {{{"op", "add_entity"}, {"classname", "script_mover"}, {"as", "tank"}, {"keys", {{"targetname", "tank"}, {"speed", "10"}}}},
+                                           {{"op", "move_to_entity"}, {"ids", {b.box}}, {"entity_id", "$tank"}},
+                                           {{"op", "set_key"}, {"id", "$tank"}, {"key", "speed"}, {"value", "20"}},
+                                           {{"op", "remove_key"}, {"id", "$tank"}, {"key", "targetname"}}});
+             const json tank = b.entities(id)[1];
+             check(tank["id"] == made["created"][0]["id"] && tank["brushes"] == 1, "the brush did not move to the entity");
+             check(tank["keys"] == json({{"classname", "script_mover"}, {"speed", "20"}}), "the keys are wrong");
+             b.failure("apply_edits", {{"document_id", id}, {"edits", {{{"op", "remove"}, {"ids", {b.box}}}, {{"op", "set_key"}, {"id", 999}, {"key", "a"}, {"value", "b"}}}}});
+             check(b.objects(id).size() == 1, "a failed call still changed the map");
+         }},
+        {{"edit_brushes", {"edit:add_box", "edit:add_brush", "edit:translate", "edit:set_texture", "edit:set_layer", "edit:remove"}},
+         [](Bench& b) {
+             const std::string id = b.map_with_box();
+             const auto side = [](json points) { return json{{"points", std::move(points)}, {"texture", "a/b"}}; };
+             b.edit(id, {{{"op", "add_brush"}, {"sides", {side({{0, 0, 0}, {64, 0, 0}, {0, 64, 0}}), side({{0, 0, 0}, {0, 0, 64}, {64, 0, 0}}), side({{0, 0, 0}, {0, 64, 0}, {0, 0, 64}}), side({{64, 0, 0}, {0, 0, 64}, {0, 64, 0}})}}}});
+             const json pyramid = b.objects(id, true)[1];
+             check(pyramid["shape"] == "none" && pyramid["sides"][0]["polygon"].size() == 3, "the pyramid has the wrong shape");
+             b.edit(id, {{{"op", "translate"}, {"ids", {b.box}}, {"offset", {0, 0, 32}}}, {{"op", "set_texture"}, {"ids", {b.box}}, {"texture", "new/one"}}, {{"op", "set_layer"}, {"ids", {b.box}}, {"layer", 0}}});
+             const json box = b.objects(id)[0];
+             check(near(box["bounds"]["min"][2], 32) && box["textures"] == json::array({"new/one"}), "the box did not change as asked");
+             b.edit(id, {{{"op", "remove"}, {"ids", {b.box, pyramid["id"]}}}});
+             check(b.objects(id).empty(), "the brushes are still there");
+             b.failure("apply_edits", {{"document_id", id}, {"edits", {{{"op", "add_box"}, {"min", {0, 0, 0}}, {"max", {0, 8, 8}}, {"texture", "a"}}}}});
+         }},
+        {{"undo_redo", {"undo", "redo"}},
+         [](Bench& b) {
+             const std::string id = b.map_with_box();
+             b.edit(id, {{{"op", "remove"}, {"ids", {b.box}}}});
+             check(b.call("undo", {{"document_id", id}})["stats"]["brushes"] == 1, "undo did not bring the brush back");
+             check(b.call("redo", {{"document_id", id}})["stats"]["brushes"] == 0, "redo did not remove the brush");
+             const json all = b.call("undo", {{"document_id", id}, {"steps", 10}});
+             check(all["labels"].size() == 2 && all["modified"] == false, "undoing everything did not reach the start");
+             b.failure("undo", {{"document_id", id}});
+         }},
+        {{"roundtrip_file", {"roundtrip_file"}},
+         [](Bench& b) {
+             Bench::good(save_file(b.folder() / "project" / "odd.map",
+                                   "// note\r\n{\r\n\"classname\" \"worldspawn\"\r\n{\r\nterrainDef\r\n{\r\nx\r\n}\r\n}\r\n{\r\n( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) a 0.10 0 0 1 1 0 0 0\r\n}\r\n}"));
+             const json result = b.call("roundtrip_file", {{"path", "odd.map"}});
+             check(result["ok"] == true, "the file did not survive");
+             check(result["stats"]["unknown_blocks"] == 1, "the unknown block was not kept");
+         }},
+        {{"jobs", {"cancel_job"}},
+         [](Bench& b) {
+             const json job = b.call("run_benchmark", {{"names", {"undo_1_brush_l", "drag_1_brush_l", "open_map_l"}}, {"samples", 1000}});
+             b.call("cancel_job", {{"job_id", job["job_id"]}});
+             for (int i = 0; i < 120; ++i) {
+                 const json state = b.call("get_job", {{"job_id", job["job_id"]}, {"wait_ms", 1000}})["state"];
+                 check(state != "succeeded", "the job finished in spite of the cancellation");
+                 if (state == "cancelled" || state == "failed") return;
+             }
+             throw std::runtime_error("the job did not stop");
+         }},
+        {{"benchmarks", {"list_benchmarks", "run_benchmark", "compare_benchmarks"}},
+         [](Bench& b) {
+             check(b.call("list_benchmarks")["benchmarks"].size() >= 5, "benchmarks are missing");
+             json started;
+             // Another run may be active, for example when a client started one.
+             started = b.call("run_benchmark", {{"names", {"undo_1_brush_l"}}, {"samples", 5}, {"save_as", "bench.json"}});
+             json result;
+             try {
+                 result = b.finish(started);
+             } catch (const std::exception& e) {
+                 if (std::string(e.what()).find("already running") != std::string::npos) throw Skip{"another benchmark is running"};
+                 throw;
+             }
+             check(result["results"][0]["samples"] == 5, "the sample count is wrong");
+             const json same = b.call("compare_benchmarks", {{"before", "bench.json"}, {"after", started["job_id"]}});
+             check(same["slower"].empty() && same["rows"].size() == 1, "a result differs from itself");
+             result["build_type"] = "other";
+             Bench::good(save_file(b.folder() / "project" / "other.json", result.dump()));
+             b.failure("compare_benchmarks", {{"before", "other.json"}, {"after", "bench.json"}});
+             b.call("compare_benchmarks", {{"before", "other.json"}, {"after", "bench.json"}, {"force", true}});
+         }},
+        {{"self_test", {"run_self_test"}},
+         [](Bench& b) {
+             const json result = b.finish(b.call("run_self_test", {{"names", {"undo_redo"}}}));
+             check(result["passed"] == 1 && result["failed"] == 0, "the inner run did not pass");
+         }},
+    };
+    return list;
+}
+
+} // namespace
+
+const std::vector<SelfTest>& self_tests() {
+    static const std::vector<SelfTest> list = [] {
+        std::vector<SelfTest> out;
+        for (const Entry& entry : entries()) out.push_back(entry.test);
+        return out;
+    }();
+    return list;
+}
+
+std::vector<std::string> uncovered() {
+    std::vector<std::string> wanted;
+    for (const Tool& tool : all_tools()) wanted.push_back(tool.name);
+    for (const std::string& op : edit_operations()) wanted.push_back("edit:" + op);
+    std::erase_if(wanted, [](const std::string& name) {
+        return std::any_of(self_tests().begin(), self_tests().end(), [&](const SelfTest& t) { return std::find(t.covers.begin(), t.covers.end(), name) != t.covers.end(); });
+    });
+    return wanted;
+}
+
+json run_self_tests(const std::vector<std::string>& names, Job* job) {
+    json tests = json::array();
+    std::map<std::string, int> count{{"pass", 0}, {"fail", 0}, {"skipped", 0}};
+    const auto add = [&](const std::string& name, const std::vector<std::string>& covers, const char* outcome, const std::string& reason, double ms) {
+        json item{{"name", name}, {"covers", covers}, {"outcome", outcome}, {"ms", ms}};
+        if (!reason.empty()) item["reason"] = reason;
+        tests.push_back(std::move(item));
+        ++count[outcome];
+    };
+    std::size_t done = 0;
+    for (const Entry& entry : entries()) {
+        if (!names.empty() && std::find(names.begin(), names.end(), entry.test.name) == names.end()) continue;
+        if (job) {
+            if (job->cancel_requested()) break;
+            job->report(static_cast<float>(done++) / static_cast<float>(names.empty() ? entries().size() : names.size()), entry.test.name);
+        }
+        const auto start = std::chrono::steady_clock::now();
+        const auto ms = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+        try {
+            Bench bench;
+            entry.run(bench);
+            add(entry.test.name, entry.test.covers, "pass", "", ms());
+        } catch (const Skip& skip) {
+            add(entry.test.name, entry.test.covers, "skipped", skip.reason, ms());
+        } catch (const std::exception& e) {
+            add(entry.test.name, entry.test.covers, "fail", e.what(), ms());
+        }
+    }
+    if (names.empty()) {
+        const auto missing = uncovered();
+        std::string list;
+        for (const std::string& name : missing) list += (list.empty() ? "" : ", ") + name;
+        add("coverage", {}, missing.empty() ? "pass" : "fail", missing.empty() ? "" : "no self-test uses: " + list, 0);
+        for (const PlannedTool& tool : planned_tools()) {
+            add(tool.name, {tool.name}, "skipped", "Planned for milestone " + std::to_string(tool.milestone) + ".", 0);
+        }
+    }
+    return {{"ok", count["fail"] == 0}, {"passed", count["pass"]}, {"failed", count["fail"]}, {"skipped", count["skipped"]}, {"tests", tests}};
+}
+
+} // namespace spline::mcp

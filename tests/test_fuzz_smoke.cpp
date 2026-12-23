@@ -1,0 +1,55 @@
+// A short, repeatable fuzz run on every platform. The real fuzzers are in fuzz/.
+#include "core/platform.h"
+#include "fuzz/checks.h"
+#include "map/generate.h"
+#include "temp_dir.h"
+#include "vfs/pk3_writer.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <random>
+
+using namespace spline;
+
+namespace {
+std::string mutate(std::string data, std::mt19937& random, std::string_view alphabet) {
+    const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random()) % n; };
+    for (std::size_t n = 1 + pick(6); n > 0 && !data.empty(); --n) {
+        const std::size_t at = pick(data.size());
+        const std::size_t length = std::min(data.size() - at, 1 + pick(40));
+        const char c = alphabet.empty() ? static_cast<char>(random()) : alphabet[pick(alphabet.size())];
+        switch (pick(5)) {
+        case 0: data[at] = c; break;
+        case 1: data.insert(at, 1, c); break;
+        case 2: data.erase(at, length); break;
+        case 3: data.insert(pick(data.size()), data.substr(at, length)); break;
+        case 4: data.resize(pick(20) == 0 ? at : data.size()); break;
+        }
+    }
+    return data;
+}
+} // namespace
+
+TEST_CASE("Damaged maps never crash or change meaning", "[fuzz]") {
+    const std::string seeds[] = {*read_file(path_from_utf8(SPLINE_TEST_DATA "/kitchen_sink.map"), 1 << 20),
+                                 write_map(generate_test_map({3, 1, 4, 9}))};
+    std::mt19937 random(12345);
+    for (int i = 0; i < 6000; ++i) {
+        fuzz::check_map_text(mutate(seeds[i % 2], random, "{}()\"\n\r;#/* \t0-.9ab$[]\\"));
+    }
+    SUCCEED();
+}
+
+TEST_CASE("Damaged archives never crash", "[fuzz]") {
+    TempDir dir;
+    Pk3Writer writer;
+    REQUIRE(writer.add("scripts/a.shader", std::string(3000, 'x')));
+    REQUIRE(writer.add("b.txt", "hello"));
+    const std::string seed = writer.finish();
+    std::mt19937 random(54321);
+    for (int i = 0; i < 1500; ++i) {
+        dir.write("x.pk3", mutate(seed, random, {}));
+        fuzz::check_pk3_file(dir / "x.pk3");
+    }
+    SUCCEED();
+}
