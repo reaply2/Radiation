@@ -94,7 +94,7 @@ The bar at the bottom always shows what the mouse can do at that place.
 | Esc | Stops the drag, then the tool, then the selection |
 | F5 | Reload game files |
 
-Keys without Ctrl work while the mouse was last used in the map. Change all of them under **Edit > Keyboard shortcuts...**. There you can also choose the keys of NetRadiant.
+Keys without Ctrl work while the mouse was last used in the map. Change all of them under **Edit > Keyboard shortcuts...**. Under **Edit > Preferences...** you can choose the keys of NetRadiant instead.
 
 ## Assets
 
