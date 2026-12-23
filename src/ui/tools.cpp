@@ -175,13 +175,17 @@ void Tools::place(std::string classname, std::string key, std::string value) {
     entity_value_ = std::move(value);
 }
 
+void Tools::stop_drag() {
+    editor_.cancel_live();
+    drag_ = Drag::none;
+    pressed_ = false;
+    offset_ = {};
+    typed_.clear();
+}
+
 void Tools::cancel() {
     if (drag_ != Drag::none) {
-        editor_.cancel_live();
-        drag_ = Drag::none;
-        pressed_ = false;
-        offset_ = {};
-        typed_.clear();
+        stop_drag();
     } else if (line_ready_) {
         line_ready_ = false;
     } else if (!chosen_grips_.empty()) {

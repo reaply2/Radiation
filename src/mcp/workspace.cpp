@@ -34,7 +34,7 @@ bool in_any(const fs::path& path, const std::vector<fs::path>& folders) {
 } // namespace
 
 Result<std::unique_ptr<Workspace>> Workspace::open(WorkspaceConfig config) {
-    if (config.roots.empty()) return Error{ErrorCode::invalid_argument, "no project folder was given.", "", "Start with --root <project folder>."};
+    if (config.roots.empty() && !config.editor) return Error{ErrorCode::invalid_argument, "no project folder was given.", "", "Start with --root <project folder>."};
     for (auto* folders : {&config.roots, &config.assets}) {
         for (fs::path& folder : *folders) {
             std::error_code ec;
@@ -61,7 +61,10 @@ Result<fs::path> Workspace::resolve(std::string_view text) const {
     if (text.starts_with("\\\\") || text.starts_with("//")) return refuse("network paths are not allowed.");
 #endif
     fs::path path = path_from_utf8(text);
-    if (path.is_relative()) path = config_.roots[0] / path;
+    if (path.is_relative()) {
+        if (config_.roots.empty()) return refuse("there is no project folder.");
+        path = config_.roots[0] / path;
+    }
     std::error_code ec;
     fs::path real = fs::weakly_canonical(path, ec);
     if (ec) return refuse("the path cannot be resolved.");
@@ -99,7 +102,7 @@ Result<fs::path> Workspace::writable(std::string_view text, std::string_view ext
 
 std::string Workspace::display(const fs::path& path) const {
     if (path.empty()) return {};
-    return path_to_utf8(inside(path, config_.roots[0]) ? path.lexically_relative(config_.roots[0]) : path);
+    return path_to_utf8(!config_.roots.empty() && inside(path, config_.roots[0]) ? path.lexically_relative(config_.roots[0]) : path);
 }
 
 Result<Document*> Workspace::document(const std::string& id) {
@@ -108,6 +111,46 @@ Result<Document*> Workspace::document(const std::string& id) {
         return Error{ErrorCode::not_found, "there is no open document with this id.", id, "Open the map again. Documents close when the server stops."};
     }
     return it->second.get();
+}
+
+Status Workspace::borrow_editor_map(bool live) {
+    EditorLink& editor = *config_.editor;
+    std::unique_ptr<Document> document;
+    const auto take = [&] {
+        if (live) editor.before_change();
+        document = live ? std::make_unique<Document>(editor.document()) : nullptr;
+        borrowed_state_ = editor.document().history().state();
+        borrowed_version_ = editor.version();
+    };
+    if (live) {
+        take();
+    } else {
+        MapContent content;
+        bool modified = false;
+        std::filesystem::path path;
+        std::optional<FileStamp> stamp;
+        if (auto s = editor.on_main([&] {
+                take();
+                content = editor.document().content(); // shares all brushes
+                modified = editor.document().history().modified();
+                path = editor.path();
+                stamp = editor.stamp();
+            });
+            !s) return s;
+        document = std::make_unique<Document>(std::move(content));
+        if (!modified) document->map.history().mark_saved();
+        document->shown_modified = modified;
+        document->path = path;
+        if (stamp) document->stamp = *stamp;
+    }
+    if (live) document->path = editor.path();
+    document->id = editor_document;
+    documents_[editor_document] = std::move(document);
+    return {};
+}
+
+void Workspace::editor_map_saved(const Document& document) {
+    static_cast<void>(config_.editor->on_main([&] { config_.editor->saved(document.path, document.stamp, borrowed_state_, borrowed_version_); }));
 }
 
 Result<Document*> Workspace::add_document(std::unique_ptr<Document> document) {

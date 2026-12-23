@@ -1,5 +1,6 @@
 // The output of the compiler and the files it leaves behind.
 #include "build/compile.h"
+#include "build/launch.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,5 +24,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     static_cast<void>(read_leak_line(text));
     static_cast<void>(open_place(text, {1, 2, 3}));
     static_cast<void>(split_options(text));
+    static_cast<void>(game_errors(text));
     return 0;
 }

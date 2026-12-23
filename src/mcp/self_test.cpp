@@ -2,6 +2,7 @@
 // really happened. A tool or edit operation without a test here fails the run.
 #include "mcp/self_test.h"
 
+#include "build/compile.h"
 #include "core/log.h"
 #include "core/platform.h"
 #include "mcp/server.h"
@@ -26,6 +27,54 @@ struct Skip {
     std::string reason;
 };
 
+// Stands in for the window. The tests of the real window use the same tools.
+class FakeEditor final : public EditorLink {
+public:
+    Status on_main(const std::function<void()>& function) override {
+        function();
+        return {};
+    }
+    MapDocument& document() override { return map_; }
+    fs::path path() const override { return path_; }
+    std::optional<FileStamp> stamp() const override { return stamp_; }
+    std::uint64_t version() const override { return version_; }
+    void before_change() override {}
+    void after_change() override { ++changes; }
+    void saved(const fs::path& path, const FileStamp& stamp, std::uint64_t state, std::uint64_t) override {
+        path_ = path;
+        stamp_ = stamp;
+        map_.history().mark_saved(state);
+    }
+    Status open(const fs::path&) override { return Error{ErrorCode::conflict, "there are unsaved changes.", "", ""}; }
+    bool busy() const override { return false; }
+    json state() const override { return {{"selection", json::array()}}; }
+    json actions() const override { return json::array({{{"id", "edit.undo"}, {"name", "Undo"}, {"enabled", true}}}); }
+    Status invoke(const std::string& id) override {
+        if (id != "edit.undo") return Error{ErrorCode::not_found, "no such command.", id, ""};
+        map_.history().undo();
+        return {};
+    }
+    Result<Image> picture(const Shot& shot) override {
+        Image image;
+        image.width = shot.map_only ? 40 : 80;
+        image.height = 20;
+        image.rgba.assign(static_cast<std::size_t>(image.width * image.height) * 4, 255);
+        if (shot.from) image.rgba[0] = 0;
+        return image;
+    }
+    std::vector<double> frame_times(int count) override { return std::vector<double>(static_cast<std::size_t>(count), 2.0); }
+    bool may_launch() const override { return launch; }
+
+    int changes = 0;
+    bool launch = false;
+
+private:
+    MapDocument map_;
+    fs::path path_;
+    std::optional<FileStamp> stamp_;
+    std::uint64_t version_ = 1;
+};
+
 class Bench {
 public:
     Bench() : folder_(fs::temp_directory_path() / ("spline_self_test_" + std::to_string(std::random_device{}()))) {
@@ -42,12 +91,27 @@ public:
         GameProfile profile;
         profile.name = "test";
         profile.base_path = folder_ / "game";
+        profile.home_path = folder_ / "home";
+        profile.executable = executable_path(); // which ends at once when it gets the game's arguments
         config.profiles = {profile};
+        config.program_folder = executable_path().parent_path();
+        config_ = config;
+        start(std::move(config));
+    }
+    void start(WorkspaceConfig config) {
+        server_.reset();
         auto workspace = Workspace::open(std::move(config));
         if (!workspace) throw std::runtime_error(workspace.error().text());
         workspace_ = std::move(*workspace);
         server_ = std::make_unique<Server>(*workspace_);
         server_->check_outputs(true);
+    }
+    // Starts over with an editor or with other rights.
+    void attach(EditorLink* editor, bool launch = false) {
+        WorkspaceConfig config = config_;
+        config.editor = editor;
+        config.allow_launch = launch;
+        start(std::move(config));
     }
     ~Bench() {
         server_.reset();
@@ -72,6 +136,7 @@ public:
     }
     json call(const std::string& tool, json arguments = json::object()) {
         const json result = request("tools/call", {{"name", tool}, {"arguments", std::move(arguments)}});
+        content = result["content"];
         if (result["isError"].get<bool>()) throw std::runtime_error(tool + ": " + result["content"][0]["text"].get<std::string>());
         return result["structuredContent"];
     }
@@ -104,13 +169,15 @@ public:
     json entities(const std::string& id) { return call("query_map", {{"document_id", id}, {"kind", "entities"}})["items"]; }
 
     const fs::path& folder() const { return folder_; }
-    json box, world;
+    json box, world, content;
+    const WorkspaceConfig& config() const { return config_; }
 
 private:
     fs::path folder_;
     std::unique_ptr<Workspace> workspace_;
     std::unique_ptr<Server> server_;
     int id_ = 0;
+    WorkspaceConfig config_;
 };
 
 bool near(const json& a, double b) { return std::abs(a.get<double>() - b) < 0.001; }
@@ -258,6 +325,57 @@ const std::vector<Entry>& entries() {
              const json result = b.call("roundtrip_file", {{"path", "odd.map"}});
              check(result["ok"] == true, "the file did not survive");
              check(result["stats"]["unknown_blocks"] == 1, "the unknown block was not kept");
+         }},
+        {{"compile_map", {"compile_map"}},
+         [](Bench& b) {
+             if (find_compiler(b.config().profiles[0], b.config().program_folder).empty()) throw Skip{"q3map2 is not beside this program"};
+             const std::string id = b.call("create_map")["document_id"];
+             b.edit(id, {{{"op", "add_shape"}, {"shape", "room"}, {"min", {-128, -128, 0}}, {"max", {128, 128, 128}}, {"texture", "self_test/wall"}, {"as", "room"}},
+                         {{"op", "add_entity"}, {"classname", "info_player_deathmatch"}, {"keys", {{"origin", "0 0 32"}}}}});
+             const json good = b.finish(b.call("compile_map", {{"document_id", id}, {"profile", "test"}, {"name", "Test Room"}, {"make_playable", true}, {"from_scratch", true}}));
+             check(good["ok"] == true && good["leaked"] == false, "the closed room did not compile: " + good.dump());
+             check(fs::exists(path_from_utf8(good["bsp"].get<std::string>())) && good["bsp"].get<std::string>().find(path_to_utf8(b.folder())) == 0, "the map is not in the home folder");
+             b.edit(id, {{{"op", "carve"}, {"ids", {2}}, {"min", {-32, -32, 100}}, {"max", {32, 32, 200}}}});
+             const json open = b.finish(b.call("compile_map", {{"document_id", id}, {"profile", "test"}, {"name", "Test Room"}}));
+             check(open["leaked"] == true && open["leak_line"].size() >= 2, "the hole was not found");
+         }},
+        {{"launch_game", {"launch_game"}},
+         [](Bench& b) {
+             const json args{{"profile", "test"}, {"map", "room"}};
+             check(b.failure("launch_game", args).find("turned off") != std::string::npos, "it starts without permission");
+             b.attach(nullptr, true);
+             b.failure("launch_game", {{"profile", "test"}, {"map", "../room +exec x"}});
+             b.failure("launch_game", {{"profile", "none"}, {"map", "room"}});
+             const json result = b.finish(b.call("launch_game", args));
+             check(result.contains("exit_code"), "the program did not run");
+         }},
+        {{"editor", {"list_editor_actions", "invoke_editor_action", "capture_frame_stats", "take_screenshot", "compare_screenshot"}},
+         [](Bench& b) {
+             for (const char* tool : {"list_editor_actions", "capture_frame_stats", "take_screenshot"}) b.failure(tool, json::object());
+             FakeEditor editor;
+             b.attach(&editor);
+             check(b.call("get_capabilities")["mode"] == "attached" && b.call("get_status")["editor"]["modified"] == false, "the editor is not there");
+             b.edit("editor", {{{"op", "add_box"}, {"min", {0, 0, 0}}, {"max", {64, 64, 64}}, {"texture", "a/b"}}});
+             check(editor.changes == 1 && editor.document().history().position() == 1, "the edit did not reach the editor");
+             check(b.objects("editor").size() == 1 && b.call("query_map", {{"document_id", "editor"}, {"kind", "history"}})["total"] == 1, "the map of the editor cannot be read");
+             b.failure("save_map", {{"document_id", "editor"}});
+             check(b.call("save_map", {{"document_id", "editor"}, {"path", "maps/shown.map"}})["modified"] == false && !editor.document().history().modified(), "saving did not reach the editor");
+             b.failure("close_map", {{"document_id", "editor"}});
+             b.failure("open_map", {{"path", "maps/shown.map"}, {"in_editor", true}});
+             check(b.call("list_editor_actions")["actions"].size() == 1, "the commands are missing");
+             const json undone = b.call("invoke_editor_action", {{"id", "edit.undo"}});
+             check(undone["changes"].size() == 1 && undone["modified"] == true, "the command did nothing");
+             b.failure("invoke_editor_action", {{"id", "none"}});
+             check(b.call("capture_frame_stats", {{"frames", 25}})["frames"] == 25, "the frame count is wrong");
+             b.call("take_screenshot");
+             check(b.content.size() == 2 && b.content[1]["type"] == "image", "there is no picture");
+             b.call("take_screenshot", {{"save_as", "one.png"}});
+             b.failure("take_screenshot", {{"save_as", "one.png"}});
+             b.call("take_screenshot", {{"save_as", "two.png"}, {"from", {0, 0, 0}}});
+             check(b.call("compare_screenshot", {{"before", "one.png"}, {"after", "one.png"}})["same"] == true, "a picture differs from itself");
+             const json other = b.call("compare_screenshot", {{"before", "one.png"}, {"after", "two.png"}, {"save_as", "diff.png"}});
+             check(other["same"] == false && other["area"] == json::array({0, 0, 1, 1}) && fs::exists(b.folder() / "project" / "diff.png"), "the difference is wrong");
+             check(b.failure("launch_game", {{"profile", "test"}, {"map", "room"}}).find("Preferences") != std::string::npos, "the game starts without permission");
          }},
         {{"jobs", {"cancel_job"}},
          [](Bench& b) {

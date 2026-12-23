@@ -339,6 +339,16 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
     });
 }
 
+void Editor::saved_outside(const fs::path& path, const FileStamp& stamp, std::uint64_t state) {
+    path_ = path;
+    stamp_ = stamp;
+    document_->history().mark_saved(state);
+    if (!document_->history().modified()) remove_autosave();
+    settings.remember_map(path_to_utf8(path));
+    save_settings_soon();
+    report(Severity::info, "Saved " + file_name(path) + ".");
+}
+
 bool Editor::edit(const char* label, const std::function<Status(MapEdit&)>& change) {
     cancel_live();
     MapEdit step(*document_, label);

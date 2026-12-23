@@ -73,7 +73,9 @@ std::string parse_error(const std::string& why) { return answer(nullptr, error_b
 const std::vector<Tool>& all_tools() {
     static const std::vector<Tool> tools = [] {
         std::vector<Tool> list = system_tools();
-        for (Tool& tool : map_tools()) list.push_back(std::move(tool));
+        for (auto part : {map_tools(), play_tools(), editor_tools()}) {
+            for (Tool& tool : part) list.push_back(std::move(tool));
+        }
         std::sort(list.begin(), list.end(), [](const Tool& a, const Tool& b) { return a.name < b.name; });
         return list;
     }();
@@ -187,6 +189,35 @@ json Server::dispatch(const json& request) {
     throw RpcError{code_method, "Unknown method \"" + method + "\".", nullptr};
 }
 
+// The map of the editor belongs to the main thread. Tools that change it run
+// there. The others get a copy, so that a long answer does not stop the window.
+Result<json> Server::run_tool(const Tool& tool, const json& arguments) {
+    EditorLink* editor = workspace_.editor();
+    if (!editor || arguments.value("document_id", json()) != editor_document) return tool.run(workspace_, arguments);
+    const bool history = arguments.value("kind", json()) == "history";
+    const bool live = history || tool.name == "apply_edits" || tool.name == "undo" || tool.name == "redo";
+    if (!live) {
+        if (auto s = workspace_.borrow_editor_map(false); !s) return s.error();
+        auto result = tool.run(workspace_, arguments);
+        workspace_.return_editor_map();
+        return result;
+    }
+    Result<json> result = json();
+    std::exception_ptr failure;
+    const auto done = editor->on_main([&] {
+        try {
+            if (auto s = workspace_.borrow_editor_map(true); !s) result = s.error();
+            else result = tool.run(workspace_, arguments);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        workspace_.return_editor_map();
+        if (!history) editor->after_change();
+    });
+    if (failure) std::rethrow_exception(failure);
+    return done ? std::move(result) : Result<json>(done.error());
+}
+
 json Server::call_tool(const json& params) {
     const auto name = params.find("name");
     if (name == params.end() || !name->is_string()) throw RpcError{code_params, "\"name\" must be the name of a tool.", nullptr};
@@ -203,14 +234,21 @@ json Server::call_tool(const json& params) {
     const json arguments = params.value("arguments", json::object());
     // Wrong arguments are a tool error, so that the model sees them and can try again.
     if (const std::string problem = validate(tool->input, arguments); !problem.empty()) return tool_failure("Wrong arguments: " + problem);
-    const Result<json> result = tool->run(workspace_, arguments);
+    Result<json> result = run_tool(*tool, arguments);
     if (!result) return tool_failure(result.error().text());
+    std::string picture;
+    if (const auto it = result->find("image_png"); it != result->end()) {
+        picture = it->get<std::string>();
+        result->erase(it);
+    }
     if (check_outputs_) {
         if (const std::string problem = validate(tool->output, *result); !problem.empty()) {
             throw RpcError{code_internal, tool->name + " gave an answer that breaks its schema: " + problem, nullptr};
         }
     }
-    return {{"content", json::array({{{"type", "text"}, {"text", to_text(*result)}}})}, {"structuredContent", *result}, {"isError", false}};
+    json content = json::array({{{"type", "text"}, {"text", to_text(*result)}}});
+    if (!picture.empty()) content.push_back({{"type", "image"}, {"data", std::move(picture)}, {"mimeType", "image/png"}});
+    return {{"content", std::move(content)}, {"structuredContent", *result}, {"isError", false}};
 }
 
 } // namespace spline::mcp

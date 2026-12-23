@@ -126,8 +126,8 @@ Result<ProcessOptions> launch_command(const GameProfile& profile, const std::str
     if (!profile.mod.empty() && !iequals(profile.mod, "etmain")) set("fs_game", profile.mod);
     set("sv_pure", "0"); // a loose map cannot be loaded otherwise
     set("logfile", "2"); // etconsole.log, for its errors
-    set("r_fullscreen", options.full_screen ? "1" : "0");
-    if (!options.full_screen) {
+    if (options.screen != LaunchOptions::Screen::as_in_game) set("r_fullscreen", options.screen == LaunchOptions::Screen::full ? "1" : "0");
+    if (options.screen == LaunchOptions::Screen::window) {
         set("r_mode", "-1");
         set("r_customwidth", std::to_string(std::clamp(options.width, 320, 16384)));
         set("r_customheight", std::to_string(std::clamp(options.height, 240, 16384)));
@@ -158,6 +158,28 @@ Status write_join_file(const GameProfile& profile, const std::string& name, cons
     }
     fs::create_directories(file.parent_path(), ec);
     return save_file(file, std::string(join_mark) + "team " + (options.team == 1 ? "r " : "b ") + std::to_string(std::clamp(options.player_class, 0, 4)) + "\n", {.backups = 0});
+}
+
+std::vector<std::string> game_errors(std::string_view log) {
+    std::vector<std::string> found;
+    while (!log.empty() && found.size() < 20) {
+        const std::size_t end = std::min(log.find('\n'), log.size());
+        const std::string_view raw = log.substr(0, std::min<std::size_t>(end, 1000));
+        log.remove_prefix(std::min(end + 1, log.size()));
+        std::string line;
+        for (std::size_t i = 0; i < raw.size(); ++i) {
+            if (raw[i] == '^' && i + 1 < raw.size()) ++i; // a colour, such as ^1
+            else if (static_cast<unsigned char>(raw[i]) >= ' ') line += raw[i];
+        }
+        // ET: Legacy puts the time before each line.
+        line.erase(0, std::min(line.find_first_not_of(" 0123456789"), line.size()));
+        const auto has = [&](const char* text) { return line.find(text) != std::string::npos; };
+        if (!line.starts_with("ERROR") && !has("Error: ") && !has("G_Script") && !has("Couldn't load") && !has("No spawnpoints") && !has("Received signal")) continue;
+        // Every map has these until it gets a script and a command map.
+        if (has("No 'script_multiplayer' found") || has("No tracemap found")) continue;
+        if (std::find(found.begin(), found.end(), line) == found.end()) found.push_back(std::move(line));
+    }
+    return found;
 }
 
 std::vector<std::string> make_playable(MapContent& map, Vec3 eye, double yaw) {

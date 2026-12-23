@@ -31,7 +31,7 @@ Result<json> get_capabilities(Workspace& ws, const json&) {
     for (const auto& root : ws.config().roots) roots.push_back(path_to_utf8(root));
     for (const auto& folder : ws.config().assets) assets.push_back(path_to_utf8(folder));
     return json{{"version", build.version}, {"commit", build.commit}, {"build_type", build.type}, {"compiler", build.compiler}, {"platform", build.platform},
-                {"sanitizer", build.sanitizer}, {"mode", "headless"}, {"tools", tools}, {"planned_tools", planned}, {"project_folders", roots}, {"asset_folders", assets},
+                {"sanitizer", build.sanitizer}, {"mode", ws.editor() ? "attached" : "headless"}, {"tools", tools}, {"planned_tools", planned}, {"project_folders", roots}, {"asset_folders", assets},
                 {"file_types", json::array({".map"})}};
 }
 
@@ -42,7 +42,18 @@ Result<json> get_status(Workspace& ws, const json&) {
         documents.push_back({{"document_id", id}, {"path", path_to_utf8(doc->path)}, {"modified", history.modified()}, {"undo_steps", history.position()}, {"undo_bytes", history.memory_bytes()}});
     }
     for (const auto& record : ws.jobs()) jobs.push_back(describe_job(*record));
-    return json{{"documents", documents}, {"jobs", jobs}, {"memory_bytes", process_memory_bytes()}};
+    json out{{"documents", documents}, {"jobs", jobs}, {"memory_bytes", process_memory_bytes()}};
+    if (EditorLink* editor = ws.editor()) {
+        json state;
+        if (auto s = editor->on_main([&] {
+                const UndoStack& history = editor->document().history();
+                state = editor->state();
+                state.update({{"document_id", editor_document}, {"path", path_to_utf8(editor->path())}, {"modified", history.modified()}, {"undo_steps", history.position()}, {"may_launch_game", editor->may_launch()}});
+            });
+            !s) return s.error();
+        out["editor"] = state;
+    }
+    return out;
 }
 
 Result<json> list_profiles(Workspace& ws, const json&) {
@@ -176,7 +187,6 @@ Result<json> compare_benchmarks(Workspace& ws, const json& args) {
 
 const std::vector<PlannedTool>& planned_tools() {
     static const std::vector<PlannedTool> list{
-        {"compile_map", 4}, {"launch_game", 4}, {"take_screenshot", 4}, {"compare_screenshot", 4}, {"list_editor_actions", 4}, {"invoke_editor_action", 4}, {"capture_frame_stats", 4},
         {"list_script_nodes", 5}, {"import_script", 5}, {"compile_graph", 5}, {"validate_script", 5}, {"simulate_event", 5},
         {"load_waypoints", 6}, {"generate_waypoints", 6}, {"validate_waypoints", 6}, {"find_route", 6}};
     return list;
@@ -196,7 +206,7 @@ std::vector<Tool> system_tools() {
                      true, false, get_capabilities});
     tools.push_back({"get_status", "What is open", "Open documents, jobs and memory use.", object({}),
                      object({{"documents", list("", object({{"document_id", text("")}, {"path", text("")}, {"modified", flag("")}, {"undo_steps", count}, {"undo_bytes", count}}))},
-                             {"jobs", list("", object(job_fields()))}, {"memory_bytes", count}},
+                             {"jobs", list("", object(job_fields()))}, {"memory_bytes", count}, {"editor", any_object("The map in the editor's window, its selection and camera, when attached")}},
                             {"documents", "jobs"}),
                      true, false, get_status});
     tools.push_back({"list_profiles", "Game profiles", "The configured game installs, and whether each one is usable.", object({}),

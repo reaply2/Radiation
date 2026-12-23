@@ -122,6 +122,17 @@ std::uint64_t process_memory_bytes() {
 #endif
 }
 
+std::filesystem::path executable_path() {
+#if defined(_WIN32)
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return path;
+#else
+    std::error_code ec;
+    return std::filesystem::read_symlink("/proc/self/exe", ec);
+#endif
+}
+
 std::uint32_t process_id() {
 #if defined(_WIN32)
     return GetCurrentProcessId();

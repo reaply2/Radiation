@@ -24,6 +24,8 @@ public:
     AssetBrowser& browser() { return browser_; }
     GameSetup& setup() { return setup_; }
     Play& play() { return play_; }
+    std::string tools_note; // about the connection for AI assistants, shown in the preferences
+    bool tools_good = false;
     void start_play(Play::Mode mode, bool from_scratch = false); // saves first
     Actions& actions() { return actions_; }
 

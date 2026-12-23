@@ -7,7 +7,9 @@
 #include "mcp/server.h"
 
 #include <algorithm>
+#include <chrono>
 #include <set>
+#include <thread>
 
 namespace spline::mcp {
 namespace {
@@ -50,7 +52,7 @@ json problems_schema() {
                 object({{"severity", choice("", {"info", "warning", "error"})}, {"message", text("")}, {"line", integer("Line in the file", 1, UINT32_MAX)}, {"object_id", integer("", 1, UINT32_MAX)}},
                        {"severity", "message"}));
 }
-json document_id() { return text("The id that open_map or create_map returned"); }
+json document_id() { return text("The id that open_map or create_map returned, or \"editor\" for the map in the editor's window when attached"); }
 json object_id(const std::string& description) {
     return {{"type", {"integer", "string"}}, {"description", description + ". A number, or \"$name\" for an object made earlier in the same call with \"as\"."}};
 }
@@ -58,7 +60,7 @@ json object_id(const std::string& description) {
 json summary(const Document& doc) {
     return {{"document_id", doc.id},
             {"path", path_to_utf8(doc.path)},
-            {"modified", doc.map.history().modified()},
+            {"modified", doc.modified()},
             {"stats", to_json(count_objects(doc.map.content()))}};
 }
 json summary_fields() {
@@ -78,6 +80,23 @@ const char* format_name(FaceFormat format) {
 Result<json> open_map(Workspace& ws, const json& args) {
     const auto path = ws.readable(args["path"].get<std::string>());
     if (!path) return path.error();
+    if (args.value("in_editor", false)) {
+        EditorLink* editor = ws.editor();
+        if (!editor) return Error{ErrorCode::unsupported, "this server is not attached to an editor.", "", "Start spline-mcp with --attach."};
+        Status opened;
+        if (auto s = editor->on_main([&] { opened = editor->open(*path); }); !s || !opened) return s ? opened.error() : s.error();
+        for (bool busy = true; busy;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (auto s = editor->on_main([&] { busy = editor->busy(); }); !s) return s.error();
+        }
+        if (auto s = ws.borrow_editor_map(false); !s) return s.error();
+        Document& shown = **ws.document(editor_document);
+        if (shown.path != *path) return Error{ErrorCode::io, "the editor could not open this file. Its Messages panel says why.", args["path"], ""};
+        json out = summary(shown);
+        out["problems"] = json::array();
+        ws.return_editor_map();
+        return out;
+    }
     auto loaded = load_map_file(*path);
     if (!loaded) return loaded.error();
     auto doc = std::make_unique<Document>(std::move(loaded->parsed.map));
@@ -108,7 +127,8 @@ Result<json> save_map(Workspace& ws, const json& args) {
     if (!doc) return doc.error();
     Document& d = **doc;
     if (!args.contains("path") && d.path.empty()) return Error{ErrorCode::invalid_argument, "this map has no file yet.", d.id, "Give a path."};
-    const auto path = ws.writable(args.contains("path") ? args["path"].get<std::string>() : path_to_utf8(d.path), ".map");
+    // The user opened the file of the editor, so it may be saved where it is.
+    const auto path = d.id == editor_document && !args.contains("path") ? Result<std::filesystem::path>(d.path) : ws.writable(args.contains("path") ? args["path"].get<std::string>() : path_to_utf8(d.path), ".map");
     if (!path) return path.error();
     const bool same_file = *path == d.path;
     const FileStamp none;
@@ -125,6 +145,8 @@ Result<json> save_map(Workspace& ws, const json& args) {
     d.path = *path;
     d.stamp = *stamp;
     d.map.history().mark_saved();
+    d.shown_modified.reset();
+    if (d.id == editor_document) ws.editor_map_saved(d);
     json out = summary(d);
     out["bytes"] = stamp->size;
     if (existed) out["backup"] = path_to_utf8(backup_path(*path, 1));
@@ -134,6 +156,7 @@ Result<json> save_map(Workspace& ws, const json& args) {
 Result<json> close_map(Workspace& ws, const json& args) {
     const auto doc = ws.document(args["document_id"]);
     if (!doc) return doc.error();
+    if ((*doc)->id == editor_document) return Error{ErrorCode::access_denied, "this map is open in the editor, and only the user closes it.", "", ""};
     if ((*doc)->map.history().modified() && !args.value("discard_changes", false)) {
         return Error{ErrorCode::conflict, "this map has changes that are not saved.", (*doc)->id, "Save it, or set \"discard_changes\"."};
     }
@@ -634,7 +657,7 @@ std::vector<Tool> map_tools() {
 
     std::vector<Tool> tools;
     tools.push_back({"open_map", "Open a map", "Reads a .map file and returns a document_id. The document stays open until close_map or until the server stops. The file is not changed.",
-                     object({{"path", text("Path of the .map file")}}, {"path"}),
+                     object({{"path", text("Path of the .map file")}, {"in_editor", flag("Open it in the editor's window instead. Refused while the map there has unsaved changes")}}, {"path"}),
                      object(with(summary_fields(), {{"brush_format", text("")}, {"problems", problems_schema()}, {"problem_count", count}}), {"document_id", "stats", "problems"}),
                      true, false, open_map});
     tools.push_back({"create_map", "Create a map", "Makes a new map with an empty worldspawn, in memory only.",

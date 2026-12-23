@@ -1,6 +1,9 @@
 // The real window, but hidden. Skipped where OpenGL 4.5 is missing.
 #include "app/app.h"
 #include "core/crash.h"
+#include "core/local_socket.h"
+#include "core/platform.h"
+#include "mcp/transport.h"
 #include "temp_dir.h"
 
 #define SDL_MAIN_HANDLED
@@ -44,7 +47,7 @@ struct Pixel {
 };
 
 struct Window {
-    explicit Window(const char* game = nullptr) {
+    explicit Window(const char* game = nullptr, const std::string& tools = {}) {
         dir.write("game/etmain/pak0.pk3", "");
         dir.write("game/etmain/textures/test/red.tga", color(200, 0, 0));
         dir.write("game/etmain/textures/test/green.tga", color(0, 200, 0));
@@ -55,6 +58,7 @@ struct Window {
         dir.write("a.map", "{\n\"classname\" \"worldspawn\"\n" + box(-64, 0, -64, 64, 128, 64, "test/red") + box(-64, 300, -64, 64, 428, 64, "test/green") + "}\n");
         AppOptions options;
         options.hidden = true;
+        options.tools_name = tools;
         options.game = game ? path_from_utf8(game) : dir / "game";
         options.map = dir / "a.map";
         options.width = game ? 1600 : 1400;
@@ -661,4 +665,132 @@ TEST_CASE("Compiling from the editor shows holes and copies the map to the game"
     run("play.play");
     CHECK_FALSE(play.game_running());
     CHECK(play.verdict().find("Choose it in the game settings") != std::string::npos);
+}
+
+// Starts the server of the real game, which has no window. It only listens on
+// this computer.
+TEST_CASE("The real game loads a room from the editor", "[.][realgame]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "realgame";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    editor.settings.play.team = 2;
+    Camera& camera = w.app->workbench().views().camera();
+    w.app->workbench().views().frame_all();
+    REQUIRE(w.app->settle(60));
+    camera.position = {0, 0, 100};
+    camera.yaw = 0, camera.pitch = -10;
+    w.app->settle(5);
+    w.keep((std::string(folder) + "/room_inside.png").c_str());
+    w.app->workbench().actions().run("play.compile");
+    REQUIRE(w.app->settle(120));
+    for (const std::string& line : play.log()) std::printf("%s\n", line.c_str());
+    for (const std::string& line : play.commands()) std::printf("COMMAND %s\n", line.c_str());
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+    std::printf("---- the game\n%s\n", output.c_str());
+}
+
+TEST_CASE("AI assistants work in the open window") {
+    const std::string name = "SplineEditor-test-" + std::to_string(process_id());
+    Window w(nullptr, name);
+    Editor& editor = w.app->editor();
+    // The client runs on its own thread, as another program would.
+    std::string failure;
+    std::atomic<bool> done{false};
+    const auto client = [&] {
+        auto connected = connect_locally(name);
+        if (!connected) throw std::runtime_error(connected.error().text());
+        LocalConnection& pipe = **connected;
+        mcp::WorkspaceConfig config;
+        config.roots = {w.dir / "."};
+        pipe.write(mcp::make_hello(config).dump() + "\n");
+        std::string rest;
+        int id = 0;
+        const auto call = [&](const std::string& tool, mcp::json arguments = mcp::json::object()) {
+            const mcp::json meta{{"io.modelcontextprotocol/protocolVersion", mcp::protocol_version}, {"io.modelcontextprotocol/clientCapabilities", mcp::json::object()}};
+            pipe.write(mcp::json{{"jsonrpc", "2.0"}, {"id", ++id}, {"method", "tools/call"}, {"params", {{"name", tool}, {"arguments", std::move(arguments)}, {"_meta", meta}}}}.dump() + "\n");
+            std::vector<char> buffer(1 << 16);
+            while (rest.find('\n') == std::string::npos) {
+                const long count = pipe.read(buffer.data(), static_cast<unsigned>(buffer.size()));
+                if (count <= 0) throw std::runtime_error("the editor hung up during " + tool);
+                rest.append(buffer.data(), static_cast<std::size_t>(count));
+            }
+            const mcp::json answer = mcp::json::parse(rest.substr(0, rest.find('\n')));
+            rest.erase(0, rest.find('\n') + 1);
+            if (!answer.contains("result")) throw std::runtime_error(answer.dump());
+            return answer["result"];
+        };
+        const auto good = [&](const std::string& tool, mcp::json arguments = mcp::json::object()) {
+            const mcp::json result = call(tool, std::move(arguments));
+            if (result["isError"] == true) throw std::runtime_error(tool + ": " + result["content"][0]["text"].get<std::string>());
+            return result;
+        };
+        const auto check = [](bool ok, const char* what) {
+            if (!ok) throw std::runtime_error(what);
+        };
+        check(good("get_status")["structuredContent"]["editor"]["modified"] == false, "the map counts as modified");
+        good("take_screenshot", {{"save_as", "before.png"}});
+        const mcp::json place = good("get_status")["structuredContent"]["editor"]["camera"]["place"];
+        good("apply_edits", {{"document_id", "editor"}, {"edits", {{{"op", "add_box"}, {"min", {-32, -200, -32}}, {"max", {32, -190, 32}}, {"texture", "test/green"}}}}});
+        good("take_screenshot", {{"save_as", "after.png"}});
+        const mcp::json changed = good("compare_screenshot", {{"before", "before.png"}, {"after", "after.png"}})["structuredContent"];
+        check(changed["same"] == false && changed["different"] < 0.9, "the new box is not in the picture");
+        good("invoke_editor_action", {{"id", "edit.undo"}});
+        good("take_screenshot", {{"save_as", "undone.png"}});
+        check(good("compare_screenshot", {{"before", "before.png"}, {"after", "undone.png"}})["structuredContent"]["same"] == true, "undo did not bring the picture back");
+        good("take_screenshot", {{"save_as", "aside.png"}, {"from", {-400, 60, 0}}, {"yaw", 0}});
+        check(good("compare_screenshot", {{"before", "before.png"}, {"after", "aside.png"}})["structuredContent"]["same"] == false, "the camera did not move");
+        check(good("get_status")["structuredContent"]["editor"]["camera"]["place"] == place, "the camera of the user moved");
+        check(good("take_screenshot", {{"area", "window"}})["content"][1]["type"] == "image", "there is no picture of the window");
+        check(good("list_editor_actions")["structuredContent"]["actions"].size() > 60, "commands are missing");
+        check(call("invoke_editor_action", {{"id", "play.play"}})["isError"] == true, "the game starts without permission");
+        check(call("invoke_editor_action", {{"id", "edit.paste"}})["isError"] == true, "the clipboard can be used");
+        check(good("capture_frame_stats", {{"frames", 20}})["structuredContent"]["frames"] == 20, "frames are missing");
+        good("apply_edits", {{"document_id", "editor"}, {"edits", {{{"op", "add_entity"}, {"classname", "light"}}}}});
+        good("save_map", {{"document_id", "editor"}});
+        check(good("get_status")["structuredContent"]["editor"]["modified"] == false, "the map was not saved");
+        check(call("save_map", {{"document_id", "editor"}, {"path", "../../outside.map"}})["isError"] == true, "it saves outside of the project");
+        // The last byte ends the connection. The editor answers and hangs up.
+        pipe.write({&mcp::end_of_input, 1});
+        char c;
+        while (pipe.read(&c, 1) > 0) {}
+    };
+    std::thread thread([&] {
+        try {
+            client();
+        } catch (const std::exception& e) {
+            failure = e.what();
+        }
+        done = true;
+    });
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!done && std::chrono::steady_clock::now() < end) w.app->settle(0.02);
+    const bool finished = done;
+    if (!finished) w.app.reset(); // hangs up, so that the thread ends
+    thread.join();
+    CHECK(finished);
+    CHECK(failure == "");
+    if (!finished) return;
+    CHECK(editor.document().content().entities.size() == 2);
+    CHECK_FALSE(editor.modified());
+    // Nobody else can listen under the same name.
+    const auto second = listen_locally(name);
+    REQUIRE_FALSE(second);
+    CHECK(second.error().code == ErrorCode::conflict);
 }

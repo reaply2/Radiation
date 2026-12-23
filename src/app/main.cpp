@@ -43,6 +43,7 @@ constexpr const char* usage =
     "    --assets <kind> <search>  textures, shaders, models or sounds\n"
     "    --setup             show the game folder window\n"
     "    --select <n>        select the first n objects under the middle of the picture\n"
+    "  --serve <name>        wait for spline-mcp --attach --attach-name <name>, until file.quit\n"
     "  --bench               measure what needs a window. Add --json <file>, --samples <n>, --check-budgets\n";
 
 // A window program has no terminal of its own, so borrow the one it was started
@@ -94,6 +95,7 @@ int main(int argc, char** argv) {
         else if (arg == "--camera" && left) camera = args[++i];
         else if (arg == "--assets" && left >= 2) kind = args[++i], search = args[++i];
         else if (arg == "--select" && left) select = std::atoi(args[++i].c_str());
+        else if (arg == "--serve" && left) options.tools_name = args[++i];
         else if (arg == "--bench") bench = true;
         else if (arg == "--json" && left) json = args[++i];
         else if (arg == "--samples" && left) samples = std::atoi(args[++i].c_str());
@@ -102,7 +104,7 @@ int main(int argc, char** argv) {
         else if (!arg.starts_with("-") && options.map.empty()) options.map = path_from_utf8(arg);
         else return fail(usage, false);
     }
-    options.hidden = !screenshot.empty() || bench || !start_test.empty();
+    options.hidden = !options.tools_name.empty() || !screenshot.empty() || bench || !start_test.empty();
     if (bench) options.width = 1920, options.height = 1080;
     if (!options.hidden && !own_data) {
         char* folder = SDL_GetPrefPath(nullptr, "SplineEditor");

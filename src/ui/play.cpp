@@ -226,24 +226,7 @@ void Play::read_game_log() {
     editor_.jobs.submit("Read the log of the game", [this, file = game_log_, shared = shared_, &back = editor_.jobs](Job&) {
         const auto text = read_file(file, 64u << 20);
         if (!text) return;
-        auto found = std::make_shared<std::vector<std::string>>();
-        std::string line;
-        const auto take = [&] {
-            // Colours are written as ^1.
-            std::string plain;
-            for (std::size_t i = 0; i < line.size(); ++i) {
-                if (line[i] == '^' && i + 1 < line.size()) ++i;
-                else if (static_cast<unsigned char>(line[i]) >= ' ') plain += line[i];
-            }
-            line.clear();
-            const bool error = plain.starts_with("ERROR") || plain.find("Error:") != std::string::npos || plain.find("G_Script") != std::string::npos || plain.find("Couldn't load map") != std::string::npos;
-            if (error && found->size() < 20 && std::find(found->begin(), found->end(), plain) == found->end()) found->push_back(std::move(plain));
-        };
-        for (const char c : *text) {
-            if (c == '\n') take();
-            else if (line.size() < 1000) line += c;
-        }
-        take();
+        auto found = std::make_shared<std::vector<std::string>>(game_errors(*text));
         if (found->empty()) return;
         back.post_to_main([this, shared, found] {
             if (shared != shared_) return;

@@ -47,6 +47,7 @@ public:
     void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
     // Escape: first the running drag, then the tool, then the selection.
     void cancel();
+    void stop_drag(); // takes it back
     bool waiting() const { return line_ready_ || tool_ == Tool::path; } // for Enter
     bool confirm(); // Enter. False when there was nothing to confirm
 

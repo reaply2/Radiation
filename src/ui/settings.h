@@ -40,6 +40,8 @@ struct Settings {
     std::string preset = "Quick look";   // for compiling
     std::vector<CompilePreset> presets;  // the user's own
     LaunchOptions play;
+    bool allow_tools = false;  // AI assistants may connect over MCP
+    bool tools_launch = false; // and may start the game
 
     const GameProfile* active() const;
     void remember_map(const std::string& path);

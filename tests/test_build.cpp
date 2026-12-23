@@ -201,6 +201,7 @@ TEST_CASE("The game starts in the map", "[build][launch]") {
     const auto at = [&](const char* word) { return std::find(a.begin(), a.end(), word) - a.begin(); };
     CHECK(a[static_cast<std::size_t>(at("fs_homepath")) + 1] == path_to_utf8(dir / "home"));
     CHECK(a[static_cast<std::size_t>(at("sv_pure")) + 1] == "0");
+    CHECK(at("r_fullscreen") == static_cast<std::ptrdiff_t>(a.size())); // the game would save it over the player's own
     CHECK(at("g_gravity") < at("+devmap")); // settings only count before the map
     CHECK(a[static_cast<std::size_t>(at("+devmap")) + 1] == "beach");
     CHECK(at("minbots") > at("+devmap"));
@@ -221,6 +222,13 @@ TEST_CASE("The game starts in the map", "[build][launch]") {
     options.team = 1;
     REQUIRE(write_join_file(profile, "beach", dir / "home", options));
     CHECK(dir.read("home/legacy/autoexec_devmap_beach.cfg") == "say hello\n");
+}
+
+TEST_CASE("The game's log says what is wrong with the map", "[build][launch]") {
+    const auto errors = game_errors("       0 ^1ERROR No 'script_multiplayer' found in map\n    2000 ^1G_Script_ScriptParse():^7 Error (line 3)\n      50 loaded\n    2100 ^1G_Script_ScriptParse():^7 Error (line 3)\n^3ERROR: last^");
+    REQUIRE(errors.size() == 2);
+    CHECK(errors[0] == "G_Script_ScriptParse(): Error (line 3)");
+    CHECK(errors[1] == "ERROR: last^");
 }
 
 TEST_CASE("A finished map goes where the game finds it", "[build][launch]") {

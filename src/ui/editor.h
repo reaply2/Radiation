@@ -80,6 +80,10 @@ public:
     bool modified() const { return document_->history().modified(); }
     bool loading() const { return load_job_ != nullptr; }
     bool saving() const { return save_job_ != nullptr; }
+    const std::optional<FileStamp>& stamp() const { return stamp_; }
+    // For a change or a save of the document that somebody else made.
+    void changed_outside() { sync(); }
+    void saved_outside(const std::filesystem::path& path, const FileStamp& stamp, std::uint64_t state);
     // Bumped when another map is open. The renderer starts over then.
     std::uint64_t document_version = 0;
 

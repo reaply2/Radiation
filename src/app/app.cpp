@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "app/attach.h"
 
 #include "core/log.h"
 #include "core/platform.h"
@@ -70,6 +71,8 @@ Status App::start(const AppOptions& options) {
         settings->profiles = {profile_from_folder(options.game)};
         settings->profile = settings->profiles[0].name;
         data_folder.clear();
+        // Nobody sees a hidden run, so it must not put maps into the real home folder.
+        if (hidden_) settings->profiles[0].home_path = fs::temp_directory_path() / "SplineEditor" / "hidden";
     }
     const std::string layout = settings->layout;
 
@@ -120,11 +123,9 @@ Status App::start(const AppOptions& options) {
     else if (!hidden_) workbench_->setup().open();
     if (!options.map.empty()) editor_->open(options.map);
 
+    tools_name_ = options.tools_name;
     if (hidden_) {
-        gl::CreateTextures(GL_TEXTURE_2D, 1, &canvas_color_);
-        gl::TextureStorage2D(canvas_color_, 1, GL_RGBA8, width_, height_);
-        gl::CreateFramebuffers(1, &canvas_);
-        gl::NamedFramebufferTexture(canvas_, GL_COLOR_ATTACHMENT0, canvas_color_, 0);
+        make_canvas(width_, height_);
     } else {
         // Show the window only once it has something in it.
         draw_frame(0, 0.016f);
@@ -135,6 +136,7 @@ Status App::start(const AppOptions& options) {
 }
 
 App::~App() {
+    attach_.reset(); // before what it works on
     if (jobs_) jobs_->set_wake({});
     // Everything that owns textures goes before the context, and the editor
     // before the jobs that report to it.
@@ -143,10 +145,7 @@ App::~App() {
     renderer_.reset();
     editor_.reset();
     jobs_.reset();
-    if (canvas_) {
-        gl::DeleteFramebuffers(1, &canvas_);
-        gl::DeleteTextures(1, &canvas_color_);
-    }
+    drop_canvas();
     if (ui_ready_) {
         if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplOpenGL3_Shutdown();
         if (ImGui::GetIO().BackendPlatformUserData) ImGui_ImplSDL3_Shutdown();
@@ -155,6 +154,63 @@ App::~App() {
     if (context_) SDL_GL_DestroyContext(context_);
     if (window_) SDL_DestroyWindow(window_);
     SDL_Quit();
+}
+
+void App::make_canvas(int width, int height) {
+    gl::CreateTextures(GL_TEXTURE_2D, 1, &canvas_color_);
+    gl::TextureStorage2D(canvas_color_, 1, GL_RGBA8, width, height);
+    gl::CreateFramebuffers(1, &canvas_);
+    gl::NamedFramebufferTexture(canvas_, GL_COLOR_ATTACHMENT0, canvas_color_, 0);
+}
+
+void App::drop_canvas() {
+    if (!canvas_) return;
+    gl::DeleteFramebuffers(1, &canvas_);
+    gl::DeleteTextures(1, &canvas_color_);
+    canvas_ = canvas_color_ = 0;
+}
+
+Image App::shoot() {
+    if (!hidden_) {
+        SDL_GetWindowSizeInPixels(window_, &width_, &height_);
+        make_canvas(std::max(width_, 1), std::max(height_, 1));
+    }
+    present_ = false;
+    // A panel may need a second frame to find its size.
+    for (int i = 0; i < 2; ++i) draw_frame(static_cast<double>(SDL_GetTicksNS()) * 1e-9, 0.001f);
+    Image image = picture();
+    present_ = true;
+    if (!hidden_) drop_canvas();
+    redraws_ = std::max(redraws_, 2);
+    return image;
+}
+
+std::vector<double> App::measure_frames(int count) {
+    std::vector<double> out;
+    present_ = false;
+    for (int i = 0; i < count; ++i) {
+        workbench_->views().scene_changed(); // or the views would keep their pictures
+        const std::uint64_t start = SDL_GetTicksNS();
+        draw_frame(static_cast<double>(start) * 1e-9, 0.001f);
+        gl::Finish();
+        out.push_back(static_cast<double>(SDL_GetTicksNS() - start) * 1e-6);
+    }
+    present_ = true;
+    redraws_ = std::max(redraws_, 2);
+    return out;
+}
+
+void App::update_tools() {
+    const bool wanted = !tools_name_.empty() || (!hidden_ && editor_->settings.allow_tools);
+    if (wanted == tools_wanted_) return;
+    tools_wanted_ = wanted;
+    attach_.reset();
+    workbench_->tools_note.clear();
+    if (!wanted) return;
+    auto attach = Attach::start(*this, tools_name_.empty() ? mcp::attach_name : tools_name_);
+    workbench_->tools_good = static_cast<bool>(attach);
+    workbench_->tools_note = attach ? "Ready. Start spline-mcp with --attach." : attach.error().text();
+    if (attach) attach_ = std::move(*attach);
 }
 
 void App::handle(const SDL_Event& event) {
@@ -208,6 +264,7 @@ void App::step() {
         redraws_ = std::max(redraws_, 1);
     }
     editor_->update();
+    update_tools();
     if (const std::uint64_t seen = workbench_->play().version; workbench_->play().update(), seen != workbench_->play().version) redraws_ = 2;
     if (workbench_->quitting()) stop_ = true;
     if (minimized || (redraws_ <= 0 && !workbench_->needs_frames())) return;
@@ -239,10 +296,10 @@ void App::draw_frame(double seconds, float seconds_passed) {
     if (!hidden_) SDL_GetWindowSizeInPixels(window_, &w, &h);
     gl::Viewport(0, 0, w, h);
     const float black[4] = {0, 0, 0, 1};
-    if (hidden_) gl::ClearNamedFramebufferfv(canvas_, GL_COLOR, 0, black);
+    if (canvas_) gl::ClearNamedFramebufferfv(canvas_, GL_COLOR, 0, black);
     else gl::ClearNamedFramebufferfv(0, GL_COLOR, 0, black);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-    if (!hidden_) SDL_GL_SwapWindow(window_);
+    if (!hidden_ && present_) SDL_GL_SwapWindow(window_);
     if (io.WantSaveIniSettings) {
         io.WantSaveIniSettings = false;
         editor_->settings.layout = ImGui::SaveIniSettingsToMemory();
@@ -264,6 +321,7 @@ bool App::settle(double seconds) {
         jobs_->run_main_queue();
         if (materials_->upload(50)) workbench_->views().materials_changed();
         editor_->update();
+        update_tools();
         draw_frame(static_cast<double>(SDL_GetTicksNS()) * 1e-9, 0.016f);
         workbench_->play().update();
         const bool busy = editor_->busy() || workbench_->play().busy() || materials_->busy() || workbench_->browser().searching() || workbench_->browser().thumbnails().busy();
@@ -290,6 +348,13 @@ Image App::picture() const {
 }
 
 std::uint32_t App::window_id() const { return SDL_GetWindowID(window_); }
+
+double App::pixel_scale() const {
+    int w = 0, h = 0, pixels = 0;
+    SDL_GetWindowSize(window_, &w, &h);
+    SDL_GetWindowSizeInPixels(window_, &pixels, &h);
+    return hidden_ || w <= 0 ? 1 : static_cast<double>(pixels) / w;
+}
 
 void App::run() {
     while (!stop_) step();

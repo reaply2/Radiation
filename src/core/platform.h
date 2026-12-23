@@ -35,6 +35,8 @@ bool process_runs(std::uint32_t id);
 // system code page, so this reads the wide command line instead.
 std::vector<std::string> command_line_utf8(int argc, char** argv);
 
+std::filesystem::path executable_path(); // of this program
+
 std::uint64_t hash64(std::string_view data); // FNV-1a, not for security
 
 } // namespace spline

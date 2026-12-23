@@ -654,9 +654,11 @@ void Workbench::draw_play_options() {
     ImGui::SetNextItemWidth(unit * 9);
     ImGui::SliderInt("##bots", &s.play.bots, 0, 20);
     changed |= ImGui::IsItemDeactivatedAfterEdit();
-    label("Window");
-    changed |= ImGui::Checkbox("Full screen", &s.play.full_screen);
-    if (!s.play.full_screen) {
+    label("Screen", "The game remembers a window or full screen from here on, also when you start it yourself.");
+    int screen = static_cast<int>(s.play.screen);
+    ImGui::SetNextItemWidth(unit * 9);
+    if (ImGui::Combo("##screen", &screen, "As in my game\0Window\0Full screen\0")) s.play.screen = static_cast<LaunchOptions::Screen>(screen), changed = true;
+    if (s.play.screen == LaunchOptions::Screen::window) {
         int size[2] = {s.play.width, s.play.height};
         ImGui::SameLine();
         ImGui::SetNextItemWidth(unit * 10);
@@ -834,6 +836,12 @@ void Workbench::draw_preferences() {
             ImGui::EndCombo();
         }
         tooltip("Choosing one forgets the shortcuts that you changed yourself.");
+        if (ImGui::Checkbox("AI assistants may connect to this window", &s.allow_tools)) editor_.save_settings_soon();
+        tooltip("For programs that use spline-mcp --attach. They can look at the open map and change it, and you can undo everything they do. Only programs that you run yourself can connect.");
+        ImGui::BeginDisabled(!s.allow_tools);
+        if (ImGui::Checkbox("and may start the game", &s.tools_launch)) editor_.save_settings_soon();
+        ImGui::EndDisabled();
+        if (!tools_note.empty()) ImGui::TextColored(tools_good ? colors::good : colors::warning, "%s", tools_note.c_str());
         actions_.button("edit.shortcuts", "Keyboard shortcuts...");
     }
     ImGui::End();

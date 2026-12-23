@@ -7,12 +7,15 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spline {
 
 struct LaunchOptions {
-    bool full_screen = false;
+    // The game saves these settings for good, so by default its own stay as they are.
+    enum class Screen { as_in_game, window, full };
+    Screen screen = Screen::as_in_game;
     int width = 1600, height = 900;
     int team = 0;         // 0 lets the player choose, 1 Axis, 2 Allies
     int player_class = 0; // 0 soldier, 1 medic, 2 engineer, 3 field ops, 4 covert ops
@@ -39,6 +42,10 @@ Status write_join_file(const GameProfile& profile, const std::string& name, cons
 
 // A copy of the map in which both teams start at one place.
 MapContent start_here(const MapContent& map, Vec3 eye, double yaw);
+
+// Lines of the game's console log that say what is wrong with the map, each
+// once and without colours. Input is hostile.
+std::vector<std::string> game_errors(std::string_view log);
 
 // Adds what the game cannot do without, to a copy. Returns what was added, for people.
 std::vector<std::string> make_playable(MapContent& map, Vec3 eye, double yaw);

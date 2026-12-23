@@ -22,6 +22,7 @@ struct Tool {
     json input, output;
     bool read_only = false;   // changes nothing, not even an open document
     bool destructive = false; // may replace something that undo does not cover
+    // An "image_png" in the answer is base64 and goes to the client as a picture.
     std::function<Result<json>(Workspace&, const json&)> run;
 };
 
@@ -34,6 +35,8 @@ const std::vector<PlannedTool>& planned_tools();
 
 std::vector<Tool> map_tools();
 std::vector<Tool> system_tools();
+std::vector<Tool> play_tools();   // compile, launch, pictures
+std::vector<Tool> editor_tools(); // only while attached to an editor
 const std::vector<Tool>& all_tools();
 
 // The operations apply_edits knows. Each needs a self-test, like a tool.
@@ -56,6 +59,7 @@ public:
 private:
     json dispatch(const json& request);
     json call_tool(const json& params);
+    Result<json> run_tool(const Tool& tool, const json& arguments);
 
     Workspace& workspace_;
     bool legacy_ = false; // the client sent "initialize"

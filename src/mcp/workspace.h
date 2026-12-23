@@ -4,12 +4,14 @@
 #include "core/jobs.h"
 #include "core/result.h"
 #include "map/edit.h"
+#include "mcp/link.h"
 #include "mcp/schema.h"
 #include "vfs/profiles.h"
 
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,16 +21,25 @@ struct WorkspaceConfig {
     std::vector<std::filesystem::path> roots;  // tools may read and save here
     std::vector<std::filesystem::path> assets; // tools may read here
     std::vector<GameProfile> profiles;
+    bool allow_launch = false;        // launch_game may start the game of a profile
+    EditorLink* editor = nullptr;     // when attached to one
+    std::filesystem::path program_folder; // where a q3map2 may lie
 };
+
+// The document id of the map that is open in the editor.
+constexpr const char* editor_document = "editor";
 
 struct Document {
     std::string id;
-    MapDocument map;
+    std::unique_ptr<MapDocument> own; // null for the map of the editor itself
+    MapDocument& map;
     std::filesystem::path path; // empty until the first save
     FileStamp stamp;            // of the file as we last read or wrote it
+    std::optional<bool> shown_modified; // of a copy, which has no history of its own
+    bool modified() const { return shown_modified.value_or(map.history().modified()); }
 
-    Document() = default;
-    explicit Document(MapContent content) : map(std::move(content)) {}
+    explicit Document(MapContent content) : own(std::make_unique<MapDocument>(std::move(content))), map(*own) {}
+    explicit Document(MapDocument& shared) : map(shared) {}
 };
 
 struct JobRecord {
@@ -61,7 +72,15 @@ public:
     JobRecord& start_job(std::string name, std::function<Result<json>(Job&)> function);
     Result<JobRecord*> job(const std::string& id);
     const std::vector<std::unique_ptr<JobRecord>>& jobs() const { return jobs_; }
+    // The map of the editor, for one tool call: the real one when `live`, which
+    // is only allowed on the main thread, or else a copy to read.
+    Status borrow_editor_map(bool live);
+    void return_editor_map() { documents_.erase(editor_document); }
+    EditorLink* editor() const { return config_.editor; }
     Result<const GameProfile*> profile(const std::string& name) const;
+
+    // After the borrowed copy was written to a file.
+    void editor_map_saved(const Document& document);
 
 private:
     Workspace() = default;
@@ -70,6 +89,7 @@ private:
     WorkspaceConfig config_;
     std::map<std::string, std::unique_ptr<Document>> documents_;
     std::vector<std::unique_ptr<JobRecord>> jobs_;
+    std::uint64_t borrowed_state_ = 0, borrowed_version_ = 0;
     JobSystem job_system_; // last, so jobs stop before the rest goes away
 };
 

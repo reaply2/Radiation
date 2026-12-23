@@ -151,6 +151,8 @@ void CompileLog::line(std::string_view raw) {
         }
     } else if (text.find("******* leaked *******") != std::string_view::npos) {
         leaked_ = true;
+    } else if (text.starts_with("WARNING: Unknown q3map_* directive")) {
+        // A slip in the shader files of the game itself. A mapper can do nothing about it.
     } else if (text.starts_with("WARNING: ")) {
         item(Severity::warning, std::string(text.substr(9)));
     } else if (text.starts_with("Entity ") && text.find(", Brush ") != std::string_view::npos) {
