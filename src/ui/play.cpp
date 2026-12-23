@@ -134,7 +134,7 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
                 }
             }
         }
-        back.post_to_main([this, shared, out, r, home] {
+        back.post_to_main([this, shared, out, r, home, mode, eye] {
             if (shared != shared_) return;
             take_text();
             job_.reset();
@@ -156,7 +156,16 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
                 return;
             }
             good_ = !result_->leaked;
-            if (result_->leaked) verdict_ = "The map has a hole. Follow the red line and close it. Until then the game draws more than it needs.";
+            // The start of Play here can be outside the rooms. Then the map itself may be fine.
+            const auto at_eye = [&](const Vec3& p) { return length(p - eye) < 128; };
+            const std::vector<Vec3>& line = result_->leak_line;
+            const bool from_camera = mode == Mode::here && result_->leaked && !line.empty() && (at_eye(line.front()) || at_eye(line.back()));
+            if (from_camera) {
+                verdict_ = "The camera was outside your rooms, or the map has a hole. Move the camera into a room and press Play here again.";
+                for (LogItem& item : result_->items) {
+                    if (item.text.starts_with("The map has a hole.")) item.text = "You start outside the rooms, or the map has a hole.", item.hint = "Compile only tells whether the map itself has one.";
+                }
+            } else if (result_->leaked) verdict_ = "The map has a hole. Follow the red line and close it. Until then the game draws more than it needs.";
             else if (result_->plan.need == CompileNeed::nothing) verdict_ = "Nothing changed since the last time.";
             else verdict_ = "Finished in " + std::string(seconds) + " seconds.";
             editor_.report(result_->leaked ? Severity::warning : Severity::info, verdict_);

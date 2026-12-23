@@ -27,7 +27,7 @@ You normally see into rooms from outside, because their outer sides are caulk an
 
 **Play** (F9) saves the map, compiles it, and starts the game in it. The **Compile** panel shows how far it is, and the whole log.
 
-- **Play here** (Ctrl+F9) starts you where the camera is, on both teams. It uses a copy called `<map>_here`. Your map stays as it is.
+- **Play here** (Ctrl+F9) starts you where the camera is, on both teams. It uses a copy called `<map>_here`. Your map stays as it is. Fly into a room first, because from outside you fall out of the map.
 - **Compile only** (Shift+F9) does not start the game. **Stop** ends a running compile.
 - A second Play is quicker, because the editor skips what did not change.
 - Problems are listed above the log and in the **Problems** panel. A click goes to the object.

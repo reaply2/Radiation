@@ -1,6 +1,6 @@
 # SplineEditor
 
-A map editor for Wolfenstein: Enemy Territory (2.60b) and ET: Legacy, for Windows and Linux. It is at an early stage: you can open, look at and save maps, browse the game files, and drop assets into a map, but the tools for building are still to come. What works today is listed in [docs/STATUS.md](docs/STATUS.md).
+A map editor for Wolfenstein: Enemy Territory (2.60b) and ET: Legacy, for Windows and Linux. You can build a map, compile it and play it in the game. Tools for scripts and bots are still to come. What works today is listed in [docs/STATUS.md](docs/STATUS.md).
 
 ## Build
 

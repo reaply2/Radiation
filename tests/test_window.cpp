@@ -665,6 +665,17 @@ TEST_CASE("Compiling from the editor shows holes and copies the map to the game"
     run("play.play");
     CHECK_FALSE(play.game_running());
     CHECK(play.verdict().find("Choose it in the game settings") != std::string::npos);
+
+    // From outside, the map is not to blame. A program that ends at once stands in for the game.
+    editor.settings.profiles[0].executable = executable_path().parent_path() / ("spline-mcp" + executable_path().extension().string());
+    REQUIRE(std::filesystem::exists(editor.settings.profiles[0].executable));
+    w.app->workbench().views().camera().position = {-500, -500, 500};
+    run("play.here");
+    CHECK(play.verdict().find("The camera was outside your rooms") != std::string::npos);
+    w.app->workbench().views().camera().position = {0, 0, 100};
+    run("play.here");
+    CHECK(play.good());
+    CHECK(play.leak_line().empty());
 }
 
 // Starts the server of the real game, which has no window. It only listens on
