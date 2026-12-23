@@ -1,0 +1,55 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    { "name": "base", "hidden": true, "binaryDir": "${sourceDir}/build/${presetName}" },
+    {
+      "name": "windows-base", "hidden": true, "inherits": "base",
+      "generator": "Visual Studio 17 2022", "architecture": "x64",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-spline",
+        "VCPKG_HOST_TRIPLET": "x64-windows-spline",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "linux-base", "hidden": true, "inherits": "base", "generator": "Ninja",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    { "name": "windows-debug", "inherits": "windows-base", "cacheVariables": { "CMAKE_CONFIGURATION_TYPES": "Debug" } },
+    { "name": "windows-release", "inherits": "windows-base", "cacheVariables": { "CMAKE_CONFIGURATION_TYPES": "Release" } },
+    {
+      "name": "windows-asan", "inherits": "windows-base",
+      "cacheVariables": { "CMAKE_CONFIGURATION_TYPES": "RelWithDebInfo", "SPLINE_SANITIZER": "address", "SPLINE_FUZZERS": "ON" }
+    },
+    { "name": "linux-debug", "inherits": "linux-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+    { "name": "linux-release", "inherits": "linux-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "linux-asan", "inherits": "linux-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "SPLINE_SANITIZER": "address" } },
+    { "name": "linux-tsan", "inherits": "linux-base", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "SPLINE_SANITIZER": "thread" } },
+    {
+      "name": "linux-fuzz", "inherits": "linux-asan",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "SPLINE_FUZZERS": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug" },
+    { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
+    { "name": "windows-asan", "configurePreset": "windows-asan", "configuration": "RelWithDebInfo" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-asan", "configurePreset": "linux-asan" },
+    { "name": "linux-tsan", "configurePreset": "linux-tsan" },
+    { "name": "linux-fuzz", "configurePreset": "linux-fuzz" }
+  ],
+  "testPresets": [
+    { "name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug" },
+    { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
+    { "name": "windows-asan", "configurePreset": "windows-asan", "configuration": "RelWithDebInfo" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-asan", "configurePreset": "linux-asan" },
+    { "name": "linux-tsan", "configurePreset": "linux-tsan" },
+    { "name": "linux-fuzz", "configurePreset": "linux-fuzz" }
+  ]
+}

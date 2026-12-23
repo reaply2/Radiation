@@ -1,0 +1,9 @@
+/build/
+/out/
+/.vcpkg/
+/vcpkg_installed/
+CMakeUserPresets.json
+.vs/
+.vscode/
+.claude/
+/.vcpkg-cache/

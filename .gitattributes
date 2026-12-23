@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.pk3 binary
+*.map -text
+/tests/data/** -text
