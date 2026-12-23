@@ -275,3 +275,305 @@ TEST_CASE("Sounds are decoded, and damaged ones are refused", "[audio]") {
     CHECK_FALSE(decode_sound("not a sound"));
     CHECK_FALSE(decode_sound("OggS but not really"));
 }
+
+namespace {
+
+struct Bench {
+    explicit Bench(Settings settings = {}) : editor(jobs, dir / "data", std::move(settings)) {
+        auto loaded = Catalogue::load(std::filesystem::path(SPLINE_TEST_DATA) / "../../data/catalogue/entities.json");
+        REQUIRE(loaded);
+        editor.set_catalogue(std::move(*loaded));
+        editor.texture_size = [](const std::string&) { return TextureSize{128, 128}; };
+    }
+    const MapContent& map() const { return editor.document().content(); }
+    ObjectId block(Aabb box) {
+        ObjectId id = 0;
+        REQUIRE(editor.edit("Add", [&](MapEdit& e) -> Status {
+            const auto made = add_shape(editor.document(), e, {.box = box}, {"test/a", "", ""});
+            if (!made) return made.error();
+            id = made->front();
+            return {};
+        }));
+        editor.select({id});
+        return id;
+    }
+    std::size_t brushes() const { return count_objects(map()).brushes; }
+    TempDir dir;
+    JobSystem jobs;
+    Editor editor;
+};
+
+} // namespace
+
+TEST_CASE("Every change to the selection is one step that can be undone", "[editor][edit]") {
+    Bench b;
+    Editor& e = b.editor;
+    const ObjectId one = b.block({{0, 0, 0}, {64, 64, 64}});
+    const std::string before = write_map(b.map());
+    const std::size_t steps = e.document().history().size();
+    const auto undone = [&] {
+        CHECK(e.document().history().size() == steps + 1);
+        e.undo();
+        CHECK(write_map(b.map()) == before);
+    };
+    SECTION("nudge") {
+        e.nudge({8, 0, 0});
+        CHECK(e.selection_bounds().min.x == 8);
+        undone();
+    }
+    SECTION("duplicate selects the copy") {
+        e.duplicate({128, 0, 0});
+        CHECK(b.brushes() == 2);
+        CHECK_FALSE(e.selected(one));
+        CHECK(e.selection_bounds().min.x == 128);
+        undone();
+    }
+    SECTION("copy and paste keep the place") {
+        const std::string text = e.copy();
+        e.paste(text, {});
+        CHECK(b.brushes() == 2);
+        CHECK(e.selection_bounds().min == Vec3{0, 0, 0});
+        undone();
+    }
+    SECTION("paste at a place stands on it") {
+        e.paste(e.copy(), Vec3{512, 512, 0});
+        CHECK(e.selection_bounds().min.z == Approx(0));
+        CHECK(e.selection_bounds().center().x == Approx(512));
+        undone();
+    }
+    SECTION("nonsense on the clipboard changes nothing") {
+        e.paste("hello { world", {});
+        CHECK(e.document().history().size() == steps);
+        CHECK(e.notes().back().severity != Severity::info);
+    }
+    SECTION("turn and mirror") {
+        e.turn({0, 0, 1}, 90);
+        undone();
+    }
+    SECTION("hollow") {
+        e.hollow();
+        CHECK(b.brushes() == 6);
+        undone();
+    }
+    SECTION("make it a door, and connect a trigger to it") {
+        e.make_entity("func_door");
+        REQUIRE(b.map().entities.size() == 2);
+        CHECK(b.map().entities[1].classname() == "func_door");
+        const ObjectId door = b.map().entities[1].id;
+        CHECK(e.whole(one) == door);
+        e.set_key("speed", "200");
+        CHECK(*b.map().entities[1].find("speed") == "200");
+        e.set_key("speed", "");
+        CHECK_FALSE(b.map().entities[1].find("speed"));
+        const ObjectId other = b.block({{200, 0, 0}, {264, 64, 64}});
+        e.select({other});
+        e.make_entity("trigger_multiple");
+        const ObjectId trigger = b.map().entities[2].id;
+        e.select({trigger, door});
+        e.connect_selection();
+        REQUIRE(b.map().entities[2].find("target"));
+        CHECK(*b.map().entities[2].find("target") == *b.map().entities[1].find("targetname"));
+    }
+    SECTION("group and ungroup") {
+        const ObjectId two = b.block({{128, 0, 0}, {192, 64, 64}});
+        e.select({one, two});
+        e.group();
+        REQUIRE(b.map().entities.size() == 2);
+        const Ray down{{32, 32, 500}, {0, 0, -1}};
+        CHECK(e.pick(down, true) == b.map().entities[1].id); // first the group
+        e.select({b.map().entities[1].id});
+        CHECK(e.pick(down, true) == one); // then the part
+        e.select({b.map().entities[1].id});
+        e.ungroup();
+        CHECK(b.map().entities.size() == 1);
+        CHECK(b.map().entities[0].primitives.size() == 2);
+    }
+    SECTION("delete") {
+        e.delete_selection();
+        CHECK(b.brushes() == 0);
+        CHECK(e.selection().empty());
+        undone();
+    }
+    SECTION("the history goes to any step") {
+        e.nudge({8, 0, 0});
+        e.nudge({8, 0, 0});
+        e.go_to_step(0);
+        CHECK(b.brushes() == 0);
+        e.go_to_step(steps + 2);
+        CHECK(e.scene().bounds().min.x == 16);
+    }
+}
+
+TEST_CASE("A change that follows the mouse is one step, or none", "[editor][edit]") {
+    Bench b;
+    Editor& e = b.editor;
+    const ObjectId id = b.block({{0, 0, 0}, {64, 64, 64}});
+    const std::size_t steps = e.document().history().size();
+    const auto move = [&](double x) { return e.live("Move", [&](MapEdit& edit) { return edit.translate(std::vector<ObjectId>{id}, {x, 0, 0}); }); };
+    CHECK(move(8));
+    CHECK(move(40));
+    CHECK(e.scene().bounds().min.x == 40);
+    CHECK_FALSE(e.live("Move", [](MapEdit&) -> Status { return Error{ErrorCode::invalid_argument, "no.", "", ""}; }));
+    CHECK(e.scene().bounds().min.x == 0);
+    CHECK_FALSE(e.live_error().empty());
+    CHECK(move(24));
+    CHECK(e.finish_live());
+    CHECK(e.document().history().size() == steps + 1);
+    CHECK(e.scene().bounds().min.x == 24);
+    CHECK(move(100));
+    e.cancel_live();
+    CHECK(e.scene().bounds().min.x == 24);
+    CHECK(e.document().history().size() == steps + 1);
+    // Undo during a drag must not mix up the two.
+    CHECK(move(100));
+    e.undo();
+    CHECK_FALSE(e.live_active());
+    CHECK(e.scene().bounds().min.x <= 24);
+}
+
+TEST_CASE("Textures go on sides and objects", "[editor][edit]") {
+    Bench b;
+    Editor& e = b.editor;
+    const ObjectId id = b.block({{0, 0, 0}, {64, 64, 64}});
+    const auto count = [&](const char* name) {
+        int n = 0;
+        for (const Face& f : b.map().entities[0].primitives[0]->brush()->faces) n += b.map().shaders.name(f.shader) == name;
+        return n;
+    };
+    e.select_face({id, 0}, false);
+    e.select_face({id, 1}, true);
+    e.apply_texture("test/b");
+    CHECK(count("test/b") == 2);
+    e.select({id});
+    CHECK(e.faces().empty());
+    CHECK(e.chosen_faces().size() == 6);
+    e.apply_texture("test/c");
+    CHECK(count("test/c") == 6);
+    const std::size_t steps = e.document().history().size();
+    e.edit_faces("Fit texture", [](Face& f, FaceFormat format, const std::vector<Vec3>& p, TextureSize s) { fit_texture(f, format, p, s, 1, 1); });
+    CHECK(e.document().history().size() == steps + 1);
+    const Brush& brush = *b.map().entities[0].primitives[0]->brush();
+    const auto outline = texture_outline(brush.faces[0], brush.format, build_shape(brush).sides[0], {128, 128});
+    double low = 1e9, high = -1e9;
+    for (const auto& p : outline) low = std::min(low, p[0]), high = std::max(high, p[0]);
+    CHECK(high - low == Approx(1).margin(0.01));
+}
+
+TEST_CASE("Hidden and locked things cannot be clicked", "[editor][edit]") {
+    Bench b;
+    Editor& e = b.editor;
+    const ObjectId low = b.block({{0, 0, 0}, {64, 64, 64}}), high = b.block({{0, 0, 100}, {64, 64, 164}});
+    const Ray down{{32, 32, 500}, {0, 0, -1}};
+    CHECK(e.pick(down, false) == high);
+    e.select({high});
+    e.hide_selection();
+    CHECK(e.anything_hidden());
+    CHECK(e.selection().empty());
+    CHECK(e.pick(down, false) == low);
+    e.show_all();
+    CHECK(e.pick(down, false) == high);
+    e.set_object_locked(high, true);
+    CHECK(e.pick(down, false) == low);
+    e.select({low});
+    e.hide_others();
+    CHECK(e.object_hidden(high));
+    CHECK(b.brushes() == 2); // hiding is not deleting
+}
+
+TEST_CASE("One click fixes simple problems", "[editor][check]") {
+    Bench b;
+    Editor& e = b.editor;
+    const ObjectId id = b.block({{0, 0, 0}, {64, 64, 64}});
+    e.duplicate({0, 0, 0}); // two brushes in one place
+    REQUIRE(e.edit("Light", [&](MapEdit& edit) -> Status {
+        const auto light = edit.add_entity("light");
+        if (!light) return light.error();
+        if (auto s = edit.set_key(*light, "origin", "0 0 200"); !s) return s;
+        return edit.set_key(*light, "target", "nobody");
+    }));
+    e.check_soon();
+    wait(e);
+    const auto fixable = [&] { return std::count_if(e.problems().begin(), e.problems().end(), [](const Problem& p) { return p.fix != Fix::none; }); };
+    CHECK(fixable() == 2);
+    e.fix_all();
+    e.check_soon();
+    wait(e);
+    CHECK(fixable() == 0);
+    CHECK(b.brushes() == 1);
+    CHECK_FALSE(b.map().entities[1].find("target"));
+    CHECK(e.document().locate(id).found());
+}
+
+TEST_CASE("A ready room can be walked in", "[editor][edit]") {
+    Bench b;
+    b.editor.ready_room();
+    b.editor.check_soon();
+    wait(b.editor);
+    for (const Problem& p : b.editor.problems()) CHECK(p.text == "");
+    CHECK(b.editor.document().history().size() == 1);
+    int spawns = 0;
+    for (const Entity& entity : b.map().entities) spawns += entity.classname().starts_with("team_CTF_");
+    CHECK(spawns == 6); // three for each team
+}
+
+TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
+    TempDir dir;
+    dir.write("a.map", cube_map());
+    JobSystem jobs;
+    const std::filesystem::path copies = dir / "data" / "autosave";
+    const auto files = [&] {
+        std::error_code ec;
+        std::size_t n = 0;
+        for (auto it = std::filesystem::directory_iterator(copies, ec); !ec && it != std::filesystem::directory_iterator(); ++it) ++n;
+        return n;
+    };
+    const auto until = [&](Editor& editor, auto done) {
+        for (int i = 0; i < 2000 && !done(); ++i) {
+            editor.jobs.run_main_queue();
+            editor.update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK(done());
+    };
+    {
+        Settings settings;
+        settings.autosave_minutes = 0.0001;
+        Editor editor(jobs, dir / "data", settings);
+        editor.open(dir / "a.map");
+        wait(editor);
+        CHECK(editor.seconds_to_autosave() < 0); // nothing changed yet
+        editor.select_all();
+        editor.nudge({8, 0, 0});
+        CHECK(editor.seconds_to_autosave() >= 0);
+        until(editor, [&] { return files() == 2; });
+        wait(editor);
+        CHECK(dir.read("a.map") == cube_map()); // the map itself did not change
+        // As if the editor had crashed: the copy is still there, under the number of a program that is gone.
+        for (const auto& file : std::filesystem::directory_iterator(copies)) std::filesystem::copy_file(file.path(), dir / ("kept" + file.path().extension().string()));
+    }
+    CHECK(files() == 0); // a normal end leaves nothing behind
+    for (const char* kind : {".map", ".json"}) std::filesystem::rename(dir / (std::string("kept") + kind), copies / (std::string("4294967") + kind));
+
+    Editor editor(jobs, dir / "data", {});
+    until(editor, [&] { return !editor.recovered.empty(); });
+    REQUIRE(editor.recovered.size() == 1);
+    CHECK(editor.recovered[0].original == dir / "a.map");
+    editor.open_recovered(editor.recovered[0]);
+    wait(editor);
+    CHECK(editor.scene().bounds().min.x == Approx(8));
+    CHECK(editor.path() == dir / "a.map");
+    CHECK(editor.modified()); // it is not in the file yet
+    bool saved = false;
+    editor.save({}, false, [&] { saved = true; });
+    wait(editor);
+    CHECK(saved);
+    CHECK(dir.read("a.map") != cube_map());
+}
+
+TEST_CASE("The NetRadiant shortcuts have no doubles", "[actions]") {
+    for (const auto& [id, text] : netradiant_keys()) {
+        INFO(id << " " << text);
+        CHECK(key_from_text(text) != 0);
+        for (const auto& [other, keys] : netradiant_keys()) CHECK((other == id || keys != text));
+    }
+}

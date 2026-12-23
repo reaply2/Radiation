@@ -1,10 +1,15 @@
 #include "map/building.h"
 #include "map/catalogue.h"
 #include "map/io.h"
+#include "map/links.h"
 #include "map/scene.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <random>
 
 using namespace spline;
 using Catch::Approx;
@@ -199,4 +204,138 @@ TEST_CASE("Curves come with caps", "[map][building]") {
     CHECK(s.map.content().entities[1].primitives.size() > 1);
     MapEdit flat(s.map, "Test");
     CHECK_FALSE(add_curve(s.map, flat, CurveKind::pipe, {{0, 0, 0}, {0, 128, 128}}, Heading::east, "", false));
+}
+
+TEST_CASE("Any mix of building steps gives valid brushes and can be undone", "[map][building]") {
+    for (const unsigned seed : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+        std::mt19937 random(seed);
+        const auto pick = [&](int low, int high) { return low + static_cast<int>(random() % static_cast<unsigned>(high - low + 1)); };
+        const auto grid = [&](int low, int high) { return pick(low, high) * 8.0; };
+        Site s;
+        const std::string empty = write_map(s.map.content());
+        std::vector<std::string> states;
+        int worked = 0;
+        for (int i = 0; i < 60; ++i) {
+            const MapContent& map = s.map.content();
+            std::vector<ObjectId> ids;
+            for (int k = 0; k < 2; ++k) {
+                const Entity& entity = map.entities[static_cast<std::size_t>(pick(0, static_cast<int>(map.entities.size()) - 1))];
+                if (entity.id != map.entities[0].id && pick(0, 1)) ids.push_back(entity.id);
+                else if (!entity.primitives.empty()) ids.push_back(entity.primitives[static_cast<std::size_t>(pick(0, static_cast<int>(entity.primitives.size()) - 1))]->id);
+            }
+            if (ids.size() == 2 && ids[0] == ids[1]) ids.pop_back();
+            const Vec3 low{grid(-20, 20), grid(-20, 20), grid(-10, 10)};
+            const Aabb box{low, low + Vec3{grid(1, 40), grid(1, 40), grid(1, 24)}};
+            const std::string before = write_map(map);
+            std::optional<MapEdit> running;
+            MapEdit& edit = running.emplace(s.map, "Step");
+            Status done;
+            const int what = ids.empty() ? 0 : pick(0, 9);
+            if (what <= 1) {
+                ShapeSpec spec;
+                spec.kind = static_cast<ShapeKind>(pick(0, 6));
+                spec.box = box;
+                spec.heading = static_cast<Heading>(pick(0, 3));
+                spec.sides = pick(3, 24);
+                if (auto r = add_shape(s.map, edit, spec, s.surfaces); !r) done = r.error();
+            } else if (what == 2) {
+                const Brush hole = make_box(box.min, box.max, 0);
+                if (auto r = carve(s.map, edit, std::span(&hole, 1), ids); !r) done = r.error();
+            } else if (what == 3) {
+                if (auto r = split(s.map, edit, ids, {normalized({grid(-3, 3), grid(-3, 3), 4}), grid(-20, 20)}, static_cast<Keep>(pick(0, 2))); !r) done = r.error();
+            } else if (what == 4) {
+                done = resize(s.map, edit, ids, pick(0, 2), pick(0, 1) != 0, grid(-10, 10), true);
+            } else if (what == 5) {
+                if (auto r = hollow_out(s.map, edit, ids, grid(1, 3)); !r) done = r.error();
+            } else if (what == 6) {
+                if (auto r = join(s.map, edit, ids); !r) done = r.error();
+            } else if (what == 7) {
+                done = edit.transform(ids, Transform::rotate({0, 0, 1}, 15.0 * pick(0, 23), box.center()), true);
+            } else if (what == 8) {
+                if (auto r = make_entity(s.map, edit, ids, pick(0, 1) ? "func_door" : "worldspawn"); !r) done = r.error();
+            } else {
+                done = edit.transform(ids, Transform::scale({-1, 1, 1}, box.center()), true);
+            }
+            INFO("seed " << seed << ", step " << i << ", kind " << what);
+            if (!done) {
+                running.reset();
+                REQUIRE(write_map(s.map.content()) == before);
+                continue;
+            }
+            ++worked;
+            edit.commit();
+            for (const Entity& entity : s.map.content().entities) {
+                for (const PrimitivePtr& p : entity.primitives) {
+                    if (p->brush()) REQUIRE(build_shape(*p->brush()).usable());
+                }
+            }
+        }
+        CHECK(worked > 20);
+        const std::string last = write_map(s.map.content());
+        CHECK(parse_map(last));
+        while (s.map.history().undo()) {}
+        CHECK(write_map(s.map.content()) == empty);
+        while (s.map.history().redo()) {}
+        CHECK(write_map(s.map.content()) == last);
+    }
+}
+
+TEST_CASE("Damaged catalogues are refused", "[map][building]") {
+    const std::string good = R"({"entities":{"a":{"text":"x","color":[1,0,0],"box":[0,0,0,1,1,1],"brush":true,"flags":["A",""],"keys":[["k","t"]],"profiles":["et260b"]}}})";
+    REQUIRE(Catalogue::parse(good));
+    std::mt19937 random(7);
+    for (int i = 0; i < 3000; ++i) {
+        std::string text = good;
+        for (int k = 0; k < 3; ++k) text[random() % text.size()] = R"({}[]",:0aZ)"[random() % 11];
+        static_cast<void>(Catalogue::parse(text)); // must not crash
+    }
+}
+
+TEST_CASE("Links and paths are found the way the game does it", "[map][building]") {
+    const auto parsed = parse_map(R"({
+"classname" "worldspawn"
+}
+{
+"classname" "info_train_spline_main"
+"targetname" "a"
+"target" "B"
+"control" "c1"
+"control2" "c2"
+"origin" "0 0 0"
+}
+{
+"classname" "info_train_spline_main"
+"targetname" "b"
+"origin" "300 0 0"
+}
+{
+"classname" "info_train_spline_control"
+"targetname" "c1"
+"origin" "100 100 0"
+}
+{
+"classname" "info_train_spline_control"
+"targetname" "c2"
+"origin" "200 100 0"
+}
+{
+"classname" "trigger_multiple"
+"target" "a"
+}
+{
+"classname" "trigger_once"
+"target" "nobody"
+}
+)");
+    REQUIRE(parsed);
+    const auto links = find_links(parsed->map);
+    REQUIRE(links.size() == 4);
+    const auto path = std::find_if(links.begin(), links.end(), [](const EntityLink& l) { return l.kind == EntityLink::Kind::path; });
+    REQUIRE(path != links.end());
+    REQUIRE(path->controls.size() == 2);
+    // A cubic Bezier curve: 1/8 a + 3/8 c1 + 3/8 c2 + 1/8 b.
+    const Vec3 half = path_point({0, 0, 0}, path->controls, {300, 0, 0}, 0.5);
+    CHECK(half.x == Approx(150));
+    CHECK(half.y == Approx(75));
+    CHECK(path_point({0, 0, 0}, path->controls, {300, 0, 0}, 1).x == Approx(300));
 }

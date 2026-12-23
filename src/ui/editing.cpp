@@ -446,11 +446,17 @@ void Editor::hide_selection() {
 
 void Editor::hide_others() {
     if (targets("keep in view").empty()) return;
-    const std::vector<ObjectId> all = inside([](const Aabb&) { return true; });
     std::unordered_set<ObjectId> kept;
     for (const ObjectId id : selection_) kept.insert(whole(id));
-    for (const ObjectId id : all) {
-        if (!kept.contains(id)) hidden_.objects.insert(id);
+    const auto& entities = document_->content().entities;
+    for (std::size_t i = 0; i < entities.size(); ++i) {
+        if (i > 0) {
+            if (!kept.contains(entities[i].id)) hidden_.objects.insert(entities[i].id);
+            continue;
+        }
+        for (const PrimitivePtr& p : entities[i].primitives) {
+            if (!kept.contains(p->id)) hidden_.objects.insert(p->id);
+        }
     }
     show_changes();
 }
