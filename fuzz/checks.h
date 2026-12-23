@@ -5,6 +5,7 @@
 #include "map/io.h"
 #include "map/mesh.h"
 #include "vfs/image.h"
+#include "vfs/map_sets.h"
 #include "vfs/model.h"
 #include "vfs/pk3.h"
 #include "vfs/shader_script.h"
@@ -66,6 +67,7 @@ inline void check_asset(std::string_view input) {
         if (image->rgba.size() != static_cast<std::size_t>(image->width) * static_cast<std::size_t>(image->height) * 4) fail("wrong image size");
         static_cast<void>(shrink(*image, 32));
     }
+    static_cast<void>(read_bsp_names(input));
     static_cast<void>(parse_model(input));
     static_cast<void>(parse_shader_script(std::string(input)));
 }

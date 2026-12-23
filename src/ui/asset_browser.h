@@ -6,6 +6,7 @@
 #include "ui/editor.h"
 
 #include <list>
+#include <map>
 #include <unordered_map>
 
 namespace spline {
@@ -52,6 +53,8 @@ public:
     Thumbnails& thumbnails() { return thumbnails_; }
     void set_search(const std::string& text); // for tests and screenshots
     void set_kind(AssetKind kind);
+    void set_map(const std::string& map);       // "" for all, "*" for the open one
+    void set_folder(const std::string& folder); // "" for all
     std::size_t shown() const { return shown_->size(); }
     bool searching() const { return searching_; }
     const std::string& chosen() const { return chosen_; }
@@ -61,10 +64,18 @@ private:
     struct Filter {
         std::string text;
         AssetKind kind = AssetKind::texture;
-        bool used = false, favourites = false;
+        bool favourites = false;
+        std::string map;    // empty for all, "*" for the open map
+        std::string folder; // empty for all, else such as "textures/egypt_walls_sd"
         friend bool operator==(const Filter&, const Filter&) = default;
     };
+    struct Folder {
+        std::map<std::string, Folder> inside;
+        std::size_t count = 0; // with all folders in it
+    };
     void search();
+    void draw_folders();
+    void draw_folder(const std::string& name, const Folder& folder, const std::string& path);
     void draw_item(std::size_t index, float side);
     void draw_details();
 
@@ -75,6 +86,8 @@ private:
     char text_[256] = {};
     std::shared_ptr<const std::vector<std::uint32_t>> shown_ = std::make_shared<std::vector<std::uint32_t>>();
     std::shared_ptr<const AssetList> shown_list_ = std::make_shared<AssetList>();
+    std::shared_ptr<const Folder> folders_ = std::make_shared<Folder>();
+    std::shared_ptr<const std::vector<MapSet>> searched_sets_;
     std::shared_ptr<const std::unordered_set<std::string>> searched_used_;
     std::size_t searched_marks_ = 0;
     std::uint64_t request_ = 0;

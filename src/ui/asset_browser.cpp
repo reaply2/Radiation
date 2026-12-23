@@ -109,12 +109,23 @@ void AssetBrowser::set_kind(AssetKind kind) {
     search();
 }
 
+void AssetBrowser::set_map(const std::string& map) {
+    filter_.map = map;
+    search();
+}
+
+void AssetBrowser::set_folder(const std::string& folder) {
+    filter_.folder = folder;
+    search();
+}
+
 void AssetBrowser::search() {
+    searched_sets_ = editor_.map_sets;
     searched_ = filter_;
     searched_used_ = editor_.used;
     searched_marks_ = editor_.settings.favourites.size();
     searching_ = true;
-    editor_.jobs.submit("Search assets", [this, filter = filter_, list = editor_.asset_list, used = editor_.used, request = ++request_,
+    editor_.jobs.submit("Search assets", [this, filter = filter_, list = editor_.asset_list, used = editor_.used, sets = editor_.map_sets, request = ++request_,
                                            marks = std::make_shared<Marks>(Marks{editor_.settings.favourites, editor_.settings.tags}), &jobs = editor_.jobs](Job&) {
         std::vector<std::string> words;
         const std::string text = normalize_asset_name(filter.text);
@@ -123,10 +134,14 @@ void AssetBrowser::search() {
             if (end > at) words.push_back(text.substr(at, end - at));
             at = end + 1;
         }
+        const bool open_map = filter.map == "*";
+        const auto set = std::find_if(sets->begin(), sets->end(), [&](const MapSet& s) { return s.name == filter.map; });
+        const std::string folder = filter.folder + "/";
+        auto folders = std::make_shared<Folder>();
         std::vector<std::pair<int, std::uint32_t>> hits;
         for (std::uint32_t i = 0; i < list->size(); ++i) {
             const AssetItem& item = (*list)[i];
-            if (item.kind != filter.kind || (filter.used && !used->contains(item.name)) || (filter.favourites && !marks->favourites.contains(item.name))) continue;
+            if (item.kind != filter.kind || (open_map && !used->contains(item.name)) || (set != sets->end() && !set->names.contains(asset_stem(item.name))) || (filter.favourites && !marks->favourites.contains(item.name))) continue;
             const std::string_view file = short_name(item.name);
             const auto tag = marks->tags.empty() ? marks->tags.end() : marks->tags.find(item.name);
             int score = 0;
@@ -138,16 +153,24 @@ void AssetBrowser::search() {
                 else if (tag != marks->tags.end() && tag->second.find(word) != std::string::npos) score += 1;
                 else all = false;
             }
-            if (all) hits.emplace_back(score, i);
+            if (!all) continue;
+            Folder* at = folders.get();
+            ++at->count;
+            for (std::size_t from = 0, slash = 0; (slash = item.name.find('/', from)) != std::string::npos; from = slash + 1) {
+                at = &at->inside[item.name.substr(from, slash - from)];
+                ++at->count;
+            }
+            if (filter.folder.empty() || item.name.starts_with(folder)) hits.emplace_back(score, i);
         }
         std::sort(hits.begin(), hits.end());
         auto shown = std::make_shared<std::vector<std::uint32_t>>();
         shown->reserve(hits.size());
         for (const auto& [score, i] : hits) shown->push_back(i);
-        jobs.post_to_main([this, shown, list, request] {
+        jobs.post_to_main([this, shown, list, folders, request] {
             if (request != request_) return;
             shown_ = shown;
             shown_list_ = list;
+            folders_ = folders;
             searching_ = false;
         });
     });
@@ -283,19 +306,60 @@ void AssetBrowser::draw_details() {
     ImGui::PopTextWrapPos();
 }
 
+void AssetBrowser::draw_folder(const std::string& name, const Folder& folder, const std::string& path) {
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+    if (folder.inside.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
+    if (filter_.folder == path) flags |= ImGuiTreeNodeFlags_Selected;
+    if (folder.count <= 200 && folder.inside.size() == 1) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+    const bool open = ImGui::TreeNodeEx(name.c_str(), flags, "%s  (%zu)", name.c_str(), folder.count);
+    // A second click on it shows everything again.
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) filter_.folder = filter_.folder == path ? "" : path;
+    if (!open) return;
+    for (const auto& [inner, next] : folder.inside) draw_folder(inner, next, path + "/" + inner);
+    ImGui::TreePop();
+}
+
+void AssetBrowser::draw_folders() {
+    ImGui::SetNextItemWidth(-1);
+    const std::string shown = filter_.map.empty() ? "All maps" : filter_.map == "*" ? "The open map" : "Map: " + filter_.map;
+    if (ImGui::BeginCombo("##map", shown.c_str(), ImGuiComboFlags_HeightLarge)) {
+        const auto pick = [&](const char* text, const std::string& map) {
+            if (ImGui::Selectable(text, filter_.map == map)) filter_.map = map, filter_.folder.clear();
+        };
+        pick("All maps", "");
+        pick("The open map", "*");
+        if (!editor_.map_sets->empty()) ImGui::SeparatorText("Used in");
+        for (const MapSet& set : *editor_.map_sets) pick(set.name.c_str(), set.name);
+        ImGui::EndCombo();
+    }
+    tooltip("Shows only what one map uses. The maps come from your game folder.");
+    if (ImGui::BeginChild("##tree", {0, 0}, 0, ImGuiWindowFlags_HorizontalScrollbar)) {
+        char all[64];
+        std::snprintf(all, sizeof all, "All folders  (%zu)", folders_->count);
+        if (ImGui::Selectable(all, filter_.folder.empty())) filter_.folder.clear();
+        for (const auto& [name, folder] : folders_->inside) {
+            // Nearly all names start with the same folder, which tells nothing.
+            if (name == "textures" || name == "models" || name == "sound") {
+                for (const auto& [inner, next] : folder.inside) draw_folder(inner, next, name + "/" + inner);
+            } else {
+                draw_folder(name, folder, name);
+            }
+        }
+    }
+    ImGui::EndChild();
+}
+
 void AssetBrowser::draw() {
     thumbnails_.next_frame();
     const float unit = ImGui::GetFontSize();
     for (const auto& [kind, name] : kinds) {
-        if (ImGui::RadioButton(name, filter_.kind == kind)) filter_.kind = kind;
+        if (ImGui::RadioButton(name, filter_.kind == kind)) filter_.kind = kind, filter_.folder.clear();
         ImGui::SameLine();
     }
     ImGui::Dummy({unit * 0.5f, 0});
     ImGui::SameLine();
     ImGui::SetNextItemWidth(unit * 16);
     if (ImGui::InputTextWithHint("##search", "Search names and tags", text_, sizeof text_)) filter_.text = text_;
-    ImGui::SameLine();
-    ImGui::Checkbox("In this map", &filter_.used);
     ImGui::SameLine();
     ImGui::Checkbox("Favourites", &filter_.favourites);
     ImGui::SameLine();
@@ -306,10 +370,13 @@ void AssetBrowser::draw() {
     if (!editor_.assets) ImGui::TextDisabled(editor_.mounting() ? "Reading the game files..." : "No game folder yet");
     else ImGui::TextDisabled("%zu", shown_->size());
     const bool marks = filter_.favourites && searched_marks_ != editor_.settings.favourites.size();
-    if (!(filter_ == searched_) || marks || (filter_.used && searched_used_ != editor_.used)) search();
+    if (!(filter_ == searched_) || marks || (filter_.map == "*" && searched_used_ != editor_.used) || searched_sets_ != editor_.map_sets) search();
 
     const float details = unit * 18;
-    const bool wide = ImGui::GetContentRegionAvail().x > details * 2;
+    const bool wide = ImGui::GetContentRegionAvail().x > details * 3;
+    if (ImGui::BeginChild("##folders", {unit * 14, 0}, ImGuiChildFlags_ResizeX)) draw_folders();
+    ImGui::EndChild();
+    ImGui::SameLine();
     if (ImGui::BeginChild("##grid", {wide ? -details : 0, 0})) {
         const float side = picture_size_ * ImGui::GetStyle().FontScaleDpi, gap = ImGui::GetStyle().ItemSpacing.x;
         const int columns = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (side + gap)));

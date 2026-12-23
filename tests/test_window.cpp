@@ -578,3 +578,32 @@ TEST_CASE("The arrows move things along each axis, also up and down", "[window][
     }
     for (const int n : tried) CHECK(n >= 12);
 }
+
+// Also only with the files of a real game, like the tour.
+TEST_CASE("Pictures of the asset browser", "[.][assets]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    AssetBrowser& browser = w.app->workbench().browser();
+    REQUIRE(w.app->settle(120));
+    for (const MapSet& set : *w.app->editor().map_sets) {
+        browser.set_map(set.name);
+        std::size_t counts[3];
+        for (int k = 0; const AssetKind kind : {AssetKind::texture, AssetKind::model, AssetKind::sound}) {
+            browser.set_kind(kind);
+            REQUIRE(w.app->settle(120));
+            counts[k++] = browser.shown();
+        }
+        std::printf("%s: %zu textures, %zu models, %zu sounds\n", set.name.c_str(), counts[0], counts[1], counts[2]);
+        CHECK(counts[0] > 20);
+        CHECK(counts[2] > 5);
+    }
+    browser.set_map("goldrush");
+    browser.set_kind(AssetKind::texture);
+    w.app->settle(60);
+    w.keep((std::string(folder) + "/assets_goldrush.png").c_str());
+    browser.set_kind(AssetKind::model);
+    browser.set_map("oasis");
+    w.app->settle(60);
+    w.keep((std::string(folder) + "/assets_models.png").c_str());
+}

@@ -6,6 +6,7 @@
 #include "map/scene.h"
 #include "model_builder.h"
 #include "temp_dir.h"
+#include "vfs/map_sets.h"
 #include "vfs/profiles.h"
 #include "vfs/thumbnail.h"
 #include "vfs/watch.h"
@@ -212,4 +213,56 @@ TEST_CASE("Lights follow q3map2's rules for ET", "[scene]") {
     CHECK(lights[1].light_fade == 2);
     CHECK(lights[1].color[1] < 0.01f);
     CHECK(lights[2].light_squared);
+}
+
+namespace {
+
+std::string make_bsp(const std::string& entities, const std::vector<std::string>& surfaces) {
+    std::string lump;
+    for (std::string name : surfaces) {
+        name.resize(72, '\0');
+        lump += name;
+    }
+    const auto number = [](std::size_t v) {
+        const auto n = static_cast<std::int32_t>(v);
+        return std::string(reinterpret_cast<const char*>(&n), 4);
+    };
+    std::string out = "IBSP" + number(47) + number(152) + number(entities.size()) + number(152 + entities.size()) + number(lump.size());
+    out.resize(152, '\0');
+    return out + entities + lump;
+}
+
+} // namespace
+
+TEST_CASE("Each compiled map gets the assets that it uses", "[assets]") {
+    TempDir dir;
+    const std::string folder = "game/etmain/";
+    dir.write(folder + "pak0.pk3", "");
+    dir.write(folder + "maps/beach.bsp", make_bsp("{\n\"classname\" \"misc_gamemodel\"\n\"model\" \"models/crate.md3\"\n\"noise\" \"Sound\\World\\Sea.wav\"\n}\n", {"textures/sand/dune", "models/plate/skin"}));
+    dir.write(folder + "maps/beach.script", "game_manager\n{\n spawn\n {\n  playsound sound/horn.wav\n  wm_announce beach_allies_win\n }\n}\n");
+    dir.write(folder + "maps/city.bsp", make_bsp("{\n\"classname\" \"worldspawn\"\n}\n", {"textures/brick/red"}));
+    dir.write(folder + "maps/broken.bsp", "IBSP....");
+    dir.write(folder + "sound/scripts/beach.sounds", "// voices\nbeach_allies_win\n{\n sound sound/voice/win.wav\n}\n");
+    dir.write(folder + "sound/vo/city/bells.wav", "x");
+    GameProfile profile;
+    profile.base_path = dir / "game";
+    const auto vfs = Vfs::mount(profile);
+    REQUIRE(vfs);
+    const ShaderIndex shaders = ShaderIndex::build(**vfs, GameKind::etlegacy);
+    for (int round = 0; round < 2; ++round) { // the second time from the cache
+        const auto sets = find_map_sets(**vfs, shaders, dir / "maps.json");
+        REQUIRE(sets.size() == 3);
+        CHECK(sets[0].name == "beach");
+        for (const char* name : {"textures/sand/dune", "models/crate", "sound/world/sea", "sound/horn", "sound/voice/win"}) {
+            INFO(name);
+            CHECK(sets[0].names.contains(name));
+            CHECK_FALSE(sets[2].names.contains(name));
+        }
+        CHECK(sets[2].name == "city");
+        CHECK(sets[2].names.contains("textures/brick/red"));
+        CHECK(sets[2].names.contains("sound/vo/city/bells"));
+        CHECK_FALSE(sets[0].names.contains("textures/brick/red"));
+    }
+    CHECK(std::filesystem::exists(dir / "maps.json"));
+    CHECK_FALSE(read_bsp_names("IBSP"));
 }

@@ -10,6 +10,7 @@
 #include "map/scene.h"
 #include "render/materials.h"
 #include "ui/settings.h"
+#include "vfs/map_sets.h"
 #include "vfs/watch.h"
 
 #include <chrono>
@@ -63,6 +64,7 @@ public:
 
     // ---- Game files
     AssetsPtr assets;                        // null until the first folder is ready
+    std::shared_ptr<const std::vector<MapSet>> map_sets = std::make_shared<std::vector<MapSet>>(); // comes a little later than the list
     std::shared_ptr<const AssetList> asset_list = std::make_shared<AssetList>();
     std::uint64_t assets_version = 0;
     bool mounting() const { return mount_job_ != nullptr; }
@@ -200,7 +202,7 @@ public:
 
     // Call once per frame. Starts checks that became due.
     void update();
-    bool busy() const { return mounting() || loading() || saving() || check_due_ || check_job_ != nullptr; }
+    bool busy() const { return mounting() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr; }
 
     // ---- Copies for after a crash, in the data folder
     struct Recovered {
@@ -255,7 +257,7 @@ private:
     JobPtr autosave_job_;
     std::vector<std::filesystem::path> replaced_copies_; // of an older editor, until ours is written
 
-    JobPtr mount_job_, load_job_, save_job_, check_job_;
+    JobPtr sets_job_, mount_job_, load_job_, save_job_, check_job_;
     bool mount_again_ = false, check_due_ = false;
     std::unique_ptr<FolderWatcher> watcher_;
     std::vector<std::filesystem::path> watched_;

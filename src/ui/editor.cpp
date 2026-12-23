@@ -98,7 +98,7 @@ Editor::~Editor() {
     if (autosave_job_) autosave_job_->wait();
     autosave_job_.reset();
     remove_autosave();
-    for (const JobPtr& job : {mount_job_, load_job_, check_job_}) {
+    for (const JobPtr& job : {mount_job_, sets_job_, load_job_, check_job_}) {
         if (job) job->cancel();
     }
 }
@@ -171,6 +171,16 @@ void Editor::mount() {
                 if (!object.model.empty()) load_model(object.model);
             }
             if (on_assets) on_assets();
+            if (sets_job_) sets_job_->cancel();
+            sets_job_ = this->jobs.submit("Read the maps of the game", [this, files = assets, cache = data_folder.empty() ? fs::path() : data_folder / "maps.json", &back = this->jobs](Job& own) {
+                own.report(0, "Looking which map uses what");
+                auto sets = std::make_shared<std::vector<MapSet>>(find_map_sets(*files->vfs, files->shaders, cache, &own));
+                back.post_to_main([this, files, sets] {
+                    if (files != assets) return;
+                    sets_job_.reset();
+                    map_sets = sets;
+                });
+            });
             check_soon();
             // Watch every folder that can hold files.
             std::vector<fs::path> folders;
