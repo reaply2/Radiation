@@ -1,48 +1,71 @@
 # Status
 
-Last update: 2026-12-23. Milestone 1 (Foundation) is built and tested on Windows. **Linux and CI have never run.**
+Last update: 2026-12-23. Milestones 1 (Foundation) and 2 (See a map) are built and tested on Windows. **Linux has never been tried.** The project is local only, without a remote repository.
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
-- **Build:** debug, release and address sanitizer presets build without warnings, and all 52 tests pass in each.
-- **Core:** jobs with cancel and progress, undo history with a memory limit, logging, saves that survive a crash at any stage, five rotating backups, and a refusal to replace a file that changed on disk.
-- **Asset files:** pk3 archives and folders in the search order of each game, search, and checks for missing textures and models. Tried read-only on an installed ET: Legacy 2.83.2: 7,778 files and 2,264 shaders.
-- **Maps:** all three brush formats, patches, layers, comments and unknown blocks. An unedited map is written back byte for byte. The 19 maps in the NetRadiant-custom source pass `roundtrip_file`.
-- **Edits:** entities, keys, boxes, brushes, move, texture, layer, delete. Each is one undo step, and random edit sessions undo back to the exact original file.
-- **spline-mcp:** headless, 19 tools, protocol 2026-07-28 and the older handshake. `run_self_test` passes: 12 passed, 0 failed, 16 skipped because they belong to later milestones.
-- **Fuzzing:** five minutes for each parser with the address sanitizer, no crash. The pk3 fuzzer is slow (about 80 runs a second), because it goes through a file.
+- **Build:** debug, release and address sanitizer presets build without warnings, and all 83 tests pass in each. Three of them drive the real window while it is hidden: they click, press keys and check pixels.
+- **The editor** (see [editor.md](editor.md)): first start that finds the installed games, docking panels, command palette, changeable shortcuts, open and save with recent maps, undo, a question before unsaved work or a file changed by another program is lost.
+- **Pictures of the map:** textured, lit preview, wireframe, flat and overdraw, one 3D view or four views, grid, see-through and masked textures, sky, tool surfaces, MD3 and MDC models, outlines of the selection.
+- **Assets:** search, tags, favourites, "in this map", thumbnails kept on disk, where a file comes from and what it hides, sound preview, dragging into the map, a list of missing files that jumps to their use, and a reload when files change. Tried read-only on an installed ET: Legacy 2.83.2: 7,839 files and 2,264 shaders.
+- **Core, map files, edits:** as in milestone 1. An unedited map is written back byte for byte, and random edit sessions undo back to the exact original.
+- **spline-mcp:** headless, 19 tools. Nothing new in this milestone. Tools that look at the window belong to milestone 4.
+- **Fuzzing** with the address sanitizer, no crash: three minutes each for pictures, scripts and models, and for sounds, started from real game files, and 2.5 minutes for maps.
 
 ## Not verified
 
-- **Linux:** nothing was built or run there. GCC 15 on Windows compiles every file without warnings, except the fuzzers and the Linux-only parts of `platform.cpp` and `file_io.cpp`.
-- **CI:** `.github/workflows/ci.yml` has never run, because there is no remote repository.
-- **Thread sanitizer:** exists only on Linux, so the job system was not checked with it.
+- **By hand:** flying, dragging from the asset browser and the file dialogs were not used by a person. Tests cover clicks, keys and the result of a drop, but not the drag itself. The visible window was only started and closed.
+- **Sound output:** decoding is tested, but nothing was played through the speakers.
+- **OGG:** the installed game has no OGG file, so it was never tried with a real one, and the fuzzer had only WAV files to start from.
+- **A real, large ET map:** none was available. Drawing was checked with a small room that uses real textures, and speed with generated maps whose textures do not exist in the game.
+- **Other graphics cards:** only the NVIDIA card was used, not the AMD one in the same laptop, and no Intel card.
+- **Linux:** nothing was built or run there, so the thread sanitizer was not used either. GCC 15 on Windows compiles the changed files without warnings.
 - **The real game and q3map2:** no map from this program was compiled or loaded in either game.
 - **Original game:** its search order follows the source and is tested with made-up files, not with a real 2.60b install.
-- **MCP clients:** tried with our own test client only.
-- **Tracy:** the profiling build option was not tried.
+- **`SPLINE_EDITOR=OFF`** and the Tracy profiling option were not tried.
 
 ## Benchmarks
 
-Release build, commit `a0e4f7b6a689`, AMD Ryzen 9 8945HS, 32 GB, Windows 11, milliseconds. This laptop is faster than the mid-range desktop that the targets are meant for.
+Release build, commit `76a605720a8d`, AMD Ryzen 9 8945HS, 32 GB, GeForce RTX 4070 Laptop (driver 610.62), Windows 11, milliseconds. This laptop is faster than the mid-range desktop that the targets are meant for.
+
+With a window of 1920x1080, hidden, waiting for the graphics card after each picture (`SplineEditor --bench`):
 
 | Benchmark | Median | p95 | p99 | Samples | Target |
 |---|---|---|---|---|---|
-| Open map M | 121 | 147 | 153 | 30 | |
-| Open map L | 247 | 272 | 284 | 30 | 2000 |
-| Save map L, with verification | 297 | 389 | 423 | 20 | |
-| Check map L | 63 | 69 | 75 | 20 | |
-| Drag one brush, map L | 0.004 | 0.005 | 0.007 | 200 | 16 |
-| Drag 1,000 brushes, map L, without drawing | 4.7 | 7.0 | 9.5 | 100 | 16 for the whole frame |
-| Undo or redo one brush, map L | < 0.001 | < 0.001 | < 0.001 | 200 | 16 |
-| Undo or redo moving all world brushes, map L | 0.18 | 0.22 | 0.26 | 100 | 16 |
-| Read the list of 50,000 assets | 77 | 91 | 91 | 15 | |
-| Search 50,000 assets | 2.1 | 3.5 | 4.6 | 100 | 50 |
+| Start until the first picture | 393 | 404 | 408 | 20 | 1500 |
+| Open map L until it is on screen | 234 | 250 | 250 | 15 | 2000 |
+| Fly through map L, textured | 2.2 | 3.0 | 3.4 | 1200 | 8 |
+| The same with the lit preview | 2.4 | 4.3 | 4.8 | 600 | |
+| The same as wireframe | 2.1 | 2.9 | 3.2 | 600 | |
+| The same with four views | 2.3 | 3.0 | 3.5 | 600 | |
+| Drag one brush, with the picture | 3.5 | 4.7 | 5.5 | 300 | 16 |
+| Drag 1,000 brushes, with the picture | 10.9 | 13.5 | 14.2 | 200 | 16 |
+| Processor time in an idle second | 0 | 3.1 | 3.1 | 6 | 10 |
 
-The other targets need a window, scripts or waypoints, so they cannot be measured yet.
+Start times are without a game folder. The files of the game load after the window is there.
+
+Without a window (`spline_bench`):
+
+| Benchmark | Median | p95 | p99 | Samples | Target |
+|---|---|---|---|---|---|
+| Open map M | 87 | 96 | 102 | 30 | |
+| Open map L | 141 | 148 | 155 | 30 | 2000 |
+| Save map L, with verification | 199 | 209 | 211 | 20 | |
+| Check map L | 35 | 40 | 41 | 20 | |
+| Drag one brush, map L | 0.002 | 0.004 | 0.008 | 200 | 16 |
+| Drag 1,000 brushes, map L, without drawing | 2.6 | 3.8 | 4.3 | 100 | 16 |
+| Undo or redo one brush, map L | < 0.001 | < 0.001 | < 0.001 | 200 | 16 |
+| Undo or redo moving all world brushes, map L | 0.12 | 0.18 | 0.22 | 100 | 16 |
+| Read the list of 50,000 assets | 56 | 72 | 72 | 15 | |
+| Search 50,000 assets | 1.8 | 3.9 | 4.5 | 100 | 50 |
+
+The remaining targets need scripts or waypoints.
 
 ## Known gaps
 
+- ASE and OBJ models and `.sps` files are not read, and the asset browser has no prefabs. Prefabs need the tools of milestone 3.
+- The lit preview has no shadows, spotlights or sky light. Shaders show one layer. Fog is a tint. Lightmaps need the compiled map of milestone 7.
+- The inspector only shows values. Changing them belongs to milestone 3.
 - Moving a brush does not keep its texture in place. Texture lock is part of milestone 3.
 - Edits cannot create, rename or delete layers.
 - On Linux a saved file gets default permissions, not those of the old file.
@@ -50,5 +73,4 @@ The other targets need a window, scripts or waypoints, so they cannot be measure
 
 ## Next
 
-1. Run the Linux presets and CI, and fix what they show.
-2. Milestone 2 in `PROMPT.md`.
+Milestone 3 in `PROMPT.md`.
