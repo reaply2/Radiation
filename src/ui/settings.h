@@ -32,7 +32,7 @@ struct Settings {
     double autosave_minutes = 1; // 0 turns it off
     std::string key_preset = "SplineEditor";
     // The texture to paint with, and those of new rooms. Without "textures/".
-    std::string texture = "egypt_walls_sd/stucco03", floor_texture = "egypt_floor_sd/stonefloor1", ceiling_texture = "egypt_walls_sd/stucco02";
+    std::string texture = "egypt_walls_sd/stucco03", floor_texture = "egypt_floor_sd/floor_c06", ceiling_texture = "egypt_walls_sd/stucco02";
     double wall = 16, step = 16, room_height = 192, block_height = 128;
     int sides = 16;
 

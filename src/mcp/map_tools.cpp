@@ -1,6 +1,7 @@
 // Tools that open, inspect, change and save maps.
 #include "core/platform.h"
 #include "map/brush_geometry.h"
+#include "map/building.h"
 #include "map/check.h"
 #include "map/io.h"
 #include "mcp/server.h"
@@ -266,6 +267,11 @@ Result<json> query_map(Workspace& ws, const json& args) {
 
 // ---- edits
 
+// In the order of ShapeKind, CurveKind and Heading in map/shapes.h.
+constexpr const char* shape_names[] = {"block", "room", "ramp", "stairs", "cylinder", "cone", "arch"};
+constexpr const char* curve_names[] = {"curved_sheet", "curved_pipe", "curved_corner", "curved_half", "curved_cone"};
+constexpr const char* heading_names[] = {"east", "north", "west", "south"};
+
 class EditRunner {
 public:
     EditRunner(MapDocument& map, MapEdit& edit) : map_(map), edit_(edit) {}
@@ -327,6 +333,44 @@ public:
                 if (!id) return id.error();
                 return name == "set_key" ? edit_.set_key(*id, op["key"].get<std::string>(), op["value"].get<std::string>()) : edit_.remove_key(*id, op["key"].get<std::string>());
             }
+            if (name == "add_shape") {
+                if (auto s = need({"shape", "min", "max", "texture"}); !s) return s;
+                Aabb box;
+                box.add(to_vec(op["min"]));
+                box.add(to_vec(op["max"]));
+                const std::string shape = op["shape"], texture = op["texture"];
+                Heading heading = Heading::east;
+                for (std::size_t i = 0; i < std::size(heading_names); ++i) {
+                    if (op.value("heading", "") == heading_names[i]) heading = static_cast<Heading>(i);
+                }
+                Result<std::vector<ObjectId>> ids = std::vector<ObjectId>{};
+                bool found = false;
+                for (std::size_t i = 0; i < std::size(shape_names); ++i) {
+                    if (shape != shape_names[i]) continue;
+                    ShapeSpec spec;
+                    spec.kind = static_cast<ShapeKind>(i);
+                    spec.box = box;
+                    spec.heading = heading;
+                    spec.sides = op.value("side_count", spec.sides);
+                    spec.wall = op.value("thickness", spec.wall);
+                    spec.step = op.value("step", spec.step);
+                    ids = spline::add_shape(map_, edit_, spec, {texture, op.value("floor", texture), op.value("ceiling", texture)});
+                    found = true;
+                }
+                for (std::size_t i = 0; i < std::size(curve_names); ++i) {
+                    if (shape != curve_names[i]) continue;
+                    ids = spline::add_curve(map_, edit_, static_cast<CurveKind>(i), box, heading, texture, op.value("caps", true));
+                    found = true;
+                }
+                if (!found) return Error{ErrorCode::internal, "the shape \"" + shape + "\" has no code.", "", ""};
+                return made(op, ids);
+            }
+            if (name == "connect") {
+                if (auto s = need({"id", "entity_id"}); !s) return s;
+                const auto from = one(op["id"]), to = one(op["entity_id"]);
+                if (!from || !to) return from ? to.error() : from.error();
+                return connect(map_, edit_, *from, *to);
+            }
             // The rest work on a list of objects.
             if (auto s = need({"ids"}); !s) return s;
             std::vector<ObjectId> ids;
@@ -363,6 +407,53 @@ public:
                 }
                 return edit_.remove_primitives(primitives);
             }
+            const bool lock = op.value("lock_textures", true);
+            const auto axis = [&] { return op["axis"] == "x" ? 0 : op["axis"] == "y" ? 1 : 2; };
+            const auto center = [&] { return op.contains("center") ? to_vec(op["center"]) : spline::bounds_of(map_, ids).center(); };
+            if (name == "duplicate") {
+                if (auto s = need({"offset"}); !s) return s;
+                for (const ObjectId id : ids) {
+                    if (!map_.locate(id).found()) return Error{ErrorCode::not_found, "there is no object with this id.", "object " + std::to_string(id), "Query the map again."};
+                }
+                return made(op, edit_.insert(copy_objects(map_.content(), ids), to_vec(op["offset"])));
+            }
+            if (name == "turn" || name == "mirror") {
+                if (auto s = name == "turn" ? need({"axis", "degrees"}) : need({"axis"}); !s) return s;
+                Vec3 along, factor{1, 1, 1};
+                along[axis()] = 1;
+                factor[axis()] = -1;
+                return edit_.transform(ids, name == "turn" ? Transform::rotate(along, op["degrees"].get<double>(), center()) : Transform::scale(factor, center()), lock);
+            }
+            if (name == "resize") {
+                if (auto s = need({"axis", "end", "distance"}); !s) return s;
+                return spline::resize(map_, edit_, ids, axis(), op["end"] == "high", op["distance"].get<double>(), lock);
+            }
+            if (name == "carve") {
+                if (auto s = need({"min", "max"}); !s) return s;
+                const Vec3 min = to_vec(op["min"]), max = to_vec(op["max"]);
+                if (!(min.x < max.x && min.y < max.y && min.z < max.z)) return Error{ErrorCode::invalid_argument, "\"min\" must be smaller than \"max\" on every axis.", "", ""};
+                const Brush hole = make_box(min, max, 0, map_.content().brush_format);
+                const auto count = spline::carve(map_, edit_, std::span(&hole, 1), ids, op.value("texture", ""));
+                if (!count) return count.error();
+                return *count ? Status() : Status(Error{ErrorCode::invalid_argument, "none of these brushes lies in the box.", "", "Query objects with the same box."});
+            }
+            if (name == "split") {
+                if (auto s = need({"normal", "distance"}); !s) return s;
+                const Vec3 normal = to_vec(op["normal"]);
+                if (length(normal) < 1e-6) return Error{ErrorCode::invalid_argument, "\"normal\" must have a length.", "", ""};
+                const std::string keep = op.value("keep", "both");
+                return made(op, spline::split(map_, edit_, ids, {normalized(normal), op["distance"].get<double>()}, keep == "front" ? Keep::front : keep == "back" ? Keep::back : Keep::both));
+            }
+            if (name == "hollow") return made(op, hollow_out(map_, edit_, ids, op.value("thickness", 16.0)));
+            if (name == "join" || name == "make_entity") {
+                if (name == "make_entity" && !op.contains("classname")) return need({"classname"});
+                const auto id = name == "join" ? spline::join(map_, edit_, ids) : make_entity(map_, edit_, ids, op["classname"].get<std::string>());
+                return id ? made(op, *id) : Status(id.error());
+            }
+            if (name == "set_detail") {
+                if (auto s = need({"detail"}); !s) return s;
+                return spline::set_detail(edit_, ids, op["detail"].get<bool>());
+            }
             return Error{ErrorCode::internal, "the operation \"" + name + "\" has no code.", "", ""};
         }();
         return status;
@@ -371,6 +462,17 @@ public:
     const json& created() const { return created_; }
 
 private:
+    Status made(const json& op, const Result<std::vector<ObjectId>>& ids) {
+        if (!ids) return ids.error();
+        if (ids->empty()) return Error{ErrorCode::invalid_argument, "nothing would be left.", "", ""};
+        // The name means the first one.
+        for (std::size_t i = 0; i < ids->size(); ++i) {
+            json item = op;
+            if (i > 0) item.erase("as");
+            if (auto s = made(item, (*ids)[i]); !s) return s;
+        }
+        return {};
+    }
     Status made(const json& op, ObjectId id) {
         json item{{"id", id}, {"op", op["op"]}};
         if (op.contains("as")) {
@@ -486,14 +588,19 @@ Result<json> roundtrip_file(Workspace& ws, const json& args) {
 } // namespace
 
 const std::vector<std::string>& edit_operations() {
-    static const std::vector<std::string> names{"add_entity", "add_box", "add_brush", "set_key", "remove_key", "translate", "set_texture", "set_layer", "move_to_entity", "remove"};
+    static const std::vector<std::string> names{"add_entity", "add_box", "add_brush", "set_key", "remove_key", "translate", "set_texture", "set_layer", "move_to_entity", "remove",
+                                                "add_shape", "duplicate", "turn", "mirror", "resize", "carve", "split", "hollow", "join", "make_entity", "set_detail", "connect"};
     return names;
 }
 
 std::vector<Tool> map_tools() {
     const json count = integer("", 0, INT64_MAX);
     json operation = text("add_entity: classname, keys. add_box: min, max, texture, entity_id, detail. add_brush: sides, entity_id, detail. set_key: id, key, value. "
-                          "remove_key: id, key. translate: ids, offset. set_texture: ids, texture. set_layer: ids, layer. move_to_entity: ids, entity_id. remove: ids.");
+                          "remove_key: id, key. translate: ids, offset. set_texture: ids, texture. set_layer: ids, layer. move_to_entity: ids, entity_id. remove: ids. "
+                          "add_shape: shape, min, max, texture; also heading, side_count, thickness, step, floor, ceiling, caps. For a room, min and max are the space inside. "
+                          "duplicate: ids, offset. turn: ids, axis, degrees, center. mirror: ids, axis, center. resize: ids, axis, end, distance. A room gets longer walls, not thicker ones. "
+                          "carve: ids, min, max, texture. Cuts a box out of brushes, for doors and windows. split: ids, normal, distance, keep. hollow: ids, thickness. "
+                          "join: ids. make_entity: ids, classname. set_detail: ids, detail. connect: id triggers entity_id.");
     operation["enum"] = edit_operations();
     json key_values = any_object("Keys and values of the new entity");
     key_values["additionalProperties"] = {{"type", "string"}};
@@ -503,11 +610,20 @@ std::vector<Tool> map_tools() {
                       object({{"points", {{"type", "array"}, {"items", vector("")}, {"minItems", 3}, {"maxItems", 3}, {"description", "Three points, clockwise when seen from outside"}}}, {"texture", text("")}},
                              {"points", "texture"}),
                       1024);
+    std::vector<std::string> shapes(std::begin(shape_names), std::end(shape_names));
+    shapes.insert(shapes.end(), std::begin(curve_names), std::end(curve_names));
+    json shape = text("");
+    shape["enum"] = shapes;
     json edits = list("Applied in order, all or nothing, as one undo step",
                       object({{"op", operation}, {"as", as}, {"id", object_id("An entity")}, {"ids", list("Brushes, patches or entities. An entity means everything in it", object_id("An object"))},
                               {"entity_id", object_id("An entity. The world when left out")}, {"classname", text("")}, {"keys", key_values}, {"key", text("")}, {"value", text("")},
                               {"min", vector("Lowest corner")}, {"max", vector("Highest corner")}, {"offset", vector("Distance to move")}, {"texture", text("Without \"textures/\", such as common/caulk")},
-                              {"sides", sides}, {"detail", flag("Make a detail brush")}, {"layer", integer("0 is the base layer", 0, 100000)}},
+                              {"sides", sides}, {"detail", flag("Make a detail brush")}, {"layer", integer("0 is the base layer", 0, 100000)},
+                              {"shape", shape}, {"heading", choice("Where ramps and stairs go up, or what an arch faces. East is +X, north is +Y", {"east", "north", "west", "south"})},
+                              {"side_count", integer("Of round shapes, 16 when left out", 3, 64)}, {"thickness", number("Of walls, 16 when left out")}, {"step", number("Height of a stair. Players climb at most 18")},
+                              {"floor", text("Texture")}, {"ceiling", text("Texture")}, {"caps", flag("Close the ends of a curve")}, {"axis", choice("", {"x", "y", "z"})}, {"degrees", number("Counterclockwise when the axis points at you")},
+                              {"center", vector("The middle of the objects when left out")}, {"end", choice("Which end of the axis moves", {"low", "high"})}, {"distance", number("resize: how far that end moves along the axis. split: of the plane from the origin")},
+                              {"normal", vector("Points to the front of the plane")}, {"keep", choice("both when left out", {"both", "front", "back"})}, {"lock_textures", flag("Textures move along. True when left out")}},
                              {"op"}),
                       10000);
     edits["minItems"] = 1;

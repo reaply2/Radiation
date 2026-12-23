@@ -210,6 +210,37 @@ const std::vector<Entry>& entries() {
              check(b.objects(id).empty(), "the brushes are still there");
              b.failure("apply_edits", {{"document_id", id}, {"edits", {{{"op", "add_box"}, {"min", {0, 0, 0}}, {"max", {0, 8, 8}}, {"texture", "a"}}}}});
          }},
+        {{"build", {"edit:add_shape", "edit:duplicate", "edit:turn", "edit:mirror", "edit:resize", "edit:carve", "edit:split", "edit:hollow", "edit:join", "edit:make_entity", "edit:set_detail", "edit:connect"}},
+         [](Bench& b) {
+             const std::string id = b.call("create_map")["document_id"];
+             const auto count = [&](json box) { return b.call("query_map", {{"document_id", id}, {"kind", "objects"}, {"box", std::move(box)}})["total"].get<int>(); };
+             const json made = b.edit(id, {{{"op", "add_shape"}, {"shape", "room"}, {"min", {0, 0, 0}}, {"max", {256, 256, 128}}, {"texture", "a/wall"}, {"floor", "a/floor"}, {"as", "room"}},
+                                           {{"op", "resize"}, {"ids", {"$room"}}, {"axis", "x"}, {"end", "high"}, {"distance", 64}},
+                                           {{"op", "carve"}, {"ids", {"$room"}}, {"min", {320, 96, 0}}, {"max", {336, 160, 112}}}})["created"];
+             check(made.size() == 1, "a room is not one object");
+             check(b.objects(id).size() == 8, "the wall did not become three brushes around the door");
+             check(count({{"min", {322, 100, 4}}, {"max", {334, 156, 100}}}) == 0, "the door is not open");
+             check(count({{"min", {322, 10, 4}}, {"max", {334, 80, 100}}}) == 1, "the wall beside the door is gone");
+             const json parts = b.edit(id, {{{"op", "add_shape"}, {"shape", "block"}, {"min", {1000, 0, 0}}, {"max", {1064, 32, 32}}, {"texture", "a/b"}, {"as", "block"}},
+                                            {{"op", "turn"}, {"ids", {"$block"}}, {"axis", "z"}, {"degrees", 90}, {"center", {1000, 0, 0}}},
+                                            {{"op", "mirror"}, {"ids", {"$block"}}, {"axis", "x"}, {"center", {1000, 0, 0}}},
+                                            {{"op", "split"}, {"ids", {"$block"}}, {"normal", {0, 1, 0}}, {"distance", 16}, {"as", "half"}}})["created"];
+             check(parts.size() == 3 && count({{"min", {1001, 1, 1}}, {"max", {1031, 63, 31}}}) == 2, "turning, mirroring or splitting went wrong");
+             const json joined = b.edit(id, {{{"op", "join"}, {"ids", {parts[1]["id"], parts[2]["id"]}}, {"as", "whole"}},
+                                             {{"op", "duplicate"}, {"ids", {"$whole"}}, {"offset", {0, 0, 512}}, {"as", "copy"}},
+                                             {{"op", "set_detail"}, {"ids", {"$copy"}}, {"detail", true}},
+                                             {{"op", "make_entity"}, {"ids", {"$copy"}}, {"classname", "func_door"}, {"as", "door"}},
+                                             {{"op", "hollow"}, {"ids", {"$whole"}}, {"thickness", 4}},
+                                             {{"op", "add_entity"}, {"classname", "trigger_multiple"}, {"as", "trigger"}},
+                                             {{"op", "connect"}, {"id", "$trigger"}, {"entity_id", "$door"}}});
+             check(count({{"min", {900, 0, 0}}, {"max", {1100, 100, 40}}}) == 6, "the hollow block does not have six walls");
+             const json entities = b.entities(id);
+             const auto by_class = [&](const char* name) { return *std::find_if(entities.begin(), entities.end(), [&](const json& e) { return e["classname"] == name; }); };
+             check(by_class("func_door")["keys"]["targetname"] == by_class("trigger_multiple")["keys"]["target"], "the trigger does not start the door");
+             for (const char* shape : {"ramp", "stairs", "cylinder", "cone", "arch", "curved_sheet", "curved_pipe", "curved_corner", "curved_half", "curved_cone"})
+                 b.edit(id, {{{"op", "add_shape"}, {"shape", shape}, {"min", {0, 1000, 0}}, {"max", {128, 1128, 128}}, {"texture", "a/b"}, {"heading", "north"}}});
+             b.failure("apply_edits", {{"document_id", id}, {"edits", {{{"op", "carve"}, {"ids", {made[0]["id"]}}, {"min", {5000, 0, 0}}, {"max", {5008, 8, 8}}}}}});
+         }},
         {{"undo_redo", {"undo", "redo"}},
          [](Bench& b) {
              const std::string id = b.map_with_box();

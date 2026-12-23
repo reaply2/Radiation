@@ -44,7 +44,7 @@ struct Pixel {
 };
 
 struct Window {
-    Window() {
+    explicit Window(const char* game = nullptr) {
         dir.write("game/etmain/pak0.pk3", "");
         dir.write("game/etmain/textures/test/red.tga", color(200, 0, 0));
         dir.write("game/etmain/textures/test/green.tga", color(0, 200, 0));
@@ -55,9 +55,9 @@ struct Window {
         dir.write("a.map", "{\n\"classname\" \"worldspawn\"\n" + box(-64, 0, -64, 64, 128, 64, "test/red") + box(-64, 300, -64, 64, 428, 64, "test/green") + "}\n");
         AppOptions options;
         options.hidden = true;
-        options.game = dir / "game";
+        options.game = game ? path_from_utf8(game) : dir / "game";
         options.map = dir / "a.map";
-        options.width = 1400;
+        options.width = game ? 1600 : 1400;
         options.height = 960;
         auto made = App::create(options);
         if (!made) SKIP(made.error().text());
@@ -456,4 +456,59 @@ TEST_CASE("The right mouse button opens a menu, and every panel shows every kind
     w.app->settle(0.05);
     CHECK(editor.chosen_faces().size() == 1);
     CHECK(gl::GetError() == 0u);
+}
+
+// Builds a small level by hand with the real game files and keeps pictures:
+// SPLINE_GAME=<folder> SPLINE_KEEP_PICTURES=<folder> window_tests "[tour]"
+TEST_CASE("A tour of the building tools", "[.][tour]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.brightness = 1.4;
+    editor.settings.grid = true;
+    int number = 0;
+    const auto keep = [&](const char* name) {
+        w.app->settle(20);
+        w.keep((std::string(folder) + "/tour" + std::to_string(++number) + "_" + name + ".png").c_str());
+    };
+    const auto key = [&](SDL_Keycode code, SDL_Scancode scan) { w.key(code, scan); };
+    w.look({-420, -420, 520}, 45, -42);
+    w.run("tool.room");
+    w.start_drag(w.at({0, 0, 0}), w.at({384, 256, 0}));
+    keep("room_drag");
+    w.mouse(w.at({384, 256, 0}), SDL_BUTTON_LEFT, false);
+    keep("room");
+    w.run("tool.room");
+    w.drag(w.at({408, 0, 0}), w.at({640, 256, 0}));
+    key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    keep("two_rooms");
+    w.run("tool.opening");
+    w.look({100, 128, 100}, 0, -8);
+    w.mouse(w.at({384, 128, 50}));
+    keep("door_preview");
+    w.click(w.at({384, 128, 50}));
+    keep("door");
+    w.look({200, 20, 150}, 110, -30);
+    w.run("tool.stairs");
+    w.drag(w.at({100, 160, 0}), w.at({250, 240, 0}));
+    keep("stairs");
+    w.look({-300, -300, 520}, 45, -42);
+    w.run("place.allies");
+    w.click(w.at({60, 60, 0}));
+    w.run("place.light");
+    w.click(w.at({200, 100, 0}));
+    w.key(SDLK_PAGEUP, SDL_SCANCODE_PAGEUP);
+    keep("entities");
+    editor.settings.view_mode = "lit";
+    editor.select({});
+    keep("lit");
+    editor.settings.view_mode = "textured";
+    editor.settings.four_views = true;
+    editor.select({editor.document().content().entities[1].id});
+    keep("four");
+    editor.settings.four_views = false;
+    editor.settings.look_inside = false;
+    keep("outside");
 }

@@ -1039,6 +1039,8 @@ std::optional<Vec3> Tools::entity_place(const PaneInput& pane, std::string_view 
         const SceneObject& object = editor_.scene().objects()[hits.front().object];
         if (object.primitive && object.primitive->brush() && hits.front().side >= 0) normal = object.primitive->brush()->faces[static_cast<std::size_t>(hits.front().side)].plane().normal;
     }
+    // A lamp on the floor lights only the floor.
+    if (classname.starts_with("light")) at = at + normal * 64;
     // Far enough from the surface that its box touches it.
     double reach = 0;
     for (int i = 0; i < 8; ++i) reach = std::max(reach, -dot(corner_of(box, i), normal));
@@ -1315,7 +1317,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     std::string text;
     switch (tool_) {
     case Tool::select:
-        text = editor_.selection().empty() ? "Click selects. Choose Room or Block on the left to build. Shift+click selects one side" : "Drag it to move, arrows for one direction, dots to resize. Shift+drag copies, Delete removes, click again goes deeper";
+        text = editor_.selection().empty() ? "Click selects. Choose Room or Block on the left to build. Shift+click selects one side" : editor_.has_brushes() ? "Drag it to move, arrows for one direction, dots to resize. Shift+drag copies, Delete removes, click again goes deeper" : "Drag it to move, arrows for one direction. Shift+drag copies, Delete removes";
         break;
     case Tool::rotate: text = "Drag a ring to turn. Ctrl turns freely"; break;
     case Tool::points: text = "Click a point, Ctrl+click adds, a frame takes many. Then drag them"; break;

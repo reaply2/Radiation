@@ -77,12 +77,13 @@ DrawOptions Viewports::options(double seconds) const {
 }
 
 void Viewports::frame_all() {
-    const Aabb box = editor_.scene().bounds();
+    Aabb box = editor_.scene().bounds();
     const Pane& main = panes_[0];
     camera_.yaw = 45;
     camera_.pitch = -30;
     if (box.empty()) camera_.position = {-420, -420, 380}; // looks at the middle of the grid
     else camera_.frame(box, static_cast<double>(std::max(main.target.width(), 1)) / std::max(main.target.height(), 1));
+    if (box.empty()) box = {{-512, -512, -512}, {512, 512, 512}};
     for (std::size_t i = 1; i < panes_.size(); ++i) panes_[i].flat.frame(box, panes_[i].target.width(), panes_[i].target.height());
 }
 
