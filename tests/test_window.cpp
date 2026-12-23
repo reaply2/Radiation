@@ -527,3 +527,54 @@ TEST_CASE("Flat views that open later show the map", "[window]") {
         CHECK(w.app->workbench().views().flat(i).units_per_pixel > 0.5);
     }
 }
+
+TEST_CASE("The arrows move things along each axis, also up and down", "[window][build]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.grid_size = 8;
+    const double unit = ImGui::GetFontSize();
+    const auto screen_unit = [&](Vec3 at) {
+        const Viewports& views = w.app->workbench().views();
+        const View view = const_cast<Viewports&>(views).camera().view(static_cast<int>(views.size().x), static_cast<int>(views.size().y));
+        return dot(at - view.eye, view.forward) * 2 * view.scale / view.height * unit;
+    };
+    int tried[3] = {};
+    struct Look { Vec3 from; double yaw, pitch; };
+    for (const char* what : {"block", "room", "light"}) {
+        for (const Look& look : {Look{{-420, -420, 380}, 45, -30}, Look{{64, -500, 400}, 90, -35}, Look{{64, -300, 700}, 90, -65}, Look{{64, -500, 40}, 90, 5}, Look{{-200, 60, 60}, 0, 0}}) {
+            for (int axis = 0; axis < 3; ++axis) {
+                for (const double by : {48.0, -48.0}) {
+                    editor.new_map();
+                    w.app->settle(5);
+                    REQUIRE(editor.edit("Add", [&](MapEdit& e) -> Status {
+                        if (std::string(what) == "light") {
+                            const auto light = add_point_entity(e, *editor.catalogue, "light", {64, 64, 64}, 0);
+                            return light ? Status() : Status(light.error());
+                        }
+                        const auto made = add_shape(editor.document(), e, {.kind = std::string(what) == "room" ? ShapeKind::room : ShapeKind::block, .box = {{0, 0, 0}, {128, 128, 128}}}, {"test/red", "", ""});
+                        return made ? Status() : Status(made.error());
+                    }));
+                    editor.select_all();
+                    w.look(look.from, look.yaw, look.pitch);
+                    const Aabb before = editor.selection_bounds();
+                    Vec3 grab = before.center();
+                    const double size = screen_unit(grab), side = before.size()[axis] / 2;
+                    const double end = std::string(what) != "light" && std::abs(side - 5 * size) < 1.8 * size ? side + 1.8 * size : 5 * size;
+                    grab[axis] += end + size * (by > 0 ? 0.5 : 0.0); // the tip of the head, or where it starts
+                    Vec3 to = grab;
+                    to[axis] += by;
+                    const ImVec2 a = w.at(grab), b = w.at(to);
+                    if (std::hypot(a.x - b.x, a.y - b.y) < 12) continue; // the axis points at the camera
+                    w.drag(a, b);
+                    ++tried[axis];
+                    const Aabb after = editor.selection_bounds();
+                    INFO(what << " axis " << axis << " by " << by << " from " << look.from.x << " " << look.from.y << " " << look.from.z << " screen " << a.x << "," << a.y << " to " << b.x << "," << b.y);
+                    CHECK(after.min[axis] - before.min[axis] == by);
+                    CHECK(after.max[axis] - before.max[axis] == by);
+                }
+            }
+        }
+    }
+    for (const int n : tried) CHECK(n >= 12);
+}

@@ -78,6 +78,8 @@ private:
         std::vector<Vec3> corners; // that move along
     };
 
+    // Where the arrows start: the middle of the selection, or a place in it that can be seen.
+    Vec3 arrow_place(const PaneInput& pane, const Aabb& box) const;
     void make_handles(const PaneInput& pane);
     const Handle* handle_under(const PaneInput& pane) const;
     void begin(const PaneInput& pane);

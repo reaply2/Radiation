@@ -272,6 +272,22 @@ std::optional<Vec3> Tools::ground(const PaneInput& pane) const {
 
 // ---- Handles
 
+Vec3 Tools::arrow_place(const PaneInput& pane, const Aabb& box) const {
+    const Vec3 middle = box.center();
+    ImVec2 p;
+    const float edge = ImGui::GetFontSize() * 4;
+    const auto seen = [&](Vec3 at) { return to_screen(pane.view, at, p) && p.x > edge && p.y > edge && p.x < static_cast<float>(pane.view.width) - edge && p.y < static_cast<float>(pane.view.height) - edge; };
+    if (seen(middle)) return middle;
+    // From inside a room its middle may be behind the camera.
+    Vec3 best = middle;
+    for (const double ahead : {1024.0, 512.0, 256.0, 128.0, 64.0}) {
+        Vec3 at = (pane.flat() ? pane.view.center : pane.view.eye) + pane.view.forward * (pane.flat() ? 0 : ahead);
+        for (int i = 0; i < 3; ++i) at[i] = std::clamp(at[i], box.min[i], box.max[i]);
+        if (seen(at)) return at;
+    }
+    return best;
+}
+
 void Tools::make_handles(const PaneInput& pane) {
     handles_.clear();
     if (drag_ != Drag::none) return;
@@ -305,8 +321,15 @@ void Tools::make_handles(const PaneInput& pane) {
         return;
     }
     const bool sized = editor_.has_brushes();
+    // All arrows start at one place. Then they never lie on top of each other.
+    const Vec3 start = arrow_place(pane, box);
+    const double arrow_unit = pixel_size(pane.view, start) * unit;
     for (int i = 0; i < 3; ++i) {
         if (hidden_axis(i)) continue;
+        double length = 5 * arrow_unit;
+        const double side = box.max[i] - start[i];
+        if (sized && std::abs(side - length) < 1.8 * arrow_unit) length = side + 1.8 * arrow_unit; // the dot of this side is there
+        add(HandleKind::arrow, i, true, start + axis_of(i) * (arrow_unit * 0.9), start + axis_of(i) * length);
         // On something small the dots would leave no place to grab it.
         Vec3 low = middle, high = middle;
         low[i] = box.min[i], high[i] = box.max[i];
@@ -315,13 +338,12 @@ void Tools::make_handles(const PaneInput& pane) {
         for (const bool upper : {true, false}) {
             Vec3 at = middle;
             at[i] = upper ? box.max[i] : box.min[i];
-            const Vec3 out = axis_of(i) * (upper ? 1 : -1);
-            const double size = pixel_size(pane.view, at) * unit;
             if (sized && roomy) add(HandleKind::dot, i, upper, at, at);
-            if (upper) add(HandleKind::arrow, i, upper, at + out * (size * (sized ? 1.0 : 0.3)), at + out * (size * (sized ? 4.2 : 3.5)));
         }
     }
 }
+
+static float shortest_arrow() { return ImGui::GetFontSize() * 0.9f; }
 
 static double ring_radius(const View& view, Vec3 middle) { return pixel_size(view, middle) * ImGui::GetFontSize() * 7; }
 
@@ -345,7 +367,15 @@ const Tools::Handle* Tools::handle_under(const PaneInput& pane) const {
         if (h.kind == HandleKind::dot || h.kind == HandleKind::point) {
             d = std::hypot(mouse.x - h.at.x, mouse.y - h.at.y) - reach * 0.4;
         } else if (h.kind == HandleKind::arrow) {
-            d = distance_to_line(mouse, h.at, h.end);
+            const float x = h.end.x - h.at.x, y = h.end.y - h.at.y, size = std::hypot(x, y);
+            if (size < shortest_arrow()) continue;
+            // The head sticks out over the end of the line, and it is wider.
+            const float tip = ImGui::GetFontSize() * 0.77f / size;
+            const ImVec2 end{h.end.x + x * tip, h.end.y + y * tip};
+            const double to_head = distance_to_line(mouse, h.end, end);
+            d = distance_to_line(mouse, h.at, end);
+            // Seen from in front, one arrow can lie along another. The nearest head wins.
+            if (d < reach * 1.2) d = std::min(d, reach * 0.8) * 0.5 + std::min(to_head / size, 1.0) * reach * 0.4;
         } else {
             const Vec3 middle = editor_.selection_bounds().center();
             const auto points = ring_points(middle, h.axis, ring_radius(pane.view, middle));
@@ -517,7 +547,8 @@ void Tools::begin(const PaneInput& pane) {
         axis_ = handle->axis;
         upper_ = handle->upper;
         start_ = box_.center();
-        start_[axis_] = upper_ ? box_.max[axis_] : box_.min[axis_];
+        if (handle->kind == HandleKind::arrow) start_ = arrow_place(pane, box_);
+        else start_[axis_] = upper_ ? box_.max[axis_] : box_.min[axis_];
         press_x_ = pane.x;
         amount_ = along(ray, start_, axis_of(axis_)).value_or(0); // where it was grabbed
         now_ = start_ + axis_of(axis_) * amount_;
@@ -1289,7 +1320,7 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
             list->AddRectFilled({a.x - r + 1.5f, a.y - r + 1.5f}, {a.x + r - 1.5f, a.y + r - 1.5f}, on ? orange : IM_COL32(240, 240, 240, 255), 2);
         } else if (h.kind == HandleKind::arrow) {
             const float x = b.x - a.x, y = b.y - a.y, size = std::hypot(x, y);
-            if (size < 6) continue; // it points at the viewer
+            if (size < shortest_arrow()) continue; // it points at the viewer
             const float s = unit * 0.55f, dx = x / size * s, dy = y / size * s;
             list->AddLine(a, b, IM_COL32(20, 22, 26, 200), on ? 7.0f : 5.5f);
             list->AddLine(a, b, color, on ? 4.5f : 3.0f);
