@@ -39,7 +39,8 @@ const char* to_string(Fix fix) {
     case Fix::remove_object: return "Remove it";
     case Fix::remove_unused_sides: return "Remove those sides";
     case Fix::remove_target: return "Clear the target";
-    case Fix::add_spawn_area: return "Add it";
+    case Fix::add_spawn_area:
+    case Fix::add_view: return "Add it";
     }
     return "";
 }
@@ -79,6 +80,7 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
     }
     // The same function ends the game with "No spawnpoints found".
     if (catalogue && spawn != 0 && !area) add(Severity::error, spawn, "The map has no spawn area (team_WOLF_objective). The game stops when a player joins.", Fix::add_spawn_area);
+    if (catalogue && spawn != 0 && !has_view(map)) add(Severity::error, spawn, "The map has no view for spectators and for the end of a round (info_player_intermission). The game stops when it needs one.", Fix::add_view);
     std::unordered_multimap<std::uint64_t, const Brush*> solids;
     solids.reserve(stats.brushes);
     for (std::size_t e = 0; e < map.entities.size(); ++e) {
@@ -121,6 +123,20 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
     return out;
 }
 
+// FindIntermissionPoint in g_main.c. Before the end it takes a view without
+// flags or one for the winner, who is the Axis until somebody won. At the end it
+// takes only one for the winner. Otherwise SelectSpawnPoint in g_client.c wants
+// an info_player_deathmatch, which info_player_start turns into.
+bool has_view(const MapContent& map) {
+    int teams = 0;
+    for (const Entity& e : map.entities) {
+        if (iequals(e.classname(), "info_player_start") || iequals(e.classname(), "info_player_deathmatch")) return true;
+        const std::string* flags = e.find("spawnflags");
+        if (flags && iequals(e.classname(), "info_player_intermission")) teams |= std::atoi(flags->c_str());
+    }
+    return (teams & 3) == 3;
+}
+
 Status apply_fix(MapEdit& edit, ObjectId object, Fix fix) {
     switch (fix) {
     case Fix::none: return {};
@@ -135,6 +151,23 @@ Status apply_fix(MapEdit& edit, ObjectId object, Fix fix) {
         if (!entity) return entity.error();
         if (auto status = edit.set_key(*entity, "origin", place); !status) return status;
         return edit.set_key(*entity, "description", "Start");
+    }
+    case Fix::add_view: {
+        const auto& all = edit.document().content().entities;
+        const auto spawn = std::find_if(all.begin(), all.end(), [&](const Entity& e) { return e.id == object; });
+        Vec3 at;
+        const std::string* origin = spawn != all.end() ? spawn->find("origin") : nullptr;
+        if (!origin || std::sscanf(origin->c_str(), "%lf %lf %lf", &at.x, &at.y, &at.z) != 3) return Error{ErrorCode::invalid_argument, "this spawn point has no place.", "", "Delete it and place a new one."};
+        const std::string angle = spawn->find("angle") ? *spawn->find("angle") : "";
+        const auto entity = edit.add_entity("info_player_intermission");
+        if (!entity) return entity.error();
+        char place[96];
+        std::snprintf(place, sizeof place, "%.6g %.6g %.6g", at.x, at.y, at.z + 40); // the eyes of a player there
+        if (auto status = edit.set_key(*entity, "origin", place); !status) return status;
+        if (!angle.empty()) {
+            if (auto status = edit.set_key(*entity, "angle", angle); !status) return status;
+        }
+        return edit.set_key(*entity, "spawnflags", "3"); // for both teams, see has_view
     }
     case Fix::remove_target: return edit.remove_key(object, "target");
     case Fix::remove_unused_sides:

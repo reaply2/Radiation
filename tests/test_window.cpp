@@ -395,8 +395,10 @@ TEST_CASE("Entities and paths are placed by clicking", "[window][build]") {
     w.look({0, -400, 400}, 90, -45);
     w.run("place.allies");
     w.click(w.at({0, 0, 0}));
-    REQUIRE(map.entities.size() == 2);
+    REQUIRE(map.entities.size() == 4); // with the spawn area and the view that the game needs
     CHECK(map.entities[1].classname() == "team_CTF_bluespawn");
+    CHECK(map.entities[2].classname() == "team_WOLF_objective");
+    CHECK(has_view(map));
     REQUIRE(map.entities[1].find("spawnflags"));
     CHECK(*map.entities[1].find("spawnflags") == "2");
     CHECK(*map.entities[1].find("angle") == "90");
@@ -563,9 +565,22 @@ TEST_CASE("The arrows move things along each axis, also up and down", "[window][
                     w.look(look.from, look.yaw, look.pitch);
                     const Aabb before = editor.selection_bounds();
                     Vec3 grab = before.center();
-                    const double size = screen_unit(grab), side = before.size()[axis] / 2;
-                    const double end = std::string(what) != "light" && std::abs(side - 5 * size) < 1.8 * size ? side + 1.8 * size : 5 * size;
-                    grab[axis] += end + size * (by > 0 ? 0.5 : 0.0); // the tip of the head, or where it starts
+                    // The place on the axis that is drawn at the tip, or a little past it on the head.
+                    const auto arrows = w.tools().shown_arrows();
+                    const auto arrow = std::find_if(arrows.begin(), arrows.end(), [&](const auto& x) { return x.axis == axis; });
+                    if (arrow == arrows.end()) continue; // the axis points at the camera
+                    const Viewports& views = w.app->workbench().views();
+                    const ImVec2 tip{views.middle().x - views.size().x / 2 + arrow->to.x, views.middle().y - views.size().y / 2 + arrow->to.y};
+                    const double size = screen_unit(grab);
+                    double best = 1e9, end = 0;
+                    for (double t = 0; t < size * 20; t += size / 50) {
+                        Vec3 p = grab;
+                        p[axis] += t;
+                        const ImVec2 q = w.at(p);
+                        if (const double d = std::hypot(q.x - tip.x, q.y - tip.y); d < best) best = d, end = t;
+                    }
+                    REQUIRE(best < 2);
+                    grab[axis] += end + size * (by > 0 ? 0.5 : 0.0);
                     Vec3 to = grab;
                     to[axis] += by;
                     const ImVec2 a = w.at(grab), b = w.at(to);
@@ -581,6 +596,104 @@ TEST_CASE("The arrows move things along each axis, also up and down", "[window][
         }
     }
     for (const int n : tried) CHECK(n >= 12);
+}
+
+TEST_CASE("Faces are selected, swept, and pushed with the mouse", "[window][build]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.grid_size = 8;
+    REQUIRE(editor.edit("Add", [&](MapEdit& e) -> Status {
+        const auto made = add_shape(editor.document(), e, {.kind = ShapeKind::block, .box = {{0, 0, 0}, {128, 128, 128}}}, {"test/red", "", ""});
+        return made ? Status() : Status(made.error());
+    }));
+    editor.select_all();
+    w.look({-250, -250, 300}, 45, -32);
+    w.app->workbench().actions().run("tool.faces");
+    w.app->draw_frame(1, 0.016f);
+    CHECK(editor.selection().empty());
+    const auto bounds = [&] {
+        Aabb all;
+        for (const SceneObject& o : editor.scene().objects()) if (o.primitive) all.add(o.bounds.min), all.add(o.bounds.max);
+        return all;
+    };
+    w.click(w.at({64, 64, 128}));
+    REQUIRE(editor.faces().size() == 1);
+    // A click on another one replaces it, Ctrl adds.
+    const FaceRef top = editor.faces()[0];
+    w.click(w.at({64, 0, 40}));
+    REQUIRE(editor.faces().size() == 1);
+    CHECK(!(editor.faces()[0] == top));
+    // Across two sides. The arrow of the last one would be in the way.
+    editor.select_faces({});
+    w.drag(w.at({100, 0, 40}), w.at({0, 100, 40}));
+    CHECK(editor.faces().size() == 2);
+    CHECK(bounds().size() == Vec3{128, 128, 128});
+    // The arrow on the top moves only the top.
+    w.click(w.at({64, 64, 128}));
+    REQUIRE(editor.faces().size() == 1);
+    const ImVec2 a = w.at({64, 64, 150}), b = w.at({64, 64, 150 + 48});
+    w.drag(a, b);
+    CHECK(bounds().min == Vec3{0, 0, 0});
+    CHECK(bounds().max == Vec3{128, 128, 176});
+    REQUIRE(editor.faces().size() == 1);
+    CHECK(editor.faces()[0] == top);
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.app->draw_frame(1, 0.016f), w.keep((std::string(folder) + "/faces.png").c_str());
+    editor.undo();
+    CHECK(bounds().max == Vec3{128, 128, 128});
+    // Texture for one side only.
+    editor.apply_texture("test/green");
+    int green = 0;
+    const MapContent& map = editor.document().content();
+    for (const Face& f : map.entities[0].primitives[0]->brush()->faces) green += map.shaders.name(f.shader) == "test/green";
+    CHECK(green == 1);
+    // Beside everything: nothing is selected.
+    w.click(w.at({-200, 200, 0}));
+    CHECK(editor.faces().empty());
+}
+
+TEST_CASE("The arrows can be grabbed anywhere on them and from any distance", "[window][build]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.grid_size = 1;
+    Viewports& views = w.app->workbench().views();
+    int tried = 0;
+    for (const double size : {32.0, 128.0, 768.0}) {
+        editor.new_map();
+        w.app->settle(5);
+        REQUIRE(editor.edit("Add", [&](MapEdit& e) -> Status {
+            const auto made = add_shape(editor.document(), e, {.kind = ShapeKind::block, .box = {{0, 0, 0}, {size, size, size}}}, {"test/red", "", ""});
+            return made ? Status() : Status(made.error());
+        }));
+        editor.select_all();
+        const Aabb before = editor.selection_bounds();
+        for (const double distance : {1.5, 3.0, 5.0, 8.0, 12.0, 20.0, 40.0, 100.0}) {
+            Camera camera;
+            camera.yaw = 50, camera.pitch = -30;
+            w.look(before.center() - camera.forward() * (size * distance), camera.yaw, camera.pitch);
+            w.app->draw_frame(1, 0.016f);
+            const auto arrows = views.tools().shown_arrows();
+            REQUIRE(arrows.size() == 3);
+            const ImVec2 corner{views.middle().x - views.size().x / 2, views.middle().y - views.size().y / 2};
+            for (const auto& arrow : arrows) {
+                for (const float part : {0.1f, 0.3f, 0.5f, 0.7f, 0.9f, 1.0f}) {
+                    const float x = arrow.to.x - arrow.from.x, y = arrow.to.y - arrow.from.y, length = std::hypot(x, y);
+                    const ImVec2 a{corner.x + arrow.from.x + x * part, corner.y + arrow.from.y + y * part};
+                    w.drag(a, {a.x + x / length * 40, a.y + y / length * 40});
+                    ++tried;
+                    REQUIRE(editor.selection().size() == 1);
+                    const Aabb after = editor.selection_bounds();
+                    INFO("size " << size << " distance " << distance << " axis " << arrow.axis << " part " << part);
+                    CHECK(after.min[arrow.axis] > before.min[arrow.axis]);
+                    CHECK(after.max[arrow.axis] - before.max[arrow.axis] == after.min[arrow.axis] - before.min[arrow.axis]);
+                    if (!(after.min == before.min) || !(after.max == before.max)) editor.undo();
+                    REQUIRE(editor.selection().size() == 1);
+                }
+            }
+        }
+    }
+    CHECK(tried == 3 * 8 * 3 * 6);
 }
 
 // Also only with the files of a real game, like the tour.

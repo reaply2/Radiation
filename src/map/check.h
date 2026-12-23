@@ -13,7 +13,11 @@ struct MapLimits {
 };
 
 // What one click can do about a problem, without a decision that is the user's.
-enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area };
+enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area, add_view };
+
+// Whether spectators and the end of a round have a place to look from. Without
+// one the server stops with "Couldn't find a spawn point".
+bool has_view(const MapContent& map);
 const char* to_string(Fix fix); // as shown on a button
 
 struct MapProblem : Diagnostic {

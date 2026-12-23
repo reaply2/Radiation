@@ -281,11 +281,12 @@ TEST_CASE("Play here starts both teams at the camera", "[build][launch]") {
 
     // The game ends without a spawn area, so the copy gets one.
     MapContent playable = map;
-    CHECK(make_playable(playable, {}, 0).size() == 1);
-    CHECK(playable.entities.back().classname() == "team_WOLF_objective");
+    CHECK(make_playable(playable, {}, 0).size() == 2); // and a view for spectators
+    CHECK(playable.entities[playable.entities.size() - 2].classname() == "team_WOLF_objective");
+    CHECK(has_view(playable));
     CHECK(make_playable(playable, {}, 0).empty());
     MapContent empty = parse("{\n\"classname\" \"worldspawn\"\n}\n");
-    CHECK(make_playable(empty, {0, 0, 64}, 0).size() == 2);
+    CHECK(make_playable(empty, {0, 0, 64}, 0).size() == 3);
 }
 
 // Needs a real q3map2: the one that tools/q3map2 builds, or SPLINE_Q3MAP2.

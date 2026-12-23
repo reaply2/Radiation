@@ -1,5 +1,6 @@
 #include "map/building.h"
 #include "map/catalogue.h"
+#include "map/check.h"
 #include "map/io.h"
 #include "map/links.h"
 #include "map/scene.h"
@@ -180,6 +181,26 @@ TEST_CASE("Brushes become entities and go back to the world", "[map][building]")
     CHECK_FALSE(make_entity(s.map, wrong, std::vector{light}, "func_door"));
 }
 
+TEST_CASE("A map needs a view for spectators and for the end", "[map][building]") {
+    Site s;
+    const ObjectId spawn = *s.run([&](MapEdit& e) { return add_point_entity(e, s.catalogue, "team_CTF_bluespawn", {8, 16, 32}, 90); });
+    const auto asked = [&] {
+        for (const auto& p : check_map(s.map.content(), {}, &s.catalogue)) if (p.fix == Fix::add_view) return p.object;
+        return ObjectId{0};
+    };
+    CHECK(asked() == spawn);
+    s.act([&](MapEdit& e) { return apply_fix(e, spawn, Fix::add_view); });
+    CHECK(has_view(s.map.content()));
+    CHECK(asked() == 0);
+    const Entity& view = s.map.content().entities.back();
+    CHECK(*view.find("origin") == "8 16 72");
+    CHECK(*view.find("angle") == "90");
+    CHECK(*view.find("spawnflags") == "3");
+    // One without teams is not looked at when a round ends.
+    s.act([&](MapEdit& e) { return e.set_key(view.id, "spawnflags", "0"); });
+    CHECK_FALSE(has_view(s.map.content()));
+}
+
 TEST_CASE("The ready room has light and active spawn points for both teams", "[map][building]") {
     Site s;
     s.act([&](MapEdit& e) { return add_ready_room(s.map, e, s.catalogue, s.surfaces); });
@@ -191,6 +212,7 @@ TEST_CASE("The ready room has light and active spawn points for both teams", "[m
         Vec3 at;
         if (const std::string* origin = e.find("origin"); origin && parse_vector(*origin, at)) CHECK_FALSE(s.solid(at));
     }
+    CHECK(has_view(s.map.content()));
     CHECK(axis == 3);
     CHECK(allies == 3);
     CHECK(lights == 2);

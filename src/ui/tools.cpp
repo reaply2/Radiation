@@ -16,6 +16,7 @@ namespace {
 constexpr ToolInfo tools[] = {
     {Tool::select, "tool.select", "Select and move", "Click a thing, then drag it, its arrows or its dots.", "2 1 2 8 4 6 6 9 7 8 5 5 8 5 2 1", ImGuiKey_Q},
     {Tool::rotate, "tool.rotate", "Rotate", "Drag a ring to turn the selection.", "8 3 6 1 4 1 2 3 1 5 2 7 4 9 6 9 8 7,8 0 8 3 5 3", ImGuiKey_R},
+    {Tool::faces, "tool.faces", "Select faces", "Click single sides of blocks to texture them or to push them.", "1 3 5 1 9 3 5 5 1 3,1 3 1 7 5 9 5 5,5 9 9 7 9 3,2 5 4 6,2 6.5 4 7.5", ImGuiKey_J},
     {Tool::room, "tool.room", "Room", "Drag on the ground. The walls, floor and ceiling come with it.", "1 1 9 1 9 9 1 9 1 1,3 3 7 3 7 7 3 7 3 3,1 1 3 3,9 1 7 3,9 9 7 7,1 9 3 7", ImGuiKey_O},
     {Tool::block, "tool.block", "Block", "Drag on the ground for its base.", "1 3 5 1 9 3 5 5 1 3,1 3 1 7 5 9 5 5,5 9 9 7 9 3", ImGuiKey_B},
     {Tool::ramp, "tool.ramp", "Ramp", "Drag in the direction that goes up.", "1 8 9 8 9 2 1 8", 0},
@@ -165,6 +166,7 @@ void Tools::choose(Tool tool) {
     grips_version_ = UINT64_MAX;
     last_path_ = 0;
     tool_ = tool;
+    if (tool == Tool::faces && !editor_.selection().empty()) editor_.select({}); // a frame around all of it would only be in the way
     if (tool == Tool::points && editor_.selection().empty()) editor_.report(Severity::info, "Click a brush or a curve to see its corners.");
 }
 
@@ -219,7 +221,7 @@ double Tools::snap(double v) const { return ImGui::GetIO().KeyCtrl && drag_ != D
 Vec3 Tools::snap(Vec3 v) const { return {snap(v.x), snap(v.y), snap(v.z)}; }
 
 void Tools::typed_input() {
-    if (drag_ == Drag::none || drag_ == Drag::box || drag_ == Drag::line) return;
+    if (drag_ == Drag::none || drag_ == Drag::box || drag_ == Drag::sweep || drag_ == Drag::line) return;
     if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && !typed_.empty()) typed_.pop_back();
     // Keys and not characters, because the system sends those only to text fields.
     for (int i = 0; i < 10; ++i) {
@@ -292,6 +294,27 @@ Vec3 Tools::arrow_place(const PaneInput& pane, const Aabb& box) const {
     return best;
 }
 
+std::optional<FaceRef> Tools::face_under(const PaneInput& pane) const {
+    for (const Hit& hit : editor_.visible_hits(pane.view.ray(pane.x, pane.y))) {
+        const SceneObject& object = editor_.scene().objects()[hit.object];
+        if (hit.side >= 0 && object.primitive && object.primitive->brush()) return FaceRef{object.id, hit.side};
+        if (object.primitive) return std::nullopt; // a curve is in front
+    }
+    return std::nullopt;
+}
+
+std::optional<Tools::FacePlace> Tools::place_of(const FaceRef& f) const {
+    const auto slot = editor_.scene().find(f.brush);
+    const Brush* brush = slot && editor_.scene().objects()[*slot].primitive ? editor_.scene().objects()[*slot].primitive->brush() : nullptr;
+    if (!brush || static_cast<std::size_t>(f.side) >= brush->faces.size()) return std::nullopt;
+    const BrushShape shape = build_shape(*brush);
+    const auto& side = shape.sides[static_cast<std::size_t>(f.side)];
+    if (side.size() < 3) return std::nullopt;
+    Aabb box;
+    for (const Vec3& p : side) box.add(p);
+    return FacePlace{box.center(), brush->faces[static_cast<std::size_t>(f.side)].plane().normal};
+}
+
 void Tools::make_handles(const PaneInput& pane) {
     handles_.clear();
     if (drag_ != Drag::none) return;
@@ -314,6 +337,14 @@ void Tools::make_handles(const PaneInput& pane) {
         }
         return;
     }
+    if (tool_ == Tool::faces && !editor_.faces().empty()) {
+        // The arrow stands on the side that was chosen last.
+        if (const auto place = place_of(editor_.faces().back())) {
+            const double size = pixel_size(pane.view, place->middle) * unit;
+            add(HandleKind::push, 0, true, place->middle + place->normal * (size * 0.4), place->middle + place->normal * (size * 4.5));
+        }
+        return;
+    }
     if (editor_.selection().empty() || (tool_ != Tool::select && tool_ != Tool::rotate)) return;
     const Aabb box = editor_.selection_bounds();
     if (box.empty()) return;
@@ -330,10 +361,17 @@ void Tools::make_handles(const PaneInput& pane) {
     const double arrow_unit = pixel_size(pane.view, start) * unit;
     for (int i = 0; i < 3; ++i) {
         if (hidden_axis(i)) continue;
-        double length = 5 * arrow_unit;
-        const double side = box.max[i] - start[i];
-        if (sized && std::abs(side - length) < 1.8 * arrow_unit) length = side + 1.8 * arrow_unit; // the dot of this side is there
-        add(HandleKind::arrow, i, true, start + axis_of(i) * (arrow_unit * 0.9), start + axis_of(i) * length);
+        // From further away the dot of this side would lie on the arrow. Then the arrow begins behind the dot.
+        const double side = box.max[i] - start[i], from = sized && side < 6.8 * arrow_unit ? std::max(side, 0.0) : 0;
+        // Two heads in the same place could not be told apart, so one arrow gets longer.
+        double to = from + arrow_unit * 5;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            ImVec2 end;
+            const bool covered = to_screen(pane.view, start + axis_of(i) * to, end) && std::any_of(handles_.begin(), handles_.end(), [&](const Handle& h) { return h.kind == HandleKind::arrow && std::hypot(h.end.x - end.x, h.end.y - end.y) < unit * 1.8f; });
+            if (!covered) break;
+            to += arrow_unit * 3;
+        }
+        add(HandleKind::arrow, i, true, start + axis_of(i) * (from + arrow_unit * 0.9), start + axis_of(i) * to);
         // On something small the dots would leave no place to grab it.
         Vec3 low = middle, high = middle;
         low[i] = box.min[i], high[i] = box.max[i];
@@ -345,9 +383,19 @@ void Tools::make_handles(const PaneInput& pane) {
             if (sized && roomy) add(HandleKind::dot, i, upper, at, at);
         }
     }
+    // Arrows are drawn over dots, because they also win under the mouse.
+    std::stable_partition(handles_.begin(), handles_.end(), [](const Handle& h) { return h.kind == HandleKind::dot; });
 }
 
 static float shortest_arrow() { return ImGui::GetFontSize() * 0.9f; }
+
+std::vector<Tools::ShownArrow> Tools::shown_arrows() const {
+    std::vector<ShownArrow> out;
+    for (const Handle& h : handles_) {
+        if (h.kind == HandleKind::arrow && std::hypot(h.end.x - h.at.x, h.end.y - h.at.y) >= shortest_arrow()) out.push_back({h.axis, h.at, h.end});
+    }
+    return out;
+}
 
 static double ring_radius(const View& view, Vec3 middle) { return pixel_size(view, middle) * ImGui::GetFontSize() * 7; }
 
@@ -370,7 +418,7 @@ const Tools::Handle* Tools::handle_under(const PaneInput& pane) const {
         double d = 1e9;
         if (h.kind == HandleKind::dot || h.kind == HandleKind::point) {
             d = std::hypot(mouse.x - h.at.x, mouse.y - h.at.y) - reach * 0.4;
-        } else if (h.kind == HandleKind::arrow) {
+        } else if (h.kind == HandleKind::arrow || h.kind == HandleKind::push) {
             const float x = h.end.x - h.at.x, y = h.end.y - h.at.y, size = std::hypot(x, y);
             if (size < shortest_arrow()) continue;
             // The head sticks out over the end of the line, and it is wider.
@@ -379,7 +427,8 @@ const Tools::Handle* Tools::handle_under(const PaneInput& pane) const {
             const double to_head = distance_to_line(mouse, h.end, end);
             d = distance_to_line(mouse, h.at, end);
             // Seen from in front, one arrow can lie along another. The nearest head wins.
-            if (d < reach * 1.2) d = std::min(d, reach * 0.8) * 0.5 + std::min(to_head / size, 1.0) * reach * 0.4;
+            // The dots of other sides can lie on it too. The arrow wins, unless the mouse is in the middle of a dot. Its head always wins.
+            if (d < reach * 1.6) d = std::min(d, reach * 0.8) * 0.3 + std::min(to_head / size, 1.0) * reach * 0.3 - (to_head < reach * 0.7 ? reach * 0.5 : 0);
         } else {
             const Vec3 middle = editor_.selection_bounds().center();
             const auto points = ring_points(middle, h.axis, ring_radius(pane.view, middle));
@@ -474,6 +523,7 @@ void Tools::begin(const PaneInput& pane) {
     copy_ = ImGui::GetIO().KeyShift;
     objects_ = editor_.selection();
     box_ = editor_.selection_bounds();
+    make_handles(pane); // another view may have made its own since the click
     const Handle* handle = handle_under(pane);
     const Ray ray = pane.view.ray(pane.x, pane.y);
     const auto grab_plane = [&](Vec3 at) {
@@ -557,6 +607,26 @@ void Tools::begin(const PaneInput& pane) {
         amount_ = along(ray, start_, axis_of(axis_)).value_or(0); // where it was grabbed
         now_ = start_ + axis_of(axis_) * amount_;
         drag_ = handle->kind == HandleKind::arrow ? Drag::axis : Drag::resize;
+        return;
+    }
+    if (tool_ == Tool::faces) {
+        if (handle && handle->kind == HandleKind::push) {
+            const auto place = place_of(editor_.faces().back());
+            if (!place) return;
+            pushed_ = editor_.faces();
+            objects_.clear();
+            for (const FaceRef& f : pushed_) {
+                if (std::find(objects_.begin(), objects_.end(), f.brush) == objects_.end()) objects_.push_back(f.brush);
+            }
+            start_ = place->middle;
+            push_normal_ = place->normal;
+            amount_ = along(ray, start_, push_normal_).value_or(0);
+            drag_ = Drag::push;
+            return;
+        }
+        if (!ImGui::GetIO().KeyCtrl) editor_.select_faces({});
+        if (const auto face = face_under(pane); face && std::find(editor_.faces().begin(), editor_.faces().end(), *face) == editor_.faces().end()) editor_.select_face(*face, true);
+        drag_ = Drag::sweep;
         return;
     }
     // On the selection: move it. Anywhere else: a frame.
@@ -692,6 +762,38 @@ void Tools::update(const PaneInput& pane) {
     switch (drag_) {
     case Drag::none: break;
     case Drag::box: break;
+    case Drag::sweep:
+        if (const auto face = face_under(pane); face && std::find(editor_.faces().begin(), editor_.faces().end(), *face) == editor_.faces().end()) editor_.select_face(*face, true);
+        break;
+    case Drag::push: {
+        const auto at = along(ray, start_, push_normal_);
+        if (!at) break;
+        // A straight side lands on the grid. A slanted one moves by whole steps.
+        const double raw = *at - amount_;
+        double by = snap(raw);
+        for (int i = 0; i < 3; ++i) {
+            if (std::abs(push_normal_[i]) > 0.9999) by = (snap(start_[i] + push_normal_[i] * raw) - start_[i]) * push_normal_[i];
+        }
+        if (std::abs(raw) < editor_.settings.grid_size / 2 && !ImGui::GetIO().KeyCtrl) by = 0;
+        if (!typed.empty()) by = typed[0];
+        offset_ = push_normal_ * by;
+        editor_.live("Push faces", [&](MapEdit& e) -> Status {
+            if (by == 0) return {};
+            for (const FaceRef& f : pushed_) {
+                if (auto s = e.change(std::span(&f.brush, 1), [&](Primitive& p) -> Status {
+                        auto* brush = std::get_if<Brush>(&p.data);
+                        if (!brush) return {};
+                        const std::size_t sides = brush->faces.size();
+                        if (auto moved = move_side(*brush, static_cast<std::size_t>(f.side), by, lock); !moved) return moved;
+                        // The numbers of the sides must stay, or others would be selected.
+                        if (brush->faces.size() != sides) return Error{ErrorCode::invalid_argument, "another side would disappear.", "", ""};
+                        return {};
+                    }); !s) return s;
+            }
+            return {};
+        });
+        break;
+    }
     case Drag::shape: {
         const auto at = pane.flat() ? ground(pane) : on_plane(pane, start_, {0, 0, 1});
         if (!at) break;
@@ -846,6 +948,13 @@ void Tools::finish(const PaneInput& pane) {
         editor_.finish_live();
         if (copy_) editor_.select(made_);
         break;
+    case Drag::sweep: break;
+    case Drag::push:
+        if (offset_ == Vec3{}) {
+            editor_.cancel_live();
+            break;
+        }
+        [[fallthrough]];
     case Drag::resize:
     case Drag::turn:
     case Drag::points:
@@ -877,6 +986,21 @@ void Tools::click(const PaneInput& pane) {
         }
         return std::nullopt;
     };
+    if (tool_ == Tool::faces) {
+        make_handles(pane);
+        if (handle_under(pane)) return;
+        const auto face = face_under(pane);
+        if (!face) {
+            if (!io.KeyCtrl) editor_.select_faces({});
+        } else if (ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) == 0 && io.MouseClickedLastCount[ImGuiMouseButton_Left] == 2) {
+            select_whole(*face, io.KeyCtrl);
+        } else if (io.KeyCtrl) {
+            editor_.select_face(*face, true);
+        } else {
+            editor_.select_faces({*face});
+        }
+        return;
+    }
     if (tool_ == Tool::paint) {
         const auto hits = editor_.visible_hits(ray);
         const auto hit = std::find_if(hits.begin(), hits.end(), [&](const Hit& h) { return editor_.scene().objects()[h.object].primitive != nullptr; });
@@ -931,6 +1055,11 @@ void Tools::click(const PaneInput& pane) {
         chosen_grips_.clear();
     }
     if (tool_ == Tool::cut) line_ready_ = false;
+    // A press on an arrow that did not move far enough for a drag must not lose the selection.
+    if (tool_ == Tool::select || tool_ == Tool::rotate) {
+        make_handles(pane);
+        if (const Handle* handle = handle_under(pane); handle && handle->kind != HandleKind::dot) return;
+    }
     if (io.KeyShift) {
         if (const auto face = surface()) editor_.select_face(*face, io.KeyCtrl);
         return;
@@ -1093,16 +1222,30 @@ void Tools::add_entity(const PaneInput& pane) {
     const bool faces = entity_.starts_with("team_CTF_") || entity_.starts_with("info_player");
     const double angle = faces ? std::round(view_yaw / 45) * 45 : 0;
     ObjectId made = 0;
+    bool extra = false;
     if (editor_.edit(("Place " + entity_).c_str(), [&](MapEdit& e) -> Status {
             const auto entity = add_point_entity(e, *editor_.catalogue, entity_, *at, angle < 0 ? angle + 360 : angle);
             if (!entity) return entity.error();
             made = *entity;
+            // The game stops without these two, so the first spawn point brings them along.
+            if (entity_.starts_with("team_CTF_")) {
+                const auto& all = editor_.document().content().entities;
+                if (std::none_of(all.begin(), all.end(), [](const Entity& x) { return iequals(x.classname(), "team_WOLF_objective"); })) {
+                    if (auto s = apply_fix(e, made, Fix::add_spawn_area); !s) return s;
+                    extra = true;
+                }
+                if (!has_view(editor_.document().content())) {
+                    if (auto s = apply_fix(e, made, Fix::add_view); !s) return s;
+                    extra = true;
+                }
+            }
             if (!entity_key_.empty()) {
                 if (auto s = e.set_key(made, entity_key_, entity_value_); !s) return s;
             }
             return editor_.active_layer > 0 ? e.set_layer(std::span(&made, 1), editor_.active_layer) : Status();
         })) {
         editor_.select({made});
+        if (extra) editor_.report(Severity::info, "The spawn area and the view for spectators, which the game needs, came with it.");
         done_with_tool();
     }
 }
@@ -1229,21 +1372,54 @@ void Tools::draw_measure(const PaneInput& pane, ImDrawList* list) const {
     label(list, mouse, text, ImGui::GetColorU32(error_.empty() ? colors::text : colors::warning));
 }
 
+void Tools::select_whole(const FaceRef& face, bool add) {
+    std::vector<FaceRef> all = add ? editor_.faces() : std::vector<FaceRef>();
+    const auto at = editor_.document().locate(face.brush);
+    if (!at.found() || !at.is_primitive()) return;
+    const Brush* brush = editor_.document().content().entities[at.entity].primitives[at.primitive]->brush();
+    if (!brush) return;
+    for (std::size_t i = 0; i < brush->faces.size(); ++i) {
+        const FaceRef one{face.brush, static_cast<int>(i)};
+        if (one != face && std::find(all.begin(), all.end(), one) == all.end()) all.push_back(one);
+    }
+    std::erase(all, face);
+    all.push_back(face); // the arrow stays on the side that was clicked
+    editor_.select_faces(std::move(all));
+}
+
+void Tools::draw_face(const PaneInput& pane, ImDrawList* list, const FaceRef& f, ImU32 line, ImU32 fill) const {
+    const auto slot = editor_.scene().find(f.brush);
+    const Brush* brush = slot && editor_.scene().objects()[*slot].primitive ? editor_.scene().objects()[*slot].primitive->brush() : nullptr;
+    if (!brush) return;
+    const BrushShape shape = build_shape(*brush);
+    if (static_cast<std::size_t>(f.side) >= shape.sides.size()) return;
+    const auto& side = shape.sides[static_cast<std::size_t>(f.side)];
+    if (fill != 0) {
+        // Only when all corners are in front of the camera.
+        list->PathClear();
+        ImVec2 p;
+        for (const Vec3& corner : side) {
+            if (to_screen(pane.view, corner, p)) list->PathLineTo({pane.corner.x + p.x, pane.corner.y + p.y});
+        }
+        if (list->_Path.Size == static_cast<int>(side.size())) list->PathFillConvex(fill);
+        else list->PathClear();
+    }
+    for (std::size_t i = 0; i < side.size(); ++i) draw_line(pane, list, side[i], side[(i + 1) % side.size()], line, 2.5f);
+}
+
 void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     draw_links(pane, list);
     const ImVec2 corner = pane.corner;
     const float unit = ImGui::GetFontSize();
     const ImU32 orange = ImGui::GetColorU32(colors::selected);
     // The selected sides.
-    for (const FaceRef& f : editor_.faces()) {
-        const auto slot = editor_.scene().find(f.brush);
-        const Brush* brush = slot && editor_.scene().objects()[*slot].primitive ? editor_.scene().objects()[*slot].primitive->brush() : nullptr;
-        if (!brush || editor_.faces().size() > 500) continue;
-        const BrushShape shape = build_shape(*brush);
-        if (static_cast<std::size_t>(f.side) >= shape.sides.size()) continue;
-        const auto& side = shape.sides[static_cast<std::size_t>(f.side)];
-        for (std::size_t i = 0; i < side.size(); ++i) draw_line(pane, list, side[i], side[(i + 1) % side.size()], orange, 2.5f);
+    if (editor_.faces().size() <= 500) {
+        for (const FaceRef& f : editor_.faces()) draw_face(pane, list, f, orange, tool_ == Tool::faces ? IM_COL32(255, 165, 50, 45) : 0);
     }
+    if (tool_ == Tool::faces && pane.hovered && !pressed_) {
+        if (const auto face = face_under(pane)) draw_face(pane, list, *face, IM_COL32(255, 255, 255, 190), IM_COL32(255, 255, 255, 25));
+    }
+    if (drag_ == Drag::push && pane.number == pane_) draw_line(pane, list, start_, start_ + offset_, orange, 3);
     if (drag_ != Drag::none && pane.number == pane_) {
         if (drag_ == Drag::box) {
             const ImVec2 a{corner.x + static_cast<float>(press_x_), corner.y + static_cast<float>(press_y_)}, b{corner.x + static_cast<float>(pane.x), corner.y + static_cast<float>(pane.y)};
@@ -1318,13 +1494,13 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     const auto at_screen = [&](ImVec2 p) { return ImVec2{corner.x + p.x, corner.y + p.y}; };
     for (const Handle& h : handles_) {
         const bool on = &h == hot;
-        const ImU32 color = on ? orange : ImGui::GetColorU32(axis_colors[h.axis]);
+        const ImU32 color = on || h.kind == HandleKind::push ? orange : ImGui::GetColorU32(axis_colors[h.axis]);
         const ImVec2 a = at_screen(h.at), b = at_screen(h.end);
         if (h.kind == HandleKind::dot) {
             const float r = unit * (on ? 0.42f : 0.32f);
             list->AddRectFilled({a.x - r, a.y - r}, {a.x + r, a.y + r}, IM_COL32(20, 22, 26, 255), 2);
             list->AddRectFilled({a.x - r + 1.5f, a.y - r + 1.5f}, {a.x + r - 1.5f, a.y + r - 1.5f}, on ? orange : IM_COL32(240, 240, 240, 255), 2);
-        } else if (h.kind == HandleKind::arrow) {
+        } else if (h.kind == HandleKind::arrow || h.kind == HandleKind::push) {
             const float x = b.x - a.x, y = b.y - a.y, size = std::hypot(x, y);
             if (size < shortest_arrow()) continue; // it points at the viewer
             const float s = unit * 0.55f, dx = x / size * s, dy = y / size * s;
@@ -1345,6 +1521,8 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     if (pane.number == pane_ && drag_ != Drag::none) {
         if (drag_ == Drag::shape) draw_box(pane, list, box_, IM_COL32(255, 255, 255, 110), 1);
         draw_measure(pane, list);
+    } else if (hot && hot->kind == HandleKind::push) {
+        label(list, {corner.x + static_cast<float>(pane.x) + unit * 1.3f, corner.y + static_cast<float>(pane.y) + unit}, editor_.faces().size() > 1 ? "Drag to push all selected faces" : "Drag to push this face", ImGui::GetColorU32(ImGuiCol_Text));
     } else if (hot && (hot->kind == HandleKind::dot || hot->kind == HandleKind::arrow)) {
         const Aabb box = editor_.selection_bounds();
         const std::string text = hot->kind == HandleKind::dot ? "Drag to resize, " + std::string(axis_names[hot->axis]) + " is " + text_of(box.size()[hot->axis]) : std::string("Drag to move along ") + axis_names[hot->axis];
@@ -1354,12 +1532,13 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
 
 std::string Tools::hint(const PaneInput& pane) const {
     const char* camera = pane.flat() ? "" : "   |   Hold the right button and W A S D to fly";
-    if (drag_ != Drag::none && drag_ != Drag::box && drag_ != Drag::line) return "Type a number for an exact value, hold Ctrl to leave the grid, Escape cancels";
+    if (drag_ != Drag::none && drag_ != Drag::box && drag_ != Drag::sweep && drag_ != Drag::line) return "Type a number for an exact value, hold Ctrl to leave the grid, Escape cancels";
     std::string text;
     switch (tool_) {
     case Tool::select:
         text = editor_.selection().empty() ? "Click selects. Choose Room or Block on the left to build. Shift+click selects one side" : editor_.has_brushes() ? "Drag it to move, arrows for one direction, dots to resize. Shift+drag copies, Delete removes, click again goes deeper" : "Drag it to move, arrows for one direction. Shift+drag copies, Delete removes";
         break;
+    case Tool::faces: text = editor_.faces().empty() ? "Click a face. Drag across several to take them all" : "Ctrl+click adds one, double click takes the whole block. The arrow pushes. Double-click a texture in Assets to use it"; break;
     case Tool::rotate: text = "Drag a ring to turn. Ctrl turns freely"; break;
     case Tool::points: text = "Click a point, Ctrl+click adds, a frame takes many. Then drag them"; break;
     case Tool::cut: text = line_ready_ ? "Enter keeps both parts. The buttons above keep only one" : "Draw a line across the brush that you want to cut"; break;
@@ -1435,6 +1614,29 @@ void Tools::draw_options() {
         if (ImGui::Button("Delete")) editor_.delete_selection();
         ImGui::EndDisabled();
         if (tool_ == Tool::rotate) number("Steps of", turn_step_, 1, 90, "Degrees. Hold Ctrl to turn freely.");
+        ImGui::SameLine(0, unit);
+        save |= ImGui::Checkbox("Textures move along", &s.texture_lock);
+        break;
+    }
+    case Tool::faces: {
+        const auto& faces = editor_.faces();
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled(faces.empty() ? "None" : faces.size() == 1 ? "1 face" : "%zu faces", faces.size());
+        ImGui::SameLine(0, unit);
+        ImGui::BeginDisabled(faces.empty());
+        if (ImGui::Button("Whole block")) {
+            const std::vector<FaceRef> before = faces;
+            for (const FaceRef& f : before) select_whole(f, true);
+        }
+        tooltip("All faces of the block. A double click does the same.");
+        ImGui::SameLine();
+        if (ImGui::Button("Same texture")) editor_.select_same_texture();
+        tooltip("All faces in the map that have this texture.");
+        ImGui::SameLine(0, unit);
+        if (ImGui::Button("Give texture")) editor_.apply_texture(s.texture);
+        ImGui::EndDisabled();
+        texture("Texture", s.texture);
         ImGui::SameLine(0, unit);
         save |= ImGui::Checkbox("Textures move along", &s.texture_lock);
         break;
@@ -1522,7 +1724,7 @@ void Tools::draw_options() {
         tooltip("Moves a dot along every path. Each part takes the same time here. The script sets the real speed.");
         break;
     }
-    if (tool_ != Tool::select && tool_ != Tool::rotate && tool_ != Tool::points && tool_ != Tool::paint && tool_ != Tool::path) {
+    if (tool_ != Tool::select && tool_ != Tool::rotate && tool_ != Tool::points && tool_ != Tool::faces && tool_ != Tool::paint && tool_ != Tool::path) {
         ImGui::SameLine(0, unit);
         ImGui::Checkbox("Make several", &several_);
         tooltip("Keeps this tool after each use. Holding Shift does the same.");

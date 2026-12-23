@@ -138,6 +138,10 @@ Result<std::vector<ObjectId>> add_ready_room(MapDocument& document, MapEdit& edi
         if (auto s = edit.set_key(*e, "description", text); !s) return s.error();
         if (auto s = edit.set_key(*e, "spawnflags", flag); !s) return s.error();
     }
+    // Where spectators are, and what everybody sees at the end. See has_view in check.cpp.
+    const auto view = add("info_player_intermission", {-352, -224, 152}, 32);
+    if (!view) return view.error();
+    if (auto s = edit.set_key(*view, "spawnflags", "3"); !s) return s.error();
     for (const double x : {-192.0, 192.0}) {
         if (auto e = add("light", {x, 0, 152}, 0); !e) return e.error();
         else if (auto s = edit.set_key(*e, "light", "400"); !s) return s.error();

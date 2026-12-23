@@ -355,6 +355,7 @@ void Workbench::draw_tools() {
     const auto place = [&](const char* id, const char* text, const char* icon, std::string_view classname) { button(id, text, icon, views_.tools().tool() == Tool::entity && views_.tools().entity() == classname); };
     tool(Tool::select, "Select");
     tool(Tool::rotate, "Rotate");
+    tool(Tool::faces, "Faces");
     heading("Build");
     tool(Tool::room, "Room");
     tool(Tool::block, "Block");
@@ -552,7 +553,7 @@ void Workbench::draw_problems() {
             ImGui::PushID(number);
             if (ImGui::SmallButton("Fix")) editor_.fix(p);
             ImGui::PopID();
-            tooltip(p.fix == Fix::add_spawn_area ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
+            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
             ImGui::SameLine();
         }
         line(number++, p.severity, p.text, p.object);

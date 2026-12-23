@@ -10,7 +10,7 @@
 
 namespace spline {
 
-enum class Tool { select, rotate, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path };
 
 struct ToolInfo {
     Tool tool;
@@ -60,6 +60,9 @@ public:
     void draw(const PaneInput& pane, ImDrawList* list);
     std::string hint(const PaneInput& pane) const;
     bool dragging() const { return drag_ != Drag::none; }
+    // The arrows as they were drawn last, in pixels of their view. For tests.
+    struct ShownArrow { int axis; ImVec2 from, to; };
+    std::vector<ShownArrow> shown_arrows() const;
 
     // For the pickers in the options.
     std::function<void(const std::string& name, float side)> draw_texture;
@@ -67,8 +70,8 @@ public:
     double view_yaw = 0; // new spawn points look the same way as the camera
 
 private:
-    enum class Drag { none, box, plane, axis, resize, turn, shape, opening, line, points };
-    enum class HandleKind { arrow, dot, ring, point };
+    enum class Drag { none, sweep, push, box, plane, axis, resize, turn, shape, opening, line, points };
+    enum class HandleKind { arrow, push, dot, ring, point };
     struct Handle {
         HandleKind kind;
         int axis = 0;
@@ -84,6 +87,13 @@ private:
 
     // Where the arrows start: the middle of the selection, or a place in it that can be seen.
     Vec3 arrow_place(const PaneInput& pane, const Aabb& box) const;
+    void select_whole(const FaceRef& face, bool add); // all sides of its brush
+    std::optional<FaceRef> face_under(const PaneInput& pane) const;
+    void draw_face(const PaneInput& pane, ImDrawList* list, const FaceRef& face, ImU32 line, ImU32 fill) const;
+    struct FacePlace {
+        Vec3 middle, normal;
+    };
+    std::optional<FacePlace> place_of(const FaceRef& face) const;
     void make_handles(const PaneInput& pane);
     const Handle* handle_under(const PaneInput& pane) const;
     void begin(const PaneInput& pane);
@@ -132,6 +142,8 @@ private:
     Aabb box_;                  // of the selection when the drag began
     std::vector<ObjectId> objects_; // that the drag changes
     std::vector<ObjectId> made_;
+    std::vector<FaceRef> pushed_; // the sides that the drag moves
+    Vec3 push_normal_;
     double amount_ = 0;         // of the drag: units or degrees
     Vec3 offset_, start_anchor_;
     std::string typed_, error_;

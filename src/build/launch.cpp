@@ -1,5 +1,7 @@
 #include "build/launch.h"
 
+#include "map/check.h"
+
 #include "build/compile.h"
 #include "core/file_io.h"
 #include "core/platform.h"
@@ -203,6 +205,15 @@ std::vector<std::string> make_playable(MapContent& map, Vec3 eye, double yaw) {
         map.entities.push_back(point_entity(map, "team_WOLF_objective", {{"origin", *spot}, {"description", "Start"}}));
         map.renumber = true;
         notes.push_back("The map has no spawn area, which the game needs. One was added to the test copy. Problems has a button that adds it to your map.");
+    }
+    if (!has_view(map)) {
+        Vec3 at;
+        std::sscanf(spot->c_str(), "%lf %lf %lf", &at.x, &at.y, &at.z);
+        char origin[96];
+        std::snprintf(origin, sizeof origin, "%.6g %.6g %.6g", at.x, at.y, at.z + 40);
+        map.entities.push_back(point_entity(map, "info_player_intermission", {{"origin", origin}, {"spawnflags", "3"}}));
+        map.renumber = true;
+        notes.push_back("The map has no view for spectators, which the game needs. One was added to the test copy. Problems has a button that adds it to your map.");
     }
     return notes;
 }
