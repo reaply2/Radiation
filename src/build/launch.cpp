@@ -1,5 +1,7 @@
 #include "build/launch.h"
 
+#include "script/script.h"
+
 #include "map/check.h"
 
 #include "build/compile.h"
@@ -66,7 +68,7 @@ fs::path output_folder(const GameProfile& profile, const fs::path& own_folder) {
     return own_folder;
 }
 
-Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::string& name, const fs::path& source_map, const GameProfile& profile, const fs::path& output) {
+Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::string& name, const fs::path& source_map, const GameProfile& profile, const fs::path& output, const std::string* script) {
     const fs::path maps = output / "etmain" / "maps", work = bsp.parent_path();
     std::error_code ec;
     fs::create_directories(maps, ec);
@@ -86,8 +88,15 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
     if (!source_map.empty()) {
         for (const char* ending : {".script", "_lms.script", ".objdata", "_lms.objdata", ".stats"}) {
             const fs::path from = source_map.parent_path() / (path_to_utf8(source_map.stem()) + ending);
-            if (!fs::is_regular_file(from, ec)) continue;
+            if (!fs::is_regular_file(from, ec) || (script && std::string_view(ending) == ".script")) continue;
             if (auto status = copy_changed(from, maps / (name + ending), 5); !status) return status.error();
+        }
+    }
+    if (script) {
+        const fs::path to = maps / (name + ".script");
+        const auto old = read_file(to, max_script_size);
+        if (!old || *old != *script) {
+            if (auto status = save_file(to, *script, {.backups = 5}); !status) return status.error();
         }
     }
     std::vector<std::string> warnings;

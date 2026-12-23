@@ -47,6 +47,30 @@ public:
     }
     Status open(const fs::path&) override { return Error{ErrorCode::conflict, "there are unsaved changes.", "", ""}; }
     bool busy() const override { return false; }
+    ScriptState script() const override {
+        ScriptState s;
+        s.catalogue = catalogue;
+        s.graph = script_.graph();
+        s.stamp = script_stamp_;
+        s.state = script_.history().state();
+        s.modified = script_.history().modified();
+        return s;
+    }
+    Status edit_script(const std::string& label, Graph graph) override {
+        return script_.edit(label, [&](Graph& g) -> Status {
+            g = std::move(graph);
+            return {};
+        });
+    }
+    void script_saved(const FileStamp& stamp, std::uint64_t state, std::uint64_t) override {
+        script_stamp_ = stamp;
+        script_.history().mark_saved(state);
+    }
+    UndoStack& history(bool script) override { return script ? script_.history() : map_.history(); }
+    void step(bool undo, bool script) override {
+        if (script) undo ? script_.undo() : script_.redo();
+        else static_cast<void>(undo ? map_.history().undo() : map_.history().redo());
+    }
     json state() const override { return {{"selection", json::array()}}; }
     json actions() const override { return json::array({{{"id", "edit.undo"}, {"name", "Undo"}, {"enabled", true}}}); }
     Status invoke(const std::string& id) override {
@@ -66,12 +90,14 @@ public:
     bool may_launch() const override { return launch; }
 
     int changes = 0;
+    std::shared_ptr<const ScriptCatalogue> catalogue;
     bool launch = false;
 
 private:
     MapDocument map_;
     fs::path path_;
-    std::optional<FileStamp> stamp_;
+    std::optional<FileStamp> stamp_, script_stamp_;
+    GraphDocument script_;
     std::uint64_t version_ = 1;
 };
 
@@ -326,7 +352,66 @@ const std::vector<Entry>& entries() {
              check(result["ok"] == true, "the file did not survive");
              check(result["stats"]["unknown_blocks"] == 1, "the unknown block was not kept");
          }},
+        {{"list_script_nodes", {"list_script_nodes"}},
+         [](Bench& b) {
+             const json found = b.call("list_script_nodes", {{"query", "wait"}, {"kind", "action"}});
+             check(found["total"].get<int>() >= 1 && found["nodes"][0]["name"] == "wait" && !found["nodes"][0]["settings"].empty(), "waiting is not found");
+             const auto total = [&](const char* game) { return b.call("list_script_nodes", {{"game", game}, {"limit", 1}})["total"].get<int>(); };
+             check(total("etlegacy") > 100 && total("et260b") > 100 && total("etlegacy") != total("et260b"), "the lists of the two games are wrong");
+             const json flow = b.call("list_script_nodes", {{"kind", "flow"}, {"query", "branch"}})["nodes"];
+             check(!flow.empty() && flow[0]["out_pins"].size() == 2, "the flow nodes have no pins");
+         }},
+        {{"scripts", {"import_script", "compile_graph", "validate_script", "simulate_event"}},
+         [](Bench& b) {
+             const std::string script = "// my gate\ngame_manager\n{\n\tspawn\n\t{\n\t\tglobalaccum 1 set 0 // none yet\n\t}\n}\n\ngate\n{\n\ttrigger open\n\t{\n\t\twait 1000\n\t\taccum 0 inc 1\n\t}\n}\n";
+             Bench::good(save_file(b.folder() / "project" / "maps" / "gate.script", script));
+             const json read = b.call("import_script", {{"path", "maps/gate.script"}});
+             check(read["unchanged_when_saved"] == true && read["errors"] == 0 && read["script_names"] == json::array({"game_manager", "gate"}), "the script was not read right");
+             check(b.call("compile_graph", {{"graph", read["graph"]}})["script"] == script, "the graph does not give the same script");
+             check(b.call("roundtrip_file", {{"path", "maps/gate.script"}})["ok"] == true, "the script file did not survive");
+
+             const json run = b.call("simulate_event", {{"path", "maps/gate.script"}, {"seconds", 5}, {"events", {{{"script_name", "gate"}, {"event", "trigger"}, {"param", "open"}, {"time", 1}}}}});
+             check(run["numbers"]["gate"][0] == 1 && run["stopped_by_error"] == false, "the test run did not count");
+             check(std::any_of(run["steps"].begin(), run["steps"].end(), [](const json& s) { return s["kind"] == "waiting" && s["line"] == 14; }), "the test run did not wait in line 14");
+             b.failure("simulate_event", {{"path", "maps/gate.script"}, {"events", {{{"script_name", "nobody"}, {"event", "death"}}}}});
+
+             // A new graph, with a flow node and a named number.
+             json graph{{"nodes", {{{"id", 1}, {"kind", "event"}, {"name", "trigger"}, {"block", "gate"}, {"args", {"try"}}},
+                                   {{"id", 2}, {"kind", "flow"}, {"name", "branch"}, {"args", {"$opened", "==", "0"}}},
+                                   {{"id", 3}, {"kind", "action"}, {"name", "wm_announce"}, {"args", {"The gate opens!"}}}}},
+                        {"wires", {{1, 0, 2, 0}, {2, 0, 3, 0}}},
+                        {"variables", {{{"name", "opened"}, {"owner", "gate"}}}}};
+             const json made = b.call("compile_graph", {{"graph", graph}, {"save_as", "maps/new.script"}});
+             check(made["errors"] == 0 && made["script"].get<std::string>().find("wm_announce \"The gate opens!\"") != std::string::npos && made["numbers"].size() == 1, "the new graph is wrong: " + made.dump());
+             check(fs::exists(b.folder() / "project" / "maps" / "new.script.graph"), "the graph was not saved");
+             check(b.call("import_script", {{"path", "maps/new.script"}})["graph"]["variables"].size() == 1, "the saved graph lost its number");
+             b.failure("compile_graph", {{"text", script}, {"save_as", "maps/new.script"}});
+             b.failure("compile_graph", {{"graph", graph}, {"save_as", "../new.script"}});
+             graph["wires"].push_back({1, 0, 3, 0});
+             b.failure("compile_graph", {{"graph", graph}});
+
+             const json bad = b.call("validate_script", {{"text", "gate\n{\n\tspawn\n\t{\n\t\tnot_an_action 1\n\t}\n}\n"}});
+             check(bad["loads"] == false && bad["problems"][0]["line"] == 5, "the unknown action was not found");
+             b.failure("compile_graph", {{"text", "gate\n{\n\tspawn\n\t{\n\t\tnot_an_action 1\n\t}\n}\n"}, {"save_as", "maps/bad.script"}});
+             check(!fs::exists(b.folder() / "project" / "maps" / "bad.script"), "a script with mistakes was saved");
+
+             FakeEditor editor;
+             auto catalogue = ScriptCatalogue::load(b.config().program_folder / "data" / "catalogue");
+             if (!catalogue) throw std::runtime_error(catalogue.error().text());
+             editor.catalogue = std::make_shared<const ScriptCatalogue>(std::move(*catalogue));
+             b.failure("compile_graph", {{"text", script}, {"in_editor", true}});
+             b.attach(&editor);
+             check(b.call("compile_graph", {{"document_id", "editor"}, {"text", script}, {"in_editor", true}})["changed_editor"] == true, "the editor did not take the script");
+             check(b.call("import_script", {{"document_id", "editor"}})["script_names"].size() == 2, "the script of the editor cannot be read");
+             b.call("undo", {{"document_id", "editor"}, {"script", true}});
+             check(b.call("import_script", {{"document_id", "editor"}})["node_count"] == 0, "undo did not take the script back");
+             b.call("redo", {{"document_id", "editor"}, {"script", true}});
+             check(!b.call("save_map", {{"document_id", "editor"}, {"path", "maps/both.map"}}).contains("script_problem"), "the script was not saved");
+             const auto saved = read_file(b.folder() / "project" / "maps" / "both.script", 100000);
+             check(saved && *saved == script, "the script was not saved with its map");
+         }},
         {{"compile_map", {"compile_map"}},
+
          [](Bench& b) {
              if (find_compiler(b.config().profiles[0], b.config().program_folder).empty()) throw Skip{"q3map2 is not beside this program"};
              const std::string id = b.call("create_map")["document_id"];

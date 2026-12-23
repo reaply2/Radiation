@@ -97,7 +97,7 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
     r->map = open;
     r->from_scratch = from_scratch;
     const LaunchOptions options = editor_.settings.play;
-    job_ = editor_.jobs.submit("Compile map", [this, r, mode, eye, yaw, options, source = editor_.path(), home = output(), shared = shared_, &back = editor_.jobs](Job& own) {
+    job_ = editor_.jobs.submit("Compile map", [this, r, mode, eye, yaw, options, source = editor_.path(), home = output(), shared = shared_, graph = editor_.script.graph(), scripts = editor_.script.catalogue, &back = editor_.jobs](Job& own) {
         const auto print = [&](std::string_view text) {
             bool tell = false;
             {
@@ -123,7 +123,12 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
             out->result = std::make_shared<CompileResult>(std::move(*compiled));
             if (!out->result->bsp.empty()) {
                 own.report(1, "Copying the map to the game");
-                auto installed = install_map(out->result->bsp, r->name, source, r->profile, home);
+                // As it is in the editor now, also when it is not saved. A map without
+                // a file is always "untitled", and must not find the script of another one.
+                const std::string script = compile_graph(graph, *scripts, r->profile.kind).text;
+                std::error_code ec;
+                const bool own_script = !script.empty() || (source.empty() && std::filesystem::exists(home / "etmain" / "maps" / (r->name + ".script"), ec));
+                auto installed = install_map(out->result->bsp, r->name, source, r->profile, home, own_script ? &script : nullptr);
                 if (!installed) out->error = installed.error();
                 else out->warnings.insert(out->warnings.end(), installed->begin(), installed->end());
                 if (!out->error && mode != Mode::compile) {

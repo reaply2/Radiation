@@ -48,7 +48,7 @@ Result<json> get_status(Workspace& ws, const json&) {
         if (auto s = editor->on_main([&] {
                 const UndoStack& history = editor->document().history();
                 state = editor->state();
-                state.update({{"document_id", editor_document}, {"path", path_to_utf8(editor->path())}, {"modified", history.modified()}, {"undo_steps", history.position()}, {"may_launch_game", editor->may_launch()}});
+                state.update({{"document_id", editor_document}, {"path", path_to_utf8(editor->path())}, {"modified", history.modified() || editor->script().modified}, {"undo_steps", history.position()}, {"script_undo_steps", editor->history(true).position()}, {"may_launch_game", editor->may_launch()}});
             });
             !s) return s.error();
         out["editor"] = state;
@@ -187,7 +187,6 @@ Result<json> compare_benchmarks(Workspace& ws, const json& args) {
 
 const std::vector<PlannedTool>& planned_tools() {
     static const std::vector<PlannedTool> list{
-        {"list_script_nodes", 5}, {"import_script", 5}, {"compile_graph", 5}, {"validate_script", 5}, {"simulate_event", 5},
         {"load_waypoints", 6}, {"generate_waypoints", 6}, {"validate_waypoints", 6}, {"find_route", 6}};
     return list;
 }

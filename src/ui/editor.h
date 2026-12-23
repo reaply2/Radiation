@@ -9,6 +9,8 @@
 #include "map/io.h"
 #include "map/scene.h"
 #include "render/materials.h"
+#include "script/templates.h"
+#include "ui/script_session.h"
 #include "ui/settings.h"
 #include "vfs/map_sets.h"
 #include "vfs/watch.h"
@@ -21,6 +23,8 @@
 #include <unordered_set>
 
 namespace spline {
+
+constexpr const char* objective_step = "Objective: "; // begins the undo steps that change the map and the script
 
 enum class AssetKind { texture, shader, model, sound };
 struct AssetItem {
@@ -77,7 +81,9 @@ public:
     const Scene& scene() const { return scene_; }
     const std::filesystem::path& path() const { return path_; }
     std::string title() const;
-    bool modified() const { return document_->history().modified(); }
+    bool modified() const { return document_->history().modified() || script.modified(); } // the map or its script
+    ScriptSession script{*this};
+    void script_changed(); // for the copies after a crash
     bool loading() const { return load_job_ != nullptr; }
     bool saving() const { return save_job_ != nullptr; }
     const std::optional<FileStamp>& stamp() const { return stamp_; }
@@ -104,8 +110,11 @@ public:
     void cancel_live();
     bool live_active() const { return live_ != nullptr; }
     const std::string& live_error() const { return live_error_; }
+    // One step that changed the map and the script together goes back in both.
     void undo();
     void redo();
+    void undo_script();
+    void redo_script();
     void go_to_step(std::size_t position); // in the undo history
     std::function<void(const Scene::Changes&)> on_scene; // after every change of the scene
 
@@ -133,6 +142,9 @@ public:
     std::vector<Hit> visible_hits(const Ray& ray) const;
     std::vector<ObjectId> touching(const Aabb& box) const; // brushes and patches
     std::function<void(ObjectId)> on_show; // look at this object
+
+    // A ready-made objective: things in the map and nodes in the script.
+    bool add_objective(const TemplateOptions& options);
 
     // ---- Changes to the selection, each one undo step
     void delete_selection();
@@ -206,7 +218,7 @@ public:
 
     // Call once per frame. Starts checks that became due.
     void update();
-    bool busy() const { return mounting() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr; }
+    bool busy() const { return mounting() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr || script.checking(); }
 
     // ---- Copies for after a crash, in the data folder
     struct Recovered {
@@ -221,6 +233,8 @@ public:
     std::string activity() const; // what the running job does, for the status bar
 
 private:
+    bool joined(bool redo) const;
+    int objectives_ = 0;
     void use_document(std::unique_ptr<MapDocument> document, Scene scene, std::filesystem::path path, std::optional<FileStamp> stamp);
     void sync();
     void scene_changed(const Scene::Changes& changes);
@@ -238,6 +252,7 @@ private:
     std::filesystem::path path_;
     std::optional<FileStamp> stamp_;
     std::vector<ObjectId> selection_;
+    std::uint64_t autosaved_script_ = 0;
     // Made when somebody asks, because a selection can hold the whole map.
     mutable std::unordered_set<ObjectId> selected_;
     mutable Aabb selected_box_;

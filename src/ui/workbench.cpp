@@ -24,7 +24,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor) {
     add_actions();
     if (editor_.settings.key_preset == "NetRadiant") actions_.use_preset(netradiant_keys());
     // The layout of an older version has no place for the tools.
@@ -50,6 +50,8 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
     };
     actions_.set_changed_keys(editor_.settings.shortcuts);
     views_.leak_line = [this]() -> const std::vector<Vec3>& { return play_.leak_line(); };
+    script_.on_open = [this] { show_script(); };
+    script_.on_pick = [this] { focus_map_ = true; };
     editor_.on_show = [this](ObjectId id) { views_.show(id); };
     editor_.on_conflict = [this](fs::path path, std::function<void()> then) {
         conflict_path_ = std::move(path);
@@ -172,6 +174,15 @@ void Workbench::add_actions() {
     panel("window.assets", "Assets", &show_assets_);
     panel("window.problems", "Problems", &show_problems_);
     panel("window.compile", "Compile", &show_compile_);
+    actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
+    actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
+    actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
+    // While the Script window has the focus, these work on its nodes.
+    for (const char* id : {"edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select_all", "edit.deselect", "view.frame", "view.frame_all"}) {
+        Action* action = actions_.find(id);
+        action->run = [this, id, old = action->run] { script_.focused() ? static_cast<void>(script_.command(id, false)) : old(); };
+        action->enabled = [this, id, old = action->enabled] { return script_.focused() ? script_.command(id, true) : !old || old(); };
+    }
     panel("window.messages", "Messages", &show_messages_);
     actions_.add({"window.reset", "Reset layout", "Puts all panels back where they were at the first start.", 0, 0, [this] { reset_layout_ = true; }, {}, {}});
     actions_.add({"help.about", "About SplineEditor", "", 0, 0, [this] { show_about_ = true; }, {}, {}});
@@ -221,7 +232,7 @@ void Workbench::draw_menus() {
             if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
             actions_.menu_item(t.id);
         }
-        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound"});
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "script.objective"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
@@ -239,7 +250,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        items({"window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
+        items({"window.script", "", "window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -380,6 +391,8 @@ void Workbench::draw_tools() {
     place("place.model", "Model", "5 1 9 3 9 7 5 9 1 7 1 3 5 1,1 3 5 5 9 3,5 5 5 9", "misc_model");
     place("place.sound", "Sound", "1 4 3 4 6 1 6 9 3 6 1 6 1 4,7 3 8 5 7 7,8 2 9 5 8 8", "target_speaker");
     tool(Tool::path, "Path");
+    if (ImGui::Button("Objective...", {room, 0})) actions_.run("script.objective");
+    tooltip("Blow up a wall, steal documents, build a bridge, capture a flag and more. The script comes with it.");
     if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
     tooltip("All entities of the game.");
     if (ImGui::BeginPopup("##more")) {
@@ -440,6 +453,65 @@ void Workbench::draw_start(ImVec2 low, ImVec2 high) {
     ImGui::PopStyleColor();
 }
 
+void Workbench::draw_objective() {
+    const std::vector<TemplateInfo>& all = script_templates();
+    if (ask_objective_) {
+        ask_objective_ = false;
+        if (objective_.id.empty()) objective_.id = all[1].id, objective_.name = all[1].subject;
+        ImGui::OpenPopup("Add objective");
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Add objective", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const float unit = ImGui::GetFontSize();
+    const TemplateInfo* chosen = &all[0];
+    for (const TemplateInfo& t : all) {
+        if (ImGui::RadioButton(t.title.c_str(), t.id == objective_.id) && t.id != objective_.id) objective_.id = t.id, objective_.name = t.subject;
+        if (t.id == objective_.id) chosen = &t;
+    }
+    ImGui::Separator();
+    ImGui::PushTextWrapPos(unit * 28);
+    ImGui::TextUnformatted(chosen->text.c_str());
+    const bool brushes = chosen->brushes && editor_.has_brushes();
+    if (chosen->brushes) ImGui::TextDisabled("%s", brushes ? "It is made from the selected brushes." : "Select brushes first to use them for it. Without any it gets a simple shape.");
+    ImGui::PopTextWrapPos();
+    if (!chosen->subject.empty()) {
+        ImGui::SetNextItemWidth(unit * 18);
+        ImGui::InputText("Name for players", &objective_.name);
+    }
+    if (chosen->teams) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Who attacks?");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Allies", objective_.allies_attack)) objective_.allies_attack = true;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Axis", !objective_.allies_attack)) objective_.allies_attack = false;
+    }
+    ImGui::Spacing();
+    if (ImGui::Button("Add", {unit * 6, 0})) {
+        // On the floor in front of the camera, or where the brushes are.
+        const Camera& camera = views_.camera();
+        const Vec3 forward = camera.forward();
+        const std::vector<Hit> hits = editor_.scene().pick({camera.position, forward});
+        const double away = hits.empty() ? 320 : std::clamp(hits[0].distance, 64.0, 1024.0);
+        Vec3 place = camera.position + forward * away;
+        if (const std::vector<Hit> floor = editor_.scene().pick({place - forward * 8 + Vec3{0, 0, 8}, {0, 0, -1}}); !floor.empty() && floor[0].distance < 512) place.z += 8 - forward.z * 8 - floor[0].distance;
+        for (int i = 0; i < 3; ++i) place[i] = std::round(place[i] / 8) * 8;
+        objective_.place = place;
+        objective_.heading = std::abs(forward.x) >= std::abs(forward.y) ? (forward.x >= 0 ? Heading::east : Heading::west) : forward.y >= 0 ? Heading::north : Heading::south;
+        objective_.texture = editor_.settings.texture;
+        TemplateOptions options = objective_;
+        if (brushes) options.brushes = editor_.selection();
+        if (editor_.add_objective(options)) {
+            ImGui::CloseCurrentPopup();
+            focus_map_ = true;
+            if (!editor_.selection().empty()) views_.show(editor_.selection()[0]);
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", {unit * 6, 0}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void Workbench::draw_context_menu() {
     if (open_menu_) {
         open_menu_ = false;
@@ -470,7 +542,7 @@ void Workbench::draw_context_menu() {
             }
             items({"edit.apply_texture", "edit.hollow", "edit.carve", "edit.join", "edit.detail", "edit.structural", ""});
         }
-        items({"edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
+        items({"script.add", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
     } else {
         items({"tool.room", "tool.block", "tool.opening", "", "place.allies", "place.axis", "place.light", "place.model", ""});
     }
@@ -898,10 +970,11 @@ void Workbench::default_layout(ImGuiID dock) {
     const ImGuiID below = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.36f, nullptr, &right);
     for (const char* name : {"Outliner", "History"}) ImGui::DockBuilderDockWindow(name, below);
     ImGui::DockBuilderDockWindow("Map", center);
+    ImGui::DockBuilderDockWindow("Script###Script", center);
     ImGui::DockBuilderDockWindow("Inspector", right);
     for (const char* name : {"Assets", "Problems###Problems", "Compile", "Messages"}) ImGui::DockBuilderDockWindow(name, bottom);
     ImGui::DockBuilderFinish(dock);
-    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_compile_ = show_tools_ = show_outliner_ = show_history_ = true;
+    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_compile_ = show_tools_ = show_outliner_ = show_history_ = show_script_ = true;
     focus_map_ = true;
 }
 
@@ -947,6 +1020,20 @@ void Workbench::draw(double seconds, float seconds_passed) {
         if (ImGui::Begin(name, &shown)) draw_it();
         ImGui::End();
     };
+    script_.update();
+    if (show_script_) {
+        // Beside the map when the layout is older than this window.
+        if (!ImGui::FindWindowSettingsByID(ImHashStr("###Script"))) {
+            if (const ImGuiWindow* map = ImGui::FindWindowByName("Map"); map && map->DockId) ImGui::SetNextWindowDockID(map->DockId, ImGuiCond_FirstUseEver);
+        }
+        if (focus_script_) ImGui::SetNextWindowFocus();
+        focus_script_ = false;
+        std::size_t wrong = 0;
+        for (const GraphProblem& p : editor_.script.checked().problems) wrong += p.severity == Severity::error;
+        if (ImGui::Begin(("Script" + (wrong ? " (" + std::to_string(wrong) + ")" : std::string()) + "###Script").c_str(), &show_script_)) script_.draw();
+        else script_.hidden();
+        ImGui::End();
+    } else script_.hidden();
     panel("Tools", show_tools_, [&] { draw_tools(); });
     panel("Inspector", show_inspector_, [&] { inspector_.draw(); });
     panel("Outliner", show_outliner_, [&] { outliner_.draw(); });
@@ -961,6 +1048,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
     panel("Messages", show_messages_, [&] { draw_messages(); });
     panel("Assets", show_assets_, [&] { browser_.draw(); });
 
+    draw_objective();
     setup_.draw();
     draw_preferences();
     draw_about();

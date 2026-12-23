@@ -519,6 +519,11 @@ TEST_CASE("A ready room can be walked in", "[editor][edit]") {
 TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
     TempDir dir;
     dir.write("a.map", cube_map());
+    const std::string script = "door\n{\n\tspawn\n\t{\n\t\twait 100\n\t}\n}\n";
+    dir.write("a.script", script);
+    auto loaded = ScriptCatalogue::load(SPLINE_DATA "/catalogue");
+    REQUIRE(loaded);
+    const auto catalogue = std::make_shared<const ScriptCatalogue>(std::move(*loaded));
     JobSystem jobs;
     const std::filesystem::path copies = dir / "data" / "autosave";
     const auto files = [&] {
@@ -539,22 +544,30 @@ TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
         Settings settings;
         settings.autosave_minutes = 0.0001;
         Editor editor(jobs, dir / "data", settings);
+        editor.script.catalogue = catalogue;
         editor.open(dir / "a.map");
         wait(editor);
         CHECK(editor.seconds_to_autosave() < 0); // nothing changed yet
+        REQUIRE(editor.script.graph().nodes.size() == 2);
+        editor.script.edit("Change", [](Graph& g) -> Status {
+            g.change(g.nodes[1]->id)->args = {"250"};
+            return {};
+        });
         editor.select_all();
         editor.nudge({8, 0, 0});
         CHECK(editor.seconds_to_autosave() >= 0);
-        until(editor, [&] { return files() == 2; });
+        until(editor, [&] { return files() == 4; });
         wait(editor);
         CHECK(dir.read("a.map") == cube_map()); // the map itself did not change
+        CHECK(dir.read("a.script") == script);
         // As if the editor had crashed: the copy is still there, under the number of a program that is gone.
-        for (const auto& file : std::filesystem::directory_iterator(copies)) std::filesystem::copy_file(file.path(), dir / ("kept" + file.path().extension().string()));
+        for (const auto& file : std::filesystem::directory_iterator(copies)) std::filesystem::copy_file(file.path(), dir / ("kept" + file.path().filename().string().substr(file.path().filename().string().find('.'))));
     }
     CHECK(files() == 0); // a normal end leaves nothing behind
-    for (const char* kind : {".map", ".json"}) std::filesystem::rename(dir / (std::string("kept") + kind), copies / (std::string("4294967") + kind));
+    for (const char* kind : {".map", ".json", ".script", ".script.graph"}) std::filesystem::rename(dir / (std::string("kept") + kind), copies / (std::string("4294967") + kind));
 
     Editor editor(jobs, dir / "data", {});
+    editor.script.catalogue = catalogue;
     until(editor, [&] { return !editor.recovered.empty(); });
     REQUIRE(editor.recovered.size() == 1);
     CHECK(editor.recovered[0].original == dir / "a.map");
@@ -568,6 +581,7 @@ TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
     wait(editor);
     CHECK(saved);
     CHECK(dir.read("a.map") != cube_map());
+    CHECK(dir.read("a.script") == "door\n{\n\tspawn\n\t{\n\t\twait 250\n\t}\n}\n");
 }
 
 TEST_CASE("The NetRadiant shortcuts have no doubles", "[actions]") {

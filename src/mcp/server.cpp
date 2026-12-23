@@ -73,6 +73,7 @@ std::string parse_error(const std::string& why) { return answer(nullptr, error_b
 const std::vector<Tool>& all_tools() {
     static const std::vector<Tool> tools = [] {
         std::vector<Tool> list = system_tools();
+        for (Tool& tool : script_tools()) list.push_back(std::move(tool));
         for (auto part : {map_tools(), play_tools(), editor_tools()}) {
             for (Tool& tool : part) list.push_back(std::move(tool));
         }

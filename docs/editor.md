@@ -33,6 +33,8 @@ You normally see into rooms from outside, because their outer sides are caulk an
 - Problems are listed above the log and in the **Problems** panel. A click goes to the object.
 - **If the map has a hole**, a red line leads from a thing in your map to the outside. Press L to fly along it, and Shift+L to go back. Close the hole with a block, not with detail.
 
+Play also puts the script of your map beside it.
+
 Under **Options** in the same panel:
 
 | Option | Meaning |
@@ -61,7 +63,8 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 
 | Tool | Key | What it does |
 |---|---|---|
-| Select | Q | Click a thing, then drag it. Arrows move it in one direction, also up and down. White dots resize it. Shift+drag makes a copy. Shift+click selects one side |
+| Select | Q | Click a thing, then drag it. Arrows move it in one direction, also up and down. The arrows work from any distance. White dots resize it. Shift+drag makes a copy. Shift+click selects one side |
+| Faces | J | Click a side, or drag across several. Ctrl+click adds one, a double click takes the whole block. The arrow pushes them, and the bar above the map moves, scales and fits their texture |
 | Rotate | R | Drag a ring. Ctrl turns freely |
 | Room | O | Drag on the ground |
 | Block | B | Drag on the ground |
@@ -72,12 +75,54 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Corners | P | Drag corners, edges or sides. On a curve, its points |
 | Cut | C | Draw a line across a brush, then press Enter or choose the part to keep |
 | Hollow, Cut out, Join | | Make a selected block hollow, cut its shape out of what it touches, or make one brush of several |
+| Objective... | F6 | Ready-made objectives, see below |
 | Path | | Click point after point. Trains and vehicles follow it |
 | More things... | E | All other entities, with a search |
 
 A click instead of a drag makes a thing of a standard size. While you drag you can type a number for an exact size or distance. Ctrl leaves the grid, and Escape cancels.
 
 A right click on something shows what you can do with it. In the 3D view that is a short click. Holding the button looks around.
+
+The first spawn point brings two more things that the game needs: a spawn area for its team, and the view that spectators start with. If a map has none, **Problems** shows a button that adds it.
+
+## Objectives
+
+**Objective...** (F6) adds a finished part of a game: the things in the map and the script that makes them work. Give it the name that players will read, and choose who attacks.
+
+| Objective | What happens |
+|---|---|
+| Rules of the match | Time limit, how often the teams come back, and who wins when the time is over. A map needs this once, and the others add it when it is missing |
+| Blow up a wall | The attackers plant dynamite to destroy it. Select brushes first to use them as the wall |
+| Steal documents | The attackers carry them to the place with the goal |
+| Build a bridge | Engineers build it, and the others can blow it up. Select brushes first to use them |
+| Command post | Either team can build it |
+| Capture a flag | Who touches it gets the spawn points around it |
+| Escort a vehicle | It drives while an attacker is beside it, and stops in two places on its way. It has no health and needs no repairs |
+
+The attackers win when the wall, the documents and the vehicle that you added are all done. The rest helps them, but does not count. Move everything where you want it afterwards. One Undo takes back the map and the script together. Bots do not know these objectives yet.
+
+## Scripts
+
+A script decides what happens in a map: doors that open after an event, messages, moving things, winning. Open the **Script** window beside the map (F4), or right-click a thing in the map and choose **Add script**. The game reads the script from `<map>.script`, which the editor saves together with your map.
+
+A red node is an **event**, such as "When somebody uses it". When it happens, the nodes below run from top to bottom.
+
+- **Add a node:** drag from the dot below a node, or press Space, and write what should happen in plain words, such as "play a sound" or "open". Enter takes the first one. The name that the game uses stands beside it.
+- **Change it:** click a node. Its settings are on the right, with an explanation and an example. **Pick** lets you click the thing in the map that you mean. Sounds, paths and names have lists.
+- **Move around:** drag with the right button, and turn the wheel to zoom. Drag on empty ground to select several nodes. Copy, paste, delete and undo work as in the map. This window has its own undo steps.
+- **Decide something:** the flow nodes do what a script cannot do by itself: If, Repeat, One at random, Count to, Only once, Gate, and One after the other.
+- **Numbers** have names here, such as `doors_open`. The editor gives each one a place in the memory of the game, and shows how many are left.
+- **Functions:** select nodes that belong together and choose **Make a function of them...** to use them in more than one place, with settings of their own.
+
+Below the nodes are three pages:
+
+- **Script text** is what the game reads. Click a line to go to its node. **Edit as text** lets you write it yourself, and nodes that you did not touch stay as they are.
+- **Test run** plays the script without the game. Press **Let something happen...** to send an event, and drag the time to see what ran, what waits, and all numbers. A red dot on a node stops the run there. This is a simulation of the script only, without players and physics.
+- **Problems** lists mistakes. The game does not start a map with an unknown action, so look here first.
+
+**One rule surprises everybody:** a thing runs only one event at a time. If a second one comes while the first waits, and the second waits too, the rest of the first never runs. Problems tells you where this can happen, and the test run shows it.
+
+If you open a map that has a script already, it becomes nodes. Comments and everything you do not change stay in the file as they were. The places of the nodes, flow nodes and names are in `<map>.script.graph`, which the game does not need. If another program changes the script, a bar asks what to do: **Merge** takes over the events that changed, **Use the file** forgets your nodes, and **Keep mine** replaces the file at the next save.
 
 ## Changing things
 
@@ -123,6 +168,7 @@ The bar at the bottom always shows what the mouse can do at that place.
 | G, [ and ] | Grid on or off, smaller, larger |
 | T, I | Show or hide tool surfaces such as caulk and clip, look into rooms |
 | F, Home | Look at the selection, look at the whole map |
+| F4, F6 | Script window, Add objective |
 | F9, Ctrl+F9, Shift+F9 | Play, Play here, Compile only |
 | L, Shift+L | Follow the leak line, go back on it |
 | Esc | Stops the drag, then the tool, then the selection |

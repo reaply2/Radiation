@@ -1,6 +1,7 @@
 #include "app/app.h"
 
 #include "bench/runner.h"
+#include "bench/script_graph.h"
 #include "core/build_info.h"
 #include "core/file_io.h"
 #include "core/platform.h"
@@ -134,6 +135,33 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
             };
         };
     };
+    // The Script window with 2,000 nodes.
+    const auto script = [&](float zoom, bool move) {
+        return [&app, &editor, ready, frame, zoom, move]() -> std::function<double()> {
+            ready();
+            editor.script.document().replace(bench::test_graph(2000));
+            editor.script.changed();
+            app.workbench().show_script();
+            if (!app.settle(60)) throw std::runtime_error("the script was not checked in time.");
+            for (int i = 0; i < 5; ++i) frame();
+            app.workbench().script().look(0, 0, zoom);
+            auto step = std::make_shared<int>(0);
+            return [&app, &editor, frame, zoom, move, step] {
+                const int i = (*step)++;
+                const double start = now_ms();
+                if (move) {
+                    Graph graph = editor.script.graph();
+                    for (int k = 0; k < 20; ++k) graph.change(graph.nodes[static_cast<std::size_t>(5 + k)]->id)->x += i % 2 ? 8.0f : -8.0f;
+                    editor.script.document().preview(std::move(graph));
+                    editor.script.changed();
+                } else {
+                    app.workbench().script().look(static_cast<float>(i % 100) * 20, static_cast<float>(i % 40) * 10, zoom);
+                }
+                frame();
+                return now_ms() - start;
+            };
+        };
+    };
     const std::string program_text = path_to_utf8(program), game_text = path_to_utf8(game);
     std::vector<bench::Scenario> scenarios{
         {"window_start", "Start the program until its first frame", 1500, 20, [&] { return [&] { return start_program(program_text, game_text, false); }; }},
@@ -207,6 +235,9 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
                  return (cpu_ms() - before) / 5;
              };
          }},
+        {"window_script_2000", "One frame while moving over a script with 2,000 nodes", 8, 400, script(1, false)},
+        {"window_script_2000_far", "The same from so far away that every node shows", 8, 400, script(0.08f, false)},
+        {"window_script_2000_drag", "Drag 20 nodes of it, from far away", 8, 300, script(0.08f, true)},
     };
     if (!game.empty()) scenarios.push_back({"window_start_files", "Start the program until all game files are listed", 0, 10, [&] { return [&] { return start_program(program_text, game_text, true); }; }});
 

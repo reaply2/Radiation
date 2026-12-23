@@ -313,6 +313,29 @@ void Editor::ready_room() {
         })) select(std::move(made));
 }
 
+bool Editor::add_objective(const TemplateOptions& options) {
+    if (options.name.empty() && options.id != "match") {
+        report(Severity::error, "Give the objective a name first, such as \"Old Wall\".");
+        return false;
+    }
+    Graph graph = script.graph();
+    TemplateResult made;
+    const std::string label = std::string(objective_step) + (options.id == "match" ? "Rules of the match" : options.name) + " (" + std::to_string(++objectives_) + ")";
+    if (!edit(label.c_str(), [&](MapEdit& e) -> Status {
+            auto result = add_template(options, *document_, e, *catalogue, graph);
+            if (!result) return result.error();
+            made = std::move(*result);
+            return {};
+        })) {
+        // Without a change in the map there can still be one in the script.
+        if (made.next.empty()) return false;
+    }
+    if (!script.edit(label.c_str(), [&](Graph& g) { g = std::move(graph); return Status{}; })) return false;
+    if (!made.objects.empty()) select(made.objects);
+    report(Severity::info, made.next);
+    return true;
+}
+
 void Editor::snap_to_grid() {
     const auto ids = targets("put on the grid");
     if (ids.empty()) return;
@@ -519,16 +542,30 @@ void Editor::fix_all() {
 fs::path Editor::autosave_file() const { return data_folder / "autosave" / (std::to_string(process_id()) + ".map"); }
 
 double Editor::seconds_to_autosave() const {
-    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || document_->history().state() == autosaved_state_) return -1;
+    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || (document_->history().state() == autosaved_state_ && script.document().history().state() == autosaved_script_)) return -1;
     const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - changed_at_).count();
     return std::max(settings.autosave_minutes * 60 - waited, 0.0);
 }
 
+namespace {
+// The map itself goes last, because it is what the next start looks for.
+void remove_copy(fs::path file) {
+    std::error_code ec;
+    fs::remove(graph_file_of(script_file_of(file)), ec);
+    fs::remove(script_file_of(file), ec);
+    fs::remove(file, ec);
+    fs::remove(file.replace_extension(".json"), ec);
+}
+} // namespace
+
+void Editor::script_changed() { changed_at_ = std::chrono::steady_clock::now(); }
+
 void Editor::autosave() {
     if (data_folder.empty() || autosave_job_) return;
     autosaved_state_ = document_->history().state();
+    autosaved_script_ = script.document().history().state();
     autosave_written_ = true;
-    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, &system = jobs](Job&) {
+    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, graph = script.graph(), scripts = script.catalogue, kind = game(), &system = jobs](Job&) {
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
         // The note goes first, so that a copy always says where it belongs.
@@ -536,17 +573,16 @@ void Editor::autosave() {
         fs::path note_file = file;
         note_file.replace_extension(".json");
         Status status = save_file(note_file, note.dump(), {.backups = 0});
+        if (status && !(graph.nodes.empty() && graph.blocks.empty() && graph.tail.empty())) {
+            if (const auto s = save_script(script_file_of(file), graph, compile_graph(graph, *scripts, kind), {.backups = 0}); !s) status = s.error();
+        }
         if (status) status = save_file(file, write_map(map), {.backups = 0});
         system.post_to_main([this, status] {
             autosave_job_.reset();
             if (!status) {
                 report(status.error());
             } else {
-                for (fs::path& old : replaced_copies_) {
-                    std::error_code gone;
-                    fs::remove(old, gone);
-                    fs::remove(old.replace_extension(".json"), gone);
-                }
+                for (const fs::path& old : replaced_copies_) remove_copy(old);
                 replaced_copies_.clear();
             }
             if (!modified()) remove_autosave();
@@ -557,10 +593,7 @@ void Editor::autosave() {
 void Editor::remove_autosave() {
     if (!autosave_written_ || autosave_job_) return;
     autosave_written_ = false;
-    std::error_code ec;
-    fs::path file = autosave_file();
-    fs::remove(file, ec);
-    fs::remove(file.replace_extension(".json"), ec);
+    remove_copy(autosave_file());
 }
 
 void Editor::open_recovered(const Recovered& item) {
@@ -570,12 +603,7 @@ void Editor::open_recovered(const Recovered& item) {
 }
 
 void Editor::forget_recovered() {
-    for (const Recovered& item : recovered) {
-        std::error_code ec;
-        fs::path file = item.file;
-        fs::remove(file, ec);
-        fs::remove(file.replace_extension(".json"), ec);
-    }
+    for (const Recovered& item : recovered) remove_copy(item.file);
     recovered.clear();
 }
 

@@ -1,0 +1,165 @@
+#pragma once
+// The Script window: a canvas with nodes, the settings of the chosen one, the
+// script as text, and a test run without the game.
+#include "script/node_list.h"
+#include "ui/editor.h"
+
+#include <imgui.h>
+
+#include <optional>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace spline {
+
+class ScriptPanel {
+public:
+    explicit ScriptPanel(Editor& editor) : editor_(editor) {}
+
+    void draw(); // inside of its window
+    void update(); // once per frame, also when the window is hidden
+    void hidden() { focused_ = false, focus_frames_ = 0; }
+    bool needs_frames() const { return search_opening_; }
+    bool focused() const { return focused_; }
+    bool picking() const { return pick_.has_value(); }
+    std::function<void()> on_open, on_pick; // bring this window, or the map, to the front
+
+    // From a right click in the map. Gives the thing a script name when it has none.
+    void add_script(ObjectId object);
+    void show_node(NodeId id); // selects it and moves there
+    void frame_all() { frame_ = Frame::all; }
+    // The commands of the Edit menu while this window has the focus.
+    bool command(std::string_view id, bool only_ask);
+    const std::vector<NodeId> selection() const { return {selected_.begin(), selected_.end()}; }
+    void open_search(const std::string& text); // for tests and pictures
+    void show_tab(int tab) { want_tab_ = tab; }
+    void test_run(std::vector<SimEvent> events);
+
+    // For tests: where these are on the screen.
+    ImVec2 node_place(NodeId id) const; // the middle of its title
+    ImVec2 pin_place(NodeId id, int pin, bool output) const;
+    ImVec2 empty_place() const;         // a free spot on the canvas
+    ImVec2 middle() const { return {origin_.x + size_.x / 2, origin_.y + size_.y / 2}; }
+    void look(float x, float y, float zoom) { pan_ = {x, y}, zoom_ = zoom, frame_ = Frame::none; }
+    bool testing() const { return test_job_ != nullptr || test_due_; }
+    const SimResult* result() const { return result_.get(); }
+
+private:
+    enum class Frame { none, all, selection };
+    enum class Drag { none, pan, box, nodes, wire, size };
+    struct Shown { // a node, ready to draw
+        const GraphNode* node;
+        std::string title, detail;
+        NodeSize size;
+        ImU32 color;
+        int inputs, outputs;
+        int problem = -1; // the worst one, as a Severity
+    };
+    struct Pending { // what to do with the node that the search gives
+        float x = 0, y = 0;
+        NodeId from = 0, to = 0;
+        int pin = 0;
+        std::string block; // for an event
+        bool events_only = false;
+    };
+
+    void refresh();
+    void draw_bar();
+    void draw_outside();
+    void draw_names(float width);
+    void draw_canvas(ImVec2 size);
+    void draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high);
+    void draw_settings();
+    void draw_node_settings(const GraphNode& node);
+    void draw_bottom();
+    void draw_text();
+    void draw_test();
+    void draw_problems();
+    void draw_search();
+    void draw_canvas_menu();
+    void draw_name_dialog();
+
+    // A field with a value to choose or to type. True when it was changed.
+    bool field(const char* id, const ScriptArg& arg, std::string& value, const GraphNode& node, std::size_t place);
+    bool choose_from(const char* id, std::string& value, const std::vector<std::pair<std::string, std::string>>& choices);
+    void set_arg(NodeId id, std::size_t place, const std::string& value);
+
+    ImVec2 to_screen(float x, float y) const { return {origin_.x + (x - pan_.x) * zoom_, origin_.y + (y - pan_.y) * zoom_}; }
+    ImVec2 to_graph(ImVec2 p) const { return {pan_.x + (p.x - origin_.x) / zoom_, pan_.y + (p.y - origin_.y) / zoom_}; }
+    ImVec2 output_place(const Shown& s, int pin) const;
+    ImVec2 input_place(const Shown& s, int pin) const;
+    const Shown* node_at(ImVec2 graph_point) const;
+    std::optional<std::pair<NodeId, int>> pin_at(ImVec2 screen, bool output) const;
+    std::optional<GraphWire> wire_at(ImVec2 screen) const;
+    void open_pending(Pending pending);
+    void add_node(const NodeOffer& offer);
+    void go_to(float x, float y, float w, float h);
+    void run_test();
+    std::string new_entity_name(const Entity& entity, const char* key) const;
+
+    Editor& editor_;
+    std::string function_; // the one that is shown, empty for the script itself
+    std::set<NodeId> selected_;
+    ImVec2 pan_{-40, -40}, origin_{}, size_{};
+    float zoom_ = 1;
+    Frame frame_ = Frame::all;
+    bool focused_ = false;
+    int focus_frames_ = 0; // drawn this many times in a row with the focus
+    int search_waited_ = 0;
+
+    std::uint64_t seen_version_ = 0, seen_checked_ = 0;
+    std::vector<Shown> shown_;
+    std::unordered_map<NodeId, std::size_t> index_;
+    std::uint64_t seen_map_ = UINT64_MAX;
+
+    Drag drag_ = Drag::none;
+    ImVec2 drag_start_{}, drag_pan_{};
+    std::set<NodeId> dragged_;
+    NodeId wire_node_ = 0; // where the new wire hangs
+    int wire_pin_ = 0;
+    bool wire_from_output_ = true;
+    NodeId pressed_ = 0; // selected alone when the mouse did not move
+
+    std::vector<NodeOffer> offers_;
+    std::vector<const NodeOffer*> found_;
+    std::string search_, searched_ = "\x01";
+    int search_row_ = 0;
+    bool search_open_ = false, search_opening_ = false, menu_opening_ = false;
+    Pending pending_;
+    ImVec2 menu_place_{};
+    std::optional<GraphWire> menu_wire_;
+
+    struct Pick {
+        NodeId node = 0;
+        std::size_t place = 0;
+        ArgType type = ArgType::entity;
+        std::uint64_t selection = 0;
+    };
+    std::optional<Pick> pick_;
+
+    // Text view
+    std::optional<std::string> own_text_; // while it is edited
+    std::uint32_t text_line_ = 0;
+    NodeId scrolled_for_ = 0;
+    int want_tab_ = -1;
+    float share_ = 0.62f; // of the canvas, above the text
+
+    // Test run
+    std::vector<SimEvent> events_;
+    std::shared_ptr<const SimResult> result_;
+    std::shared_ptr<const ScriptSession::Checked> tested_;
+    std::shared_ptr<const ScriptSession::Checked> test_wanted_;
+    JobPtr test_job_;
+    bool test_due_ = false, tested_once_ = false, warmup_ = false;
+    std::set<NodeId> breaks_;
+    std::size_t skip_ = 0;
+    int step_ = 0, seed_ = 1;
+    bool scroll_step_ = false;
+    std::string event_text_;
+
+    std::string dialog_, name_, name_problem_; // "number" or "function"
+    std::string new_name_;
+};
+
+} // namespace spline

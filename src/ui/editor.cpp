@@ -98,6 +98,7 @@ Editor::~Editor() {
     if (autosave_job_) autosave_job_->wait();
     autosave_job_.reset();
     remove_autosave();
+    script.watch({});
     for (const JobPtr& job : {mount_job_, sets_job_, load_job_, check_job_}) {
         if (job) job->cancel();
     }
@@ -171,6 +172,7 @@ void Editor::mount() {
                 if (!object.model.empty()) load_model(object.model);
             }
             if (on_assets) on_assets();
+            script.check_soon();
             if (sets_job_) sets_job_->cancel();
             sets_job_ = this->jobs.submit("Read the maps of the game", [this, files = assets, cache = data_folder.empty() ? fs::path() : data_folder / "maps.json", &back = this->jobs](Job& own) {
                 own.report(0, "Looking which map uses what");
@@ -255,13 +257,15 @@ void Editor::new_map() {
     auto document = std::make_unique<MapDocument>();
     scene.sync(document->content());
     use_document(std::move(document), std::move(scene), {}, std::nullopt);
+    script.clear();
+    script.watch({});
 }
 
 void Editor::open(const fs::path& path) { open_file(path, std::nullopt); }
 
 void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
     if (load_job_) load_job_->cancel();
-    load_job_ = jobs.submit("Open map", [this, path, copy, &system = jobs](Job& job) {
+    load_job_ = jobs.submit("Open map", [this, path, copy, scripts = script.catalogue, kind = game(), &system = jobs](Job& job) {
         job.report(0.1f, "Opening " + file_name(path));
         auto loaded = load_map_file(path);
         if (!loaded) {
@@ -276,11 +280,19 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
             Scene scene;
             FileStamp stamp;
             std::vector<Diagnostic> problems;
+            OpenedScript script;
+            std::optional<Error> no_script;
         };
         auto ready = std::make_shared<Ready>();
         ready->stamp = loaded->stamp;
         ready->problems = std::move(loaded->parsed.diagnostics);
         ready->document = std::make_unique<MapDocument>(std::move(loaded->parsed.map));
+        if (auto opened = open_script(script_file_of(path), *scripts, kind)) ready->script = std::move(*opened);
+        else ready->no_script = opened.error();
+        if (copy && !copy->original.empty()) {
+            // It will be saved over the file beside the map, and not over the copy.
+            if (const auto stamp = stamp_file(script_file_of(copy->original), max_script_size)) ready->script.stamp = *stamp;
+        }
         job.report(0.7f, "Preparing " + file_name(path));
         set_sizes(ready->scene);
         ready->scene.sync(ready->document->content());
@@ -292,12 +304,22 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
                 // The file on disk is older, so this counts as changed until it is saved.
                 ready->document->history().mark_saved(UINT64_MAX);
                 use_document(std::move(ready->document), std::move(ready->scene), copy->original, std::nullopt);
+                script.use(std::move(ready->script));
+                script.document().history().mark_saved(UINT64_MAX);
+                script.watch(copy->original);
                 replaced_copies_.push_back(copy->file);
                 autosave();
                 report(Severity::info, "Opened the copy of " + title() + ". Save it to keep it.");
                 return;
             }
             use_document(std::move(ready->document), std::move(ready->scene), path, ready->stamp);
+            script.use(std::move(ready->script));
+            script.watch(path);
+            if (ready->no_script) {
+                // Then nothing may be written over it either.
+                report(*ready->no_script);
+                script.saved({true, 0, 0}, script.document().history().state());
+            }
             settings.remember_map(path_to_utf8(path));
             save_settings_soon();
             const MapStats stats = count_objects(document_->content());
@@ -313,12 +335,21 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
     if (path.empty()) path = path_;
     if (path.empty()) return;
     const std::optional<FileStamp> expected = same_file && !replace ? stamp_ : std::nullopt;
-    save_job_ = jobs.submit("Save map", [this, path, expected, then, map = document_->content(), state = document_->history().state(), version = document_version, &system = jobs](Job& job) {
+    save_job_ = jobs.submit("Save map", [this, path, expected, then, map = document_->content(), state = document_->history().state(), version = document_version, graph = script.graph(), write_script = script.modified() || !same_file, script_state = script.document().history().state(),
+                                         script_stamp = same_file ? script.stamp() : std::nullopt, scripts = script.catalogue, kind = game(), &system = jobs](Job& job) {
         job.report(0.1f, "Saving " + file_name(path));
         SaveMapOptions options;
         if (expected) options.file.expected = &*expected;
         const auto saved = save_map_file(path, map, options);
-        system.post_to_main([this, path, then, state, version, saved] {
+        std::optional<Result<FileStamp>> script_saved;
+        if (saved && write_script) {
+            SaveScriptOptions how;
+            if (script_stamp) how.expected = &*script_stamp;
+            const bool nothing = graph.nodes.empty() && graph.blocks.empty() && graph.tail.empty() && graph.variables.empty() && graph.functions.empty();
+            // A map without a script must not empty one that lies there.
+            if (!nothing || script_stamp) script_saved = save_script(script_file_of(path), graph, compile_graph(graph, *scripts, kind), how);
+        }
+        system.post_to_main([this, path, then, state, version, saved, script_saved, script_state] {
             save_job_.reset();
             if (!saved) {
                 if (saved.error().code == ErrorCode::conflict && on_conflict) on_conflict(path, then);
@@ -329,10 +360,19 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
                 path_ = path;
                 stamp_ = *saved;
                 document_->history().mark_saved(state);
-                if (!document_->history().modified()) remove_autosave();
+                if (script_saved && *script_saved) script.saved(**script_saved, script_state);
+                else if (!script_saved) script.document().history().mark_saved(script_state);
+                script.watch(path);
+                if (!modified()) remove_autosave();
             }
             settings.remember_map(path_to_utf8(path));
             save_settings_soon();
+            if (script_saved && !*script_saved) {
+                Error error = script_saved->error();
+                if (error.code == ErrorCode::conflict) error = {error.code, "the map is saved, but its script was changed by another program.", path_to_utf8(script_file_of(path)), "Choose in the Script window what to do with it, and save again."};
+                report(error);
+                return;
+            }
             report(Severity::info, "Saved " + file_name(path) + ".");
             if (then) then();
         });
@@ -343,7 +383,8 @@ void Editor::saved_outside(const fs::path& path, const FileStamp& stamp, std::ui
     path_ = path;
     stamp_ = stamp;
     document_->history().mark_saved(state);
-    if (!document_->history().modified()) remove_autosave();
+    script.watch(path);
+    if (!modified()) remove_autosave();
     settings.remember_map(path_to_utf8(path));
     save_settings_soon();
     report(Severity::info, "Saved " + file_name(path) + ".");
@@ -397,14 +438,34 @@ void Editor::go_to_step(std::size_t position) {
     sync();
 }
 
+// Steps of both have a name that no other step has, see add_objective.
+bool Editor::joined(bool redo) const {
+    const UndoStack &map = document_->history(), &nodes = script.document().history();
+    if (redo ? !map.can_redo() || !nodes.can_redo() : !map.can_undo() || !nodes.can_undo()) return false;
+    const std::string& name = map.label(map.position() - (redo ? 0 : 1));
+    return name.starts_with(objective_step) && name == nodes.label(nodes.position() - (redo ? 0 : 1));
+}
+
 void Editor::undo() {
     cancel_live();
+    const bool both = joined(false);
     if (document_->history().undo()) sync();
+    if (both) script.undo();
 }
 
 void Editor::redo() {
     cancel_live();
+    const bool both = joined(true);
     if (document_->history().redo()) sync();
+    if (both) script.redo();
+}
+
+void Editor::undo_script() {
+    joined(false) ? undo() : script.undo();
+}
+
+void Editor::redo_script() {
+    joined(true) ? redo() : script.redo();
 }
 
 void Editor::sync() {
@@ -582,16 +643,19 @@ void Editor::check_soon() {
 }
 
 double Editor::seconds_to_update() const {
-    const double copy = live_ ? -1 : seconds_to_autosave();
+    double copy = live_ ? -1 : seconds_to_autosave();
+    if (const double s = script.seconds_to_update(); s >= 0) copy = copy < 0 ? s : std::min(copy, s);
     if (!check_due_ || check_job_ || load_job_ || live_) return copy;
     const double check = std::max(std::chrono::duration<double>(check_at_ - std::chrono::steady_clock::now()).count(), 0.0);
     return copy < 0 ? check : std::min(copy, check);
 }
 
 void Editor::update() {
+    script.update();
     if (!live_ && seconds_to_autosave() == 0) autosave();
     if (!check_due_ || check_job_ || load_job_ || live_ || std::chrono::steady_clock::now() < check_at_) return;
     check_due_ = false;
+    script.check_soon(); // it talks about things in the map
     check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, classes = catalogue, kind = game(), &system = jobs](Job&) {
         struct Found {
             std::vector<Problem> problems;

@@ -1,6 +1,7 @@
 // A short, repeatable fuzz run on every platform. The real fuzzers are in fuzz/.
 #include "core/platform.h"
 #include "fuzz/checks.h"
+#include "fuzz/script_checks.h"
 #include "map/generate.h"
 #include "model_builder.h"
 #include "temp_dir.h"
@@ -63,5 +64,13 @@ TEST_CASE("Damaged images, models and shader scripts never crash", "[fuzz]") {
                                  "textures/a\n{\n\tqer_trans 0.5\n\t{\n\t\tmap a.tga\n\t\ttcMod scale 1 2\n\t\tblendFunc add\n\t}\n}\n"};
     std::mt19937 random(777);
     for (int i = 0; i < 10000; ++i) fuzz::check_asset(mutate(seeds[i % 5], random, i % 5 == 4 ? "{}\"\n/* .1a" : ""));
+    SUCCEED();
+}
+
+TEST_CASE("Damaged scripts never crash or change", "[fuzz][script]") {
+    const std::string seeds[] = {"// top\ngame_manager\n{\n\tspawn\n\t{\n\t\twait 50 // side\n\t\tset {\n origin \"0 0 8\"\n }\n\t\taccum 1 abort_if_equal 2\n\t}\n\ttrigger a\n\t{\n\t\ttrigger self b\n\t}\n\ttrigger b\n\t{\n\t\tplayanim 1 20 looping 100\n\t}\n}\n",
+                                 "a { activate axis { wm_announce \"x \\\"y\\\" z\"\n followspline accum 1 s 10 wait\n } /* c */ pain 50 { }\n}\nentity b{\n}"};
+    std::mt19937 random(777);
+    for (int i = 0; i < 3000; ++i) fuzz::check_script_text(mutate(seeds[i % 2], random, "{}()\"\n\r;#/* \t0-.9ab$[]\\\x85"));
     SUCCEED();
 }

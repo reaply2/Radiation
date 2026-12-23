@@ -32,6 +32,11 @@ public:
     void saved(const std::filesystem::path& path, const FileStamp& stamp, std::uint64_t state, std::uint64_t version) override;
     Status open(const std::filesystem::path& path) override;
     bool busy() const override;
+    mcp::ScriptState script() const override;
+    Status edit_script(const std::string& label, Graph graph) override;
+    void script_saved(const FileStamp& stamp, std::uint64_t state, std::uint64_t version) override;
+    UndoStack& history(bool script) override;
+    void step(bool undo, bool script) override;
     json state() const override;
     json actions() const override;
     Status invoke(const std::string& id) override;

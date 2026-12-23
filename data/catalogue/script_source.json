@@ -1,0 +1,1020 @@
+{
+ "about": "Made by tools/read_script_source.cpp from g_script.c and g_script_actions.c of both games (GPL-3.0-or-later). Do not edit by hand.",
+ "et260b": {
+  "events": {
+   "activate": "G_Script_EventMatch_StringEqual",
+   "buildstart": "G_Script_EventMatch_StringEqual",
+   "built": "G_Script_EventMatch_StringEqual",
+   "death": "NULL",
+   "decayed": "G_Script_EventMatch_StringEqual",
+   "defused": "NULL",
+   "destroyed": "G_Script_EventMatch_StringEqual",
+   "dynamited": "NULL",
+   "failed": "NULL",
+   "message": "G_Script_EventMatch_StringEqual",
+   "mg42": "G_Script_EventMatch_StringEqual",
+   "pain": "G_Script_EventMatch_IntInRange",
+   "playerstart": "NULL",
+   "rebirth": "NULL",
+   "spawn": "NULL",
+   "stopcam": "NULL",
+   "trigger": "G_Script_EventMatch_StringEqual"
+  },
+  "actions": {
+   "abortifnotsingleplayer": {
+    "function": "G_ScriptAction_AbortIfNotSinglePlayer",
+    "words": []
+   },
+   "abortifwarmup": {
+    "function": "G_ScriptAction_AbortIfWarmup",
+    "words": []
+   },
+   "abortmove": {
+    "function": "G_ScriptAction_AbortMove",
+    "words": []
+   },
+   "accum": {
+    "function": "G_ScriptAction_Accum",
+    "words": [
+     "abort_if_bitset",
+     "abort_if_equal",
+     "abort_if_greater_than",
+     "abort_if_less_than",
+     "abort_if_not_bitset",
+     "abort_if_not_equal",
+     "abort_if_not_equals",
+     "bitreset",
+     "bitset",
+     "inc",
+     "random",
+     "set",
+     "set_to_dynamitecount",
+     "trigger_if_equal",
+     "wait_while_equal"
+    ]
+   },
+   "addtankammo": {
+    "function": "G_ScriptAction_AddTankAmmo",
+    "words": []
+   },
+   "aiscriptname": {
+    "function": "G_ScriptAction_AIScriptName",
+    "words": []
+   },
+   "alertentity": {
+    "function": "G_ScriptAction_AlertEntity",
+    "words": []
+   },
+   "allowtankenter": {
+    "function": "G_ScriptAction_AllowTankEnter",
+    "words": [
+     "on",
+     "yes"
+    ]
+   },
+   "allowtankexit": {
+    "function": "G_ScriptAction_AllowTankExit",
+    "words": [
+     "on",
+     "yes"
+    ]
+   },
+   "attachtotag": {
+    "function": "G_ScriptAction_TagConnect",
+    "words": []
+   },
+   "attatchtotrain": {
+    "function": "G_ScriptAction_AttatchToTrain",
+    "words": []
+   },
+   "botgebugging": {
+    "function": "G_ScriptAction_BotDebugging",
+    "words": [
+     "off",
+     "on"
+    ]
+   },
+   "changemodel": {
+    "function": "G_ScriptAction_ChangeModel",
+    "words": []
+   },
+   "construct": {
+    "function": "G_ScriptAction_Construct",
+    "words": []
+   },
+   "constructible_chargebarreq": {
+    "function": "G_ScriptAction_ConstructibleChargeBarReq",
+    "words": []
+   },
+   "constructible_class": {
+    "function": "G_ScriptAction_ConstructibleClass",
+    "words": []
+   },
+   "constructible_constructxpbonus": {
+    "function": "G_ScriptAction_ConstructibleConstructXPBonus",
+    "words": []
+   },
+   "constructible_destructxpbonus": {
+    "function": "G_ScriptAction_ConstructibleDestructXPBonus",
+    "words": []
+   },
+   "constructible_duration": {
+    "function": "G_ScriptAction_ConstructibleDuration",
+    "words": []
+   },
+   "constructible_health": {
+    "function": "G_ScriptAction_ConstructibleHealth",
+    "words": []
+   },
+   "constructible_weaponclass": {
+    "function": "G_ScriptAction_ConstructibleWeaponclass",
+    "words": []
+   },
+   "cvar": {
+    "function": "G_ScriptAction_Cvar",
+    "words": [
+     "abort_if_bitset",
+     "abort_if_equal",
+     "abort_if_equals",
+     "abort_if_greater_than",
+     "abort_if_less_than",
+     "abort_if_not_bitset",
+     "abort_if_not_equal",
+     "abort_if_not_equals",
+     "bitreset",
+     "bitset",
+     "inc",
+     "random",
+     "set",
+     "trigger_if_equal",
+     "wait_while_equal"
+    ]
+   },
+   "disablemessage": {
+    "function": "G_ScriptAction_DisableMessage",
+    "words": []
+   },
+   "disablespeaker": {
+    "function": "G_ScriptAction_DisableSpeaker",
+    "words": []
+   },
+   "enablespeaker": {
+    "function": "G_ScriptAction_EnableSpeaker",
+    "words": []
+   },
+   "entityscriptname": {
+    "function": "G_ScriptAction_EntityScriptName",
+    "words": []
+   },
+   "faceangles": {
+    "function": "G_ScriptAction_FaceAngles",
+    "words": [
+     "accel",
+     "deccel",
+     "gototime"
+    ]
+   },
+   "fadeallsounds": {
+    "function": "G_ScriptAction_FadeAllSounds",
+    "words": [
+     "down",
+     "up"
+    ]
+   },
+   "followpath": {
+    "function": "G_ScriptAction_FollowPath",
+    "words": [
+     "length",
+     "wait"
+    ]
+   },
+   "followspline": {
+    "function": "G_ScriptAction_FollowSpline",
+    "words": [
+     "accum",
+     "dampin",
+     "dampout",
+     "globalaccum",
+     "length",
+     "roll",
+     "wait"
+    ]
+   },
+   "freezeanimation": {
+    "function": "G_ScriptAction_FreezeAnimation",
+    "words": []
+   },
+   "globalaccum": {
+    "function": "G_ScriptAction_GlobalAccum",
+    "words": [
+     "abort_if_bitset",
+     "abort_if_equal",
+     "abort_if_greater_than",
+     "abort_if_less_than",
+     "abort_if_not_bitset",
+     "abort_if_not_equal",
+     "abort_if_not_equals",
+     "bitreset",
+     "bitset",
+     "inc",
+     "random",
+     "set",
+     "trigger_if_equal",
+     "wait_while_equal"
+    ]
+   },
+   "gotomarker": {
+    "function": "G_ScriptAction_GotoMarker",
+    "words": [
+     "accel",
+     "deccel",
+     "relative",
+     "turntotarget",
+     "wait"
+    ]
+   },
+   "halt": {
+    "function": "G_ScriptAction_Halt",
+    "words": []
+   },
+   "kill": {
+    "function": "G_ScriptAction_Kill",
+    "words": []
+   },
+   "mu_fade": {
+    "function": "G_ScriptAction_MusicFade",
+    "words": []
+   },
+   "mu_play": {
+    "function": "G_ScriptAction_MusicPlay",
+    "words": []
+   },
+   "mu_queue": {
+    "function": "G_ScriptAction_MusicQueue",
+    "words": []
+   },
+   "mu_start": {
+    "function": "G_ScriptAction_MusicStart",
+    "words": []
+   },
+   "mu_stop": {
+    "function": "G_ScriptAction_MusicStop",
+    "words": []
+   },
+   "playanim": {
+    "function": "G_ScriptAction_PlayAnim",
+    "words": [
+     "forever",
+     "looping",
+     "rate",
+     "untilreachmarker"
+    ]
+   },
+   "playsound": {
+    "function": "G_ScriptAction_PlaySound",
+    "words": [
+     "looping",
+     "volume"
+    ]
+   },
+   "print": {
+    "function": "G_ScriptAction_Print",
+    "words": []
+   },
+   "printaccum": {
+    "function": "G_ScriptAction_PrintAccum",
+    "words": []
+   },
+   "printglobalaccum": {
+    "function": "G_ScriptAction_PrintGlobalAccum",
+    "words": []
+   },
+   "remapshader": {
+    "function": "G_ScriptAction_ShaderRemap",
+    "words": []
+   },
+   "remapshaderflush": {
+    "function": "G_ScriptAction_ShaderRemapFlush",
+    "words": []
+   },
+   "remove": {
+    "function": "G_ScriptAction_RemoveEntity",
+    "words": []
+   },
+   "removebot": {
+    "function": "G_ScriptAction_RemoveBot",
+    "words": []
+   },
+   "repairmg42": {
+    "function": "G_ScriptAction_RepairMG42",
+    "words": []
+   },
+   "resetscript": {
+    "function": "G_ScriptAction_ResetScript",
+    "words": []
+   },
+   "set": {
+    "function": "etpro_ScriptAction_SetValues",
+    "words": [
+     "classname",
+     "targetname"
+    ]
+   },
+   "setaasstate": {
+    "function": "G_ScriptAction_SetAASState",
+    "words": [
+     "avoid",
+     "disabled",
+     "enabled"
+    ]
+   },
+   "setautospawn": {
+    "function": "G_ScriptAction_SetAutoSpawn",
+    "words": []
+   },
+   "setbotgoalpriority": {
+    "function": "G_ScriptAction_SetBotGoalPriority",
+    "words": [
+     "allies",
+     "axis",
+     "both",
+     "level"
+    ]
+   },
+   "setbotgoalstate": {
+    "function": "G_ScriptAction_SetBotGoalState",
+    "words": [
+     "active",
+     "allies",
+     "axis",
+     "both",
+     "inactive"
+    ]
+   },
+   "setchargetimefactor": {
+    "function": "G_ScriptAction_SetChargeTimeFactor",
+    "words": [
+     "covertops",
+     "engineer",
+     "fieldops",
+     "lieutenant",
+     "medic",
+     "soldier"
+    ]
+   },
+   "setdamagable": {
+    "function": "G_ScriptAction_SetDamagable",
+    "words": []
+   },
+   "setdebuglevel": {
+    "function": "G_ScriptAction_SetDebugLevel",
+    "words": []
+   },
+   "setglobalfog": {
+    "function": "G_ScriptAction_SetGlobalFog",
+    "words": []
+   },
+   "sethqstatus": {
+    "function": "G_ScriptAction_SetHQStatus",
+    "words": []
+   },
+   "setinitialcamera": {
+    "function": "G_ScriptAction_SetInitialCamera",
+    "words": []
+   },
+   "setmodelfrombrushmodel": {
+    "function": "G_ScriptAction_SetModelFromBrushmodel",
+    "words": [
+     "nonsolid",
+     "useoriginforpvs"
+    ]
+   },
+   "setposition": {
+    "function": "G_ScriptAction_SetPosition",
+    "words": []
+   },
+   "setrotation": {
+    "function": "G_ScriptAction_SetRotation",
+    "words": []
+   },
+   "setspeed": {
+    "function": "G_ScriptAction_SetSpeed",
+    "words": [
+     "gravity",
+     "lowgravity"
+    ]
+   },
+   "setstate": {
+    "function": "G_ScriptAction_SetState",
+    "words": [
+     "default",
+     "invisible",
+     "underconstruction"
+    ]
+   },
+   "settankammo": {
+    "function": "G_ScriptAction_SetTankAmmo",
+    "words": []
+   },
+   "spawnbot": {
+    "function": "G_ScriptAction_SpawnBot",
+    "words": []
+   },
+   "spawnrubble": {
+    "function": "G_ScriptAction_SpawnRubble",
+    "words": []
+   },
+   "startanimation": {
+    "function": "G_ScriptAction_StartAnimation",
+    "words": [
+     "nolerp",
+     "noloop",
+     "norandom"
+    ]
+   },
+   "startcam": {
+    "function": "G_ScriptAction_StartCam",
+    "words": []
+   },
+   "stopcam": {
+    "function": "G_ScriptAction_StopCam",
+    "words": []
+   },
+   "stoprotation": {
+    "function": "G_ScriptAction_StopRotation",
+    "words": []
+   },
+   "stopsound": {
+    "function": "G_ScriptAction_StopSound",
+    "words": []
+   },
+   "togglespeaker": {
+    "function": "G_ScriptAction_ToggleSpeaker",
+    "words": []
+   },
+   "trigger": {
+    "function": "G_ScriptAction_Trigger",
+    "words": [
+     "activator",
+     "global",
+     "player",
+     "self"
+    ]
+   },
+   "unfreezeanimation": {
+    "function": "G_ScriptAction_UnFreezeAnimation",
+    "words": []
+   },
+   "wait": {
+    "function": "G_ScriptAction_Wait",
+    "words": [
+     "random"
+    ]
+   },
+   "wm_addteamvoiceannounce": {
+    "function": "G_ScriptAction_AddTeamVoiceAnnounce",
+    "words": []
+   },
+   "wm_allied_respawntime": {
+    "function": "G_ScriptAction_AlliedRespawntime",
+    "words": []
+   },
+   "wm_announce": {
+    "function": "G_ScriptAction_Announce",
+    "words": []
+   },
+   "wm_announce_icon": {
+    "function": "G_ScriptAction_Announce_Icon",
+    "words": []
+   },
+   "wm_axis_respawntime": {
+    "function": "G_ScriptAction_AxisRespawntime",
+    "words": []
+   },
+   "wm_endround": {
+    "function": "G_ScriptAction_EndRound",
+    "words": []
+   },
+   "wm_number_of_objectives": {
+    "function": "G_ScriptAction_NumberofObjectives",
+    "words": []
+   },
+   "wm_objective_status": {
+    "function": "G_ScriptAction_ObjectiveStatus",
+    "words": []
+   },
+   "wm_removeteamvoiceannounce": {
+    "function": "G_ScriptAction_RemoveTeamVoiceAnnounce",
+    "words": []
+   },
+   "wm_set_defending_team": {
+    "function": "G_ScriptAction_SetDefendingTeam",
+    "words": []
+   },
+   "wm_set_main_objective": {
+    "function": "G_ScriptAction_SetMainObjective",
+    "words": []
+   },
+   "wm_set_round_timelimit": {
+    "function": "G_ScriptAction_SetRoundTimelimit",
+    "words": []
+   },
+   "wm_setwinner": {
+    "function": "G_ScriptAction_SetWinner",
+    "words": []
+   },
+   "wm_teamvoiceannounce": {
+    "function": "G_ScriptAction_TeamVoiceAnnounce",
+    "words": []
+   },
+   "wm_voiceannounce": {
+    "function": "G_ScriptAction_VoiceAnnounce",
+    "words": []
+   }
+  }
+ },
+ "etlegacy": {
+  "events": {
+   "activate": "G_Script_EventMatch_StringEqual",
+   "buildstart": "G_Script_EventMatch_StringEqual",
+   "built": "G_Script_EventMatch_StringEqual",
+   "death": "NULL",
+   "decayed": "G_Script_EventMatch_StringEqual",
+   "defused": "NULL",
+   "destroyed": "G_Script_EventMatch_StringEqual",
+   "dynamited": "NULL",
+   "exploded": "NULL",
+   "failed": "NULL",
+   "message": "G_Script_EventMatch_StringEqual",
+   "mg42": "G_Script_EventMatch_StringEqual",
+   "pain": "G_Script_EventMatch_IntInRange",
+   "playerstart": "NULL",
+   "rebirth": "NULL",
+   "spawn": "NULL",
+   "stopcam": "NULL",
+   "trigger": "G_Script_EventMatch_StringEqual"
+  },
+  "actions": {
+   "abortifnotsingleplayer": {
+    "function": "G_ScriptAction_AbortIfNotSinglePlayer",
+    "words": []
+   },
+   "abortifwarmup": {
+    "function": "G_ScriptAction_AbortIfWarmup",
+    "words": []
+   },
+   "abortmove": {
+    "function": "G_ScriptAction_AbortMove",
+    "words": []
+   },
+   "accum": {
+    "function": "G_ScriptAction_Accum",
+    "words": [
+     "abort_if_bitset",
+     "abort_if_equal",
+     "abort_if_greater_than",
+     "abort_if_less_than",
+     "abort_if_not_bitset",
+     "abort_if_not_equal",
+     "abort_if_not_equals",
+     "bitreset",
+     "bitset",
+     "inc",
+     "random",
+     "set",
+     "set_to_dynamitecount",
+     "trigger_if_equal",
+     "wait_while_equal"
+    ]
+   },
+   "addtankammo": {
+    "function": "G_ScriptAction_AddTankAmmo",
+    "words": []
+   },
+   "alertentity": {
+    "function": "G_ScriptAction_AlertEntity",
+    "words": []
+   },
+   "allowtankenter": {
+    "function": "G_ScriptAction_AllowTankEnter",
+    "words": [
+     "on",
+     "yes"
+    ]
+   },
+   "allowtankexit": {
+    "function": "G_ScriptAction_AllowTankExit",
+    "words": [
+     "on",
+     "yes"
+    ]
+   },
+   "attachtotag": {
+    "function": "G_ScriptAction_TagConnect",
+    "words": []
+   },
+   "attatchtotrain": {
+    "function": "G_ScriptAction_AttatchToTrain",
+    "words": []
+   },
+   "changemodel": {
+    "function": "G_ScriptAction_ChangeModel",
+    "words": []
+   },
+   "construct": {
+    "function": "G_ScriptAction_Construct",
+    "words": []
+   },
+   "constructible_chargebarreq": {
+    "function": "G_ScriptAction_ConstructibleChargeBarReq",
+    "words": []
+   },
+   "constructible_class": {
+    "function": "G_ScriptAction_ConstructibleClass",
+    "words": []
+   },
+   "constructible_constructxpbonus": {
+    "function": "G_ScriptAction_ConstructibleConstructXPBonus",
+    "words": []
+   },
+   "constructible_destructxpbonus": {
+    "function": "G_ScriptAction_ConstructibleDestructXPBonus",
+    "words": []
+   },
+   "constructible_duration": {
+    "function": "G_ScriptAction_ConstructibleDuration",
+    "words": []
+   },
+   "constructible_health": {
+    "function": "G_ScriptAction_ConstructibleHealth",
+    "words": []
+   },
+   "constructible_weaponclass": {
+    "function": "G_ScriptAction_ConstructibleWeaponclass",
+    "words": []
+   },
+   "create": {
+    "function": "G_ScriptAction_Create",
+    "words": []
+   },
+   "cvar": {
+    "function": "G_ScriptAction_Cvar",
+    "words": [
+     "abort_if_bitset",
+     "abort_if_equal",
+     "abort_if_equals",
+     "abort_if_greater_than",
+     "abort_if_less_than",
+     "abort_if_not_bitset",
+     "abort_if_not_equal",
+     "abort_if_not_equals",
+     "bitreset",
+     "bitset",
+     "inc",
+     "random",
+     "set",
+     "trigger_if_equal",
+     "wait_while_equal"
+    ]
+   },
+   "delete": {
+    "function": "G_ScriptAction_Delete",
+    "words": []
+   },
+   "disablemessage": {
+    "function": "G_ScriptAction_DisableMessage",
+    "words": []
+   },
+   "disablespeaker": {
+    "function": "G_ScriptAction_DisableSpeaker",
+    "words": []
+   },
+   "enablespeaker": {
+    "function": "G_ScriptAction_EnableSpeaker",
+    "words": []
+   },
+   "entityscriptname": {
+    "function": "G_ScriptAction_EntityScriptName",
+    "words": []
+   },
+   "faceangles": {
+    "function": "G_ScriptAction_FaceAngles",
+    "words": [
+     "accel",
+     "deccel",
+     "gototime"
+    ]
+   },
+   "fadeallsounds": {
+    "function": "G_ScriptAction_FadeAllSounds",
+    "words": [
+     "down",
+     "up"
+    ]
+   },
+   "followpath": {
+    "function": "G_ScriptAction_FollowPath",
+    "words": [
+     "length",
+     "wait"
+    ]
+   },
+   "followspline": {
+    "function": "G_ScriptAction_FollowSpline",
+    "words": [
+     "accum",
+     "dampin",
+     "dampout",
+     "globalaccum",
+     "length",
+     "roll",
+     "wait"
+    ]
+   },
+   "freezeanimation": {
+    "function": "G_ScriptAction_FreezeAnimation",
+    "words": []
+   },
+   "globalaccum": {
+    "function": "G_ScriptAction_GlobalAccum",
+    "words": [
+     "abort_if_bitset",
+     "abort_if_equal",
+     "abort_if_greater_than",
+     "abort_if_less_than",
+     "abort_if_not_bitset",
+     "abort_if_not_equal",
+     "abort_if_not_equals",
+     "bitreset",
+     "bitset",
+     "inc",
+     "random",
+     "set",
+     "trigger_if_equal",
+     "wait_while_equal"
+    ]
+   },
+   "gotomarker": {
+    "function": "G_ScriptAction_GotoMarker",
+    "words": [
+     "accel",
+     "deccel",
+     "relative",
+     "turntotarget",
+     "wait"
+    ]
+   },
+   "halt": {
+    "function": "G_ScriptAction_Halt",
+    "words": []
+   },
+   "kill": {
+    "function": "G_ScriptAction_Kill",
+    "words": []
+   },
+   "mu_fade": {
+    "function": "G_ScriptAction_MusicFade",
+    "words": []
+   },
+   "mu_play": {
+    "function": "G_ScriptAction_MusicPlay",
+    "words": []
+   },
+   "mu_queue": {
+    "function": "G_ScriptAction_MusicQueue",
+    "words": []
+   },
+   "mu_start": {
+    "function": "G_ScriptAction_MusicStart",
+    "words": []
+   },
+   "mu_stop": {
+    "function": "G_ScriptAction_MusicStop",
+    "words": []
+   },
+   "playanim": {
+    "function": "G_ScriptAction_PlayAnim",
+    "words": [
+     "forever",
+     "looping",
+     "rate",
+     "untilreachmarker"
+    ]
+   },
+   "playsound": {
+    "function": "G_ScriptAction_PlaySound",
+    "words": [
+     "looping",
+     "volume"
+    ]
+   },
+   "print": {
+    "function": "G_ScriptAction_Print",
+    "words": []
+   },
+   "printaccum": {
+    "function": "G_ScriptAction_PrintAccum",
+    "words": []
+   },
+   "printglobalaccum": {
+    "function": "G_ScriptAction_PrintGlobalAccum",
+    "words": []
+   },
+   "remapshader": {
+    "function": "G_ScriptAction_ShaderRemap",
+    "words": []
+   },
+   "remapshaderflush": {
+    "function": "G_ScriptAction_ShaderRemapFlush",
+    "words": []
+   },
+   "remove": {
+    "function": "G_ScriptAction_RemoveEntity",
+    "words": []
+   },
+   "repairmg42": {
+    "function": "G_ScriptAction_RepairMG42",
+    "words": []
+   },
+   "resetscript": {
+    "function": "G_ScriptAction_ResetScript",
+    "words": []
+   },
+   "set": {
+    "function": "etpro_ScriptAction_SetValues",
+    "words": [
+     "classname",
+     "classname_nospawn"
+    ]
+   },
+   "setautospawn": {
+    "function": "G_ScriptAction_SetAutoSpawn",
+    "words": []
+   },
+   "setchargetimefactor": {
+    "function": "G_ScriptAction_SetChargeTimeFactor",
+    "words": [
+     "covertops",
+     "engineer",
+     "fieldops",
+     "lieutenant",
+     "medic",
+     "soldier"
+    ]
+   },
+   "setdamagable": {
+    "function": "G_ScriptAction_SetDamagable",
+    "words": []
+   },
+   "setdebuglevel": {
+    "function": "G_ScriptAction_SetDebugLevel",
+    "words": []
+   },
+   "setglobalfog": {
+    "function": "G_ScriptAction_SetGlobalFog",
+    "words": []
+   },
+   "sethqstatus": {
+    "function": "G_ScriptAction_SetHQStatus",
+    "words": []
+   },
+   "setmodelfrombrushmodel": {
+    "function": "G_ScriptAction_SetModelFromBrushmodel",
+    "words": [
+     "nonsolid",
+     "useoriginforpvs"
+    ]
+   },
+   "setposition": {
+    "function": "G_ScriptAction_SetPosition",
+    "words": []
+   },
+   "setrotation": {
+    "function": "G_ScriptAction_SetRotation",
+    "words": []
+   },
+   "setspeed": {
+    "function": "G_ScriptAction_SetSpeed",
+    "words": [
+     "gravity",
+     "lowgravity"
+    ]
+   },
+   "setstate": {
+    "function": "G_ScriptAction_SetState",
+    "words": [
+     "default",
+     "invisible",
+     "underconstruction"
+    ]
+   },
+   "settankammo": {
+    "function": "G_ScriptAction_SetTankAmmo",
+    "words": []
+   },
+   "spawnrubble": {
+    "function": "G_ScriptAction_SpawnRubble",
+    "words": []
+   },
+   "startanimation": {
+    "function": "G_ScriptAction_StartAnimation",
+    "words": [
+     "nolerp",
+     "noloop",
+     "norandom"
+    ]
+   },
+   "stoprotation": {
+    "function": "G_ScriptAction_StopRotation",
+    "words": []
+   },
+   "stopsound": {
+    "function": "G_ScriptAction_StopSound",
+    "words": []
+   },
+   "togglespeaker": {
+    "function": "G_ScriptAction_ToggleSpeaker",
+    "words": []
+   },
+   "trigger": {
+    "function": "G_ScriptAction_Trigger",
+    "words": [
+     "activator",
+     "global",
+     "player",
+     "self"
+    ]
+   },
+   "unfreezeanimation": {
+    "function": "G_ScriptAction_UnFreezeAnimation",
+    "words": []
+   },
+   "wait": {
+    "function": "G_ScriptAction_Wait",
+    "words": [
+     "random"
+    ]
+   },
+   "wm_addteamvoiceannounce": {
+    "function": "G_ScriptAction_AddTeamVoiceAnnounce",
+    "words": []
+   },
+   "wm_allied_respawntime": {
+    "function": "G_ScriptAction_AlliedRespawntime",
+    "words": []
+   },
+   "wm_announce": {
+    "function": "G_ScriptAction_Announce",
+    "words": []
+   },
+   "wm_announce_icon": {
+    "function": "G_ScriptAction_Announce_Icon",
+    "words": []
+   },
+   "wm_axis_respawntime": {
+    "function": "G_ScriptAction_AxisRespawntime",
+    "words": []
+   },
+   "wm_endround": {
+    "function": "G_ScriptAction_EndRound",
+    "words": []
+   },
+   "wm_number_of_objectives": {
+    "function": "G_ScriptAction_NumberofObjectives",
+    "words": []
+   },
+   "wm_objective_status": {
+    "function": "G_ScriptAction_ObjectiveStatus",
+    "words": []
+   },
+   "wm_removeteamvoiceannounce": {
+    "function": "G_ScriptAction_RemoveTeamVoiceAnnounce",
+    "words": []
+   },
+   "wm_set_defending_team": {
+    "function": "G_ScriptAction_SetDefendingTeam",
+    "words": []
+   },
+   "wm_set_main_objective": {
+    "function": "G_ScriptAction_SetMainObjective",
+    "words": []
+   },
+   "wm_set_round_timelimit": {
+    "function": "G_ScriptAction_SetRoundTimelimit",
+    "words": []
+   },
+   "wm_setwinner": {
+    "function": "G_ScriptAction_SetWinner",
+    "words": []
+   },
+   "wm_teamvoiceannounce": {
+    "function": "G_ScriptAction_TeamVoiceAnnounce",
+    "words": []
+   },
+   "wm_voiceannounce": {
+    "function": "G_ScriptAction_VoiceAnnounce",
+    "words": []
+   }
+  }
+ }
+}

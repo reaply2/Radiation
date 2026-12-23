@@ -43,6 +43,8 @@ ctest --preset linux-debug --output-on-failure
 ./build/linux-release/bin/SplineEditor --bench --json out/window.json   # needs OpenGL 4.5, shows no window
 ./build/linux-debug/bin/spline-mcp --headless --root <project>
 ./build/linux-debug/bin/spline-mcp --attach        # works in the open editor, see docs/mcp.md
+# The names of script events and actions, from copies of the game sources. A test compares them with script.json:
+./build/linux-debug/bin/spline_script_source <Enemy-Territory>/src/game <etlegacy>/src/game data/catalogue/script_source.json --check
 # The map compiler, from a copy of the netradiant-custom source:
 cmake -S tools/q3map2 -B build/q3map2 -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<source> -DSTB=<folder with stb_image.h> && cmake --build build/q3map2
 ```

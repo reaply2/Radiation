@@ -1,0 +1,505 @@
+#include "script/graph.h"
+
+#include "core/platform.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace spline {
+
+const char* to_string(NodeKind kind) {
+    switch (kind) {
+    case NodeKind::event: return "event";
+    case NodeKind::action: return "action";
+    case NodeKind::flow: return "flow";
+    case NodeKind::call: return "call";
+    case NodeKind::entry: return "entry";
+    case NodeKind::reroute: return "reroute";
+    case NodeKind::comment: return "comment";
+    case NodeKind::frame: return "frame";
+    }
+    return "";
+}
+
+const GraphNode* Graph::find(NodeId id) const {
+    for (const NodePtr& node : nodes) {
+        if (node->id == id) return node.get();
+    }
+    return nullptr;
+}
+
+GraphNode* Graph::change(NodeId id) {
+    for (NodePtr& node : nodes) {
+        if (node->id != id) continue;
+        auto copy = std::make_shared<GraphNode>(*node);
+        GraphNode* out = copy.get();
+        node = std::move(copy);
+        return out;
+    }
+    return nullptr;
+}
+
+NodeId Graph::add(GraphNode node) {
+    if (node.id == 0) node.id = next_id;
+    next_id = std::max(next_id, node.id + 1);
+    const NodeId id = node.id;
+    nodes.push_back(std::make_shared<const GraphNode>(std::move(node)));
+    return id;
+}
+
+void Graph::remove(NodeId id) {
+    std::erase_if(nodes, [&](const NodePtr& n) { return n->id == id; });
+    std::erase_if(wires, [&](const GraphWire& w) { return w.from == id || w.to == id; });
+}
+
+NodeId Graph::next(NodeId from, int pin) const {
+    for (const GraphWire& w : wires) {
+        if (w.from == from && w.pin == pin) return w.to;
+    }
+    return 0;
+}
+
+void Graph::disconnect(NodeId from, int pin) {
+    std::erase_if(wires, [&](const GraphWire& w) { return w.from == from && w.pin == pin; });
+}
+
+Status Graph::connect(GraphWire wire) {
+    const GraphNode *from = find(wire.from), *to = find(wire.to);
+    const auto refuse = [](const char* why, const char* hint) { return Error{ErrorCode::invalid_argument, why, {}, hint}; };
+    if (!from || !to) return refuse("one of the nodes does not exist.", "List the nodes and use their ids.");
+    if (wire.pin >= output_count(*from)) return refuse("this node has no such output.", "Choose one of its outputs.");
+    if (wire.to_pin >= input_count(*to)) return refuse("nothing can lead to this node.", "Events and starts of functions begin a chain.");
+    if (from->function != to->function) return refuse("the nodes are in different functions.", "Use a call node to run a function.");
+    if (from == to) return refuse("a node cannot lead to itself.", "Use a Loop node.");
+    disconnect(wire.from, wire.pin);
+    wires.push_back(wire);
+    return {};
+}
+
+const GraphVariable* Graph::variable(std::string_view name) const {
+    for (const GraphVariable& v : variables) {
+        if (iequals(v.name, name)) return &v;
+    }
+    return nullptr;
+}
+
+const GraphFunction* Graph::function(std::string_view name) const {
+    for (const GraphFunction& f : functions) {
+        if (iequals(f.name, name)) return &f;
+    }
+    return nullptr;
+}
+
+std::vector<NodeId> Graph::chain(NodeId start) const {
+    std::unordered_multimap<NodeId, NodeId> from;
+    for (const GraphWire& w : wires) from.emplace(w.from, w.to);
+    std::vector<NodeId> out{start};
+    std::unordered_set<NodeId> seen{start};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const auto [begin, end] = from.equal_range(out[i]);
+        for (auto it = begin; it != end; ++it) {
+            if (seen.insert(it->second).second) out.push_back(it->second);
+        }
+    }
+    return out;
+}
+
+// ---- Flow nodes
+
+const std::vector<FlowNode>& flow_nodes() {
+    static const std::vector<FlowNode> nodes = [] {
+        const auto arg = [](const char* name, ArgType type, const char* text, const char* preset, std::vector<std::string> words = {}) {
+            ScriptArg a;
+            a.name = name, a.type = type, a.text = text, a.preset = preset, a.words = std::move(words);
+            return a;
+        };
+        return std::vector<FlowNode>{
+            {"branch", "If", "Compares a number and goes on in one of two ways.", "If gates_open is 2, end the round, or else show a message.", {""}, {"Yes", "No"},
+             {arg("what", ArgType::variable, "A number, or for example: cvar g_gametype", ""), arg("is", ArgType::choice, "How to compare", "==", {"==", "!=", "<", ">", "<=", ">=", "bit on", "bit off"}), arg("value", ArgType::integer, "What to compare with", "1")}},
+            {"sequence", "One after the other", "Runs each output to its end, then the next one. A 'Stop if' inside ends all of it.", "Open the gate, then ring the alarm.", {""}, {"First", "Then"},
+             {arg("outputs", ArgType::integer, "How many, 2 to 8", "2")}},
+            {"random", "One at random", "Goes on in one of its outputs, each as likely as the others.", "Play one of three sounds.", {""}, {"1", "2"},
+             {arg("outputs", ArgType::integer, "How many, 2 to 8", "2")}},
+            {"counter", "Count to", "Adds one each time it is reached, and tells when there are enough.", "After three hits, break the wall.", {""}, {"Reached", "Not yet"},
+             {arg("count", ArgType::integer, "How many times", "3"), arg("start again", ArgType::choice, "Begin at 0 again when it is reached", "yes", {"yes", "no"})}},
+            {"once", "Only once", "Goes on the first time, and never again in this round.", "Announce the first blood once.", {""}, {"First time"}, {}},
+            {"gate", "Gate", "Lets things through while it is open.", "Ring the alarm only while the power is on.", {"Go through", "Open", "Close"}, {"Out"},
+             {arg("at the start", ArgType::choice, "How it is when the map starts", "open", {"open", "closed"})}},
+            {"loop", "Repeat", "Runs its first output again and again, with a pause in between.", "Blink a light every second.", {""}, {"Each time", "Done"},
+             {arg("times", ArgType::text, "A number, or forever", "5"), arg("pause", ArgType::milliseconds, "Milliseconds between two rounds, at least 50. Without a pause the game would stop.", "1000")}},
+        };
+    }();
+    return nodes;
+}
+
+const FlowNode* flow_node(std::string_view name) {
+    for (const FlowNode& f : flow_nodes()) {
+        if (f.name == name) return &f;
+    }
+    return nullptr;
+}
+
+int output_count(const GraphNode& node) {
+    if (node.kind == NodeKind::comment || node.kind == NodeKind::frame) return 0;
+    if (node.kind != NodeKind::flow) return 1;
+    if (node.name == "sequence" || node.name == "random") return std::clamp(node.args.empty() ? 2 : std::atoi(node.args[0].c_str()), 2, 8);
+    const FlowNode* f = flow_node(node.name);
+    return f ? static_cast<int>(f->outputs.size()) : 1;
+}
+
+int input_count(const GraphNode& node) {
+    if (node.kind == NodeKind::comment || node.kind == NodeKind::frame || node.kind == NodeKind::event || node.kind == NodeKind::entry) return 0;
+    if (node.kind != NodeKind::flow) return 1;
+    const FlowNode* f = flow_node(node.name);
+    return f ? static_cast<int>(f->inputs.size()) : 1;
+}
+
+std::string output_name(const GraphNode& node, int pin) {
+    if (node.kind != NodeKind::flow) return {};
+    if (node.name == "random") return std::to_string(pin + 1);
+    if (node.name == "sequence") return pin == 0 ? "First" : "Then";
+    const FlowNode* f = flow_node(node.name);
+    return f && pin < static_cast<int>(f->outputs.size()) ? f->outputs[static_cast<std::size_t>(pin)] : std::string();
+}
+
+// ---- Import and layout
+
+namespace {
+
+// The node chain of one handler. Gives the event node.
+NodeId import_handler(Graph& graph, const std::string& block, int copy, const ScriptHandler& handler) {
+    GraphNode event;
+    event.kind = NodeKind::event;
+    event.name = handler.event;
+    event.block = block;
+    event.copy = copy;
+    event.args = handler.params;
+    event.end_comments = handler.end_comments;
+    event.lead = handler.lead;
+    event.origin = std::make_shared<const ScriptHandler>(handler);
+    const NodeId first = graph.add(std::move(event));
+    NodeId last = first;
+    for (const ScriptAction& action : handler.actions) {
+        GraphNode node;
+        node.name = action.name;
+        node.args = action.args;
+        node.comments = action.comments;
+        node.side_comment = action.side_comment;
+        const NodeId id = graph.add(std::move(node));
+        graph.wires.push_back({last, id, 0, 0});
+        last = id;
+    }
+    return first;
+}
+
+} // namespace
+
+std::string block_key(std::string_view name, int copy) {
+    std::string key = ascii_lower(name);
+    if (copy > 0) key += '\x02' + std::to_string(copy);
+    return key;
+}
+
+Graph import_script(const Script& script) {
+    Graph graph;
+    graph.tail = script.tail;
+    graph.newline = script.newline;
+    graph.broken = script.broken;
+    std::unordered_map<std::string, int> copies;
+    for (const ScriptBlock& block : script.blocks) {
+        const int copy = copies[ascii_lower(block.name)]++;
+        graph.blocks.push_back({block.name, block.lead, block.head, block.tail, block.close});
+        for (const ScriptHandler& handler : block.handlers) import_handler(graph, block.name, copy, handler);
+    }
+    arrange(graph);
+    return graph;
+}
+
+NodeSize node_size(const GraphNode& node) {
+    if (node.kind == NodeKind::comment || node.kind == NodeKind::frame) return {std::max(node.w, 80.0f), std::max(node.h, 40.0f)};
+    if (node.kind == NodeKind::reroute) return {16, 16};
+    const bool keys = node.kind == NodeKind::action && takes_keys(node.name);
+    const std::size_t rows = std::min<std::size_t>(keys ? (node.args.size() + 1) / 2 : node.args.empty() ? 0 : 1, 6);
+    const float pins = output_count(node) > 1 ? 18.0f : 0.0f;
+    return {std::max(270.0f, 64.0f * static_cast<float>(output_count(node))), 30.0f + 18.0f * static_cast<float>(rows) + (node.comments.empty() && node.side_comment.empty() ? 0.0f : 18.0f) + (node.kind == NodeKind::event ? 18.0f : 0.0f) + pins};
+}
+
+void arrange(Graph& graph, const std::vector<NodeId>* only) {
+    constexpr float gap_x = 60, gap_y = 22, row = 90;
+    std::unordered_map<NodeId, std::size_t> index;
+    for (std::size_t i = 0; i < graph.nodes.size(); ++i) index[graph.nodes[i]->id] = i;
+    std::unordered_multimap<NodeId, GraphWire> out;
+    for (const GraphWire& w : graph.wires) out.emplace(w.from, w);
+    std::unordered_set<NodeId> done, chosen;
+    if (only) chosen = {only->begin(), only->end()};
+    const auto wanted = [&](const GraphNode& n) { return n.kind != NodeKind::comment && n.kind != NodeKind::frame && (!only || chosen.contains(n.id)); };
+
+    struct Placed {
+        float right, bottom;
+    };
+    const auto place = [&](NodeId start, float left, float top) {
+        // Depth first with an own stack, because a chain may have thousands of nodes.
+        struct Item {
+            NodeId id;
+            float x, y;
+        };
+        float right = left, bottom = top;
+        std::vector<Item> stack{{start, left, top}};
+        while (!stack.empty()) {
+            const Item item = stack.back();
+            stack.pop_back();
+            const auto at = index.find(item.id);
+            if (at == index.end() || !wanted(*graph.nodes[at->second]) || !done.insert(item.id).second) continue;
+            const float x = std::max(item.x, item.x > left ? right + gap_x - 60 : left);
+            const NodeSize size = node_size(*graph.nodes[at->second]);
+            if (graph.nodes[at->second]->x != x || graph.nodes[at->second]->y != item.y) {
+                auto copy = std::make_shared<GraphNode>(*graph.nodes[at->second]);
+                copy->x = x, copy->y = item.y;
+                graph.nodes[at->second] = std::move(copy);
+            }
+            right = std::max(right, x + size.w + (item.x > left ? 30 : 0));
+            bottom = std::max(bottom, item.y + size.h);
+            std::vector<GraphWire> next;
+            const auto [begin, end] = out.equal_range(item.id);
+            for (auto it = begin; it != end; ++it) next.push_back(it->second);
+            std::sort(next.begin(), next.end(), [](const GraphWire& a, const GraphWire& b) { return a.pin > b.pin; });
+            for (const GraphWire& w : next) stack.push_back({w.to, x + (w.pin == 0 ? 0 : 1), item.y + size.h + gap_y});
+        }
+        return Placed{right, bottom};
+    };
+
+    float origin_x = 0, origin_y = 0;
+    if (only && !only->empty()) {
+        origin_x = origin_y = 1e9f;
+        for (const Graph::NodePtr& n : graph.nodes) {
+            if (chosen.contains(n->id)) origin_x = std::min(origin_x, n->x), origin_y = std::min(origin_y, n->y);
+        }
+    }
+    float y = origin_y;
+    std::vector<std::string> rows;
+    std::unordered_map<std::string, std::vector<NodeId>> starts;
+    std::unordered_set<NodeId> reached;
+    for (const GraphWire& w : graph.wires) {
+        if (!only || chosen.contains(w.from)) reached.insert(w.to);
+    }
+    std::unordered_map<std::string, int> copies;
+    for (const GraphBlock& block : graph.blocks) {
+        if (std::string key = block_key(block.name, copies[ascii_lower(block.name)]++); starts.try_emplace(key).second) rows.push_back(std::move(key));
+    }
+    for (const Graph::NodePtr& n : graph.nodes) {
+        if (!wanted(*n) || (n->kind != NodeKind::event && reached.contains(n->id))) continue;
+        std::string key = n->kind == NodeKind::event ? block_key(n->block, n->copy) : "\x01" + n->function;
+        if (starts.try_emplace(key).second) rows.push_back(key);
+        starts[key].push_back(n->id);
+    }
+    for (const std::string& key : rows) {
+        float x = origin_x, bottom = y;
+        for (const NodeId id : starts[key]) {
+            const Placed placed = place(id, x, y);
+            x = placed.right + gap_x;
+            bottom = std::max(bottom, placed.bottom);
+        }
+        if (bottom > y) y = bottom + row;
+    }
+    // Rings that no event leads to.
+    for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+        if (wanted(*graph.nodes[i]) && !done.contains(graph.nodes[i]->id)) y = place(graph.nodes[i]->id, origin_x, y).bottom + row;
+    }
+}
+
+// ---- Merge
+
+Graph merge_script(const Graph& graph, const Script& base, const Script& theirs, const CompiledGraph& ours, std::vector<std::string>* both) {
+    Graph out = graph;
+    using Key = std::tuple<std::string, std::string, int>; // block, event with parameter, which one of the same name
+    const auto handlers = [](const Script& script) {
+        std::map<Key, const ScriptHandler*> found;
+        std::map<std::pair<std::string, std::string>, int> count;
+        std::map<std::string, int> copies;
+        for (const ScriptBlock& block : script.blocks) {
+            const std::string b = block_key(block.name, copies[ascii_lower(block.name)]++);
+            for (const ScriptHandler& h : block.handlers) {
+                const std::string e = ascii_lower(h.event + " " + h.param());
+                found[{b, e, count[{b, e}]++}] = &h;
+            }
+        }
+        return found;
+    };
+    const auto old = handlers(base), now = handlers(theirs), mine = handlers(ours.script);
+    std::map<Key, NodeId> event_nodes;
+    {
+        std::map<std::pair<std::string, std::string>, int> count;
+        std::map<std::string, int> copies;
+        for (std::size_t b = 0; b < ours.script.blocks.size(); ++b) {
+            const std::string lower = ascii_lower(ours.script.blocks[b].name), name = block_key(lower, copies[lower]++);
+            for (std::size_t h = 0; h < ours.script.blocks[b].handlers.size(); ++h) {
+                const ScriptHandler& handler = ours.script.blocks[b].handlers[h];
+                const std::string e = ascii_lower(handler.event + " " + handler.param());
+                event_nodes[{name, e, count[{name, e}]++}] = ours.nodes[b][h][0];
+            }
+        }
+    }
+    const auto same = [](const ScriptHandler* a, const ScriptHandler* b) { return a && b ? a->same_meaning(*b) : a == b; };
+    const auto get = [](const std::map<Key, const ScriptHandler*>& in, const Key& key) {
+        const auto it = in.find(key);
+        return it == in.end() ? nullptr : it->second;
+    };
+    const auto is_helper = [](const Key& key) { return std::get<1>(key).starts_with("trigger " + std::string(helper_prefix)); };
+    // A changed helper belongs to a flow node, which text cannot change. The whole block is taken then.
+    std::set<std::string> whole;
+    std::set<Key> keys;
+    for (const auto* list : {&old, &now}) {
+        for (const auto& [key, h] : *list) keys.insert(key);
+    }
+    for (const Key& key : keys) {
+        if (is_helper(key) && !same(get(old, key), get(now, key))) whole.insert(std::get<0>(key));
+    }
+    std::map<std::string, std::pair<std::string, int>> names; // by key
+    {
+        std::map<std::string, int> copies;
+        for (const ScriptBlock& b : theirs.blocks) {
+            const int copy = copies[ascii_lower(b.name)]++;
+            names[block_key(b.name, copy)] = {b.name, copy};
+        }
+    }
+    const auto remove_chain = [&](NodeId event) {
+        // Only what nothing else leads to.
+        std::vector<NodeId> list = out.chain(event);
+        std::unordered_set<NodeId> gone{list.begin(), list.end()};
+        for (bool again = true; again;) {
+            again = false;
+            for (const GraphWire& w : out.wires) {
+                if (w.to != event && gone.contains(w.to) && !gone.contains(w.from)) gone.erase(w.to), again = true;
+            }
+        }
+        std::erase_if(out.nodes, [&](const Graph::NodePtr& n) { return gone.contains(n->id); });
+        std::erase_if(out.wires, [&](const GraphWire& w) { return gone.contains(w.from) || gone.contains(w.to); });
+    };
+    float bottom = 0;
+    for (const Graph::NodePtr& n : out.nodes) bottom = std::max(bottom, n->y + node_size(*n).h);
+    float right = 0;
+    for (const Key& key : keys) {
+        const std::string& block = std::get<0>(key);
+        const ScriptHandler *was = get(old, key), *is = get(now, key), *my = get(mine, key);
+        if (!whole.contains(block) && (same(was, is) || same(my, is))) continue;
+        if (is_helper(key) && !is) continue;
+        if (both && !same(was, my)) both->push_back(names.contains(block) ? names[block].first + ": " + std::get<1>(key) : block + ": " + std::get<1>(key));
+        const auto node = event_nodes.find(key);
+        float x = right, y = bottom + 90;
+        const bool had = node != event_nodes.end() && out.find(node->second);
+        if (had) {
+            x = out.find(node->second)->x, y = out.find(node->second)->y;
+            remove_chain(node->second);
+        }
+        if (!is) continue;
+        const NodeId made = import_handler(out, names[block].first, names[block].second, *is);
+        GraphNode* event = out.change(made);
+        event->x = x, event->y = y;
+        const std::vector<NodeId> list = out.chain(made);
+        arrange(out, &list);
+        if (!had) right += 330;
+    }
+    std::map<std::string, int> seen;
+    for (const ScriptBlock& block : theirs.blocks) {
+        int left = seen[ascii_lower(block.name)]++;
+        const auto it = std::find_if(out.blocks.begin(), out.blocks.end(), [&](const GraphBlock& b) { return iequals(b.name, block.name) && left-- == 0; });
+        if (it == out.blocks.end()) out.blocks.push_back({block.name, block.lead, block.head, block.tail, block.close});
+        else *it = {block.name, block.lead, block.head, block.tail, block.close};
+    }
+    std::erase_if(out.blocks, [&](const GraphBlock& b) {
+        return base.find(b.name) && !theirs.find(b.name) && std::none_of(out.nodes.begin(), out.nodes.end(), [&](const Graph::NodePtr& n) { return n->kind == NodeKind::event && iequals(n->block, b.name); });
+    });
+    out.tail = theirs.tail;
+    out.broken = theirs.broken;
+    return out;
+}
+
+// ---- Editing
+
+class GraphDocument::Step final : public Command {
+public:
+    Step(GraphDocument& document, std::string label, Graph before, Graph after) : Command(std::move(label)), document_(document), before_(std::move(before)), after_(std::move(after)) {
+        std::unordered_set<const GraphNode*> old;
+        for (const Graph::NodePtr& n : before_.nodes) old.insert(n.get());
+        for (const Graph::NodePtr& n : after_.nodes) {
+            if (!old.contains(n.get())) bytes_ += 600;
+        }
+        bytes_ += (before_.nodes.size() + after_.nodes.size()) * sizeof(Graph::NodePtr) + (before_.wires.size() + after_.wires.size()) * sizeof(GraphWire) + 1000;
+    }
+    void undo() override { document_.show(before_); }
+    void redo() override { document_.show(after_); }
+    std::size_t memory_bytes() const override { return bytes_; }
+
+private:
+    GraphDocument& document_;
+    Graph before_, after_;
+    std::size_t bytes_ = 0;
+};
+
+namespace {
+
+bool same_graph(const Graph& a, const Graph& b) {
+    return a.nodes == b.nodes && a.wires == b.wires && a.variables == b.variables && a.functions == b.functions && a.tail == b.tail &&
+           std::equal(a.blocks.begin(), a.blocks.end(), b.blocks.begin(), b.blocks.end(), [](const GraphBlock& x, const GraphBlock& y) { return x.name == y.name && x.lead == y.lead && x.head == y.head && x.tail == y.tail && x.close == y.close; });
+}
+
+} // namespace
+
+void GraphDocument::show(const Graph& graph) {
+    // A number that was used once is never given again, also after undo.
+    const NodeId next = std::max(graph_.next_id, graph.next_id);
+    graph_ = graph;
+    graph_.next_id = next;
+    ++version_;
+}
+
+Status GraphDocument::edit(std::string label, const std::function<Status(Graph&)>& change) {
+    drop_preview();
+    Graph after = graph_;
+    if (const Status status = change(after); !status) return status;
+    if (same_graph(graph_, after)) return {};
+    Graph before = graph_;
+    show(after);
+    history_.push(std::make_unique<Step>(*this, std::move(label), std::move(before), std::move(after)));
+    return {};
+}
+
+void GraphDocument::preview(Graph graph) {
+    if (!before_) before_ = std::make_unique<Graph>(graph_);
+    show(graph);
+}
+
+void GraphDocument::drop_preview() {
+    if (!before_) return;
+    const std::unique_ptr<Graph> before = std::move(before_);
+    show(*before);
+}
+
+void GraphDocument::keep_preview(std::string label) {
+    if (!before_) return;
+    Graph before = std::move(*before_);
+    before_.reset();
+    if (!same_graph(before, graph_)) history_.push(std::make_unique<Step>(*this, std::move(label), std::move(before), graph_));
+}
+
+void GraphDocument::undo() {
+    drop_preview();
+    history_.undo();
+}
+
+void GraphDocument::redo() {
+    drop_preview();
+    history_.redo();
+}
+
+void GraphDocument::replace(Graph graph) {
+    before_.reset();
+    graph_ = std::move(graph);
+    history_ = UndoStack{std::size_t{128} << 20};
+    ++version_;
+}
+
+} // namespace spline

@@ -889,6 +889,16 @@ TEST_CASE("AI assistants work in the open window") {
         good("apply_edits", {{"document_id", "editor"}, {"edits", {{{"op", "add_entity"}, {"classname", "light"}}}}});
         good("save_map", {{"document_id", "editor"}});
         check(good("get_status")["structuredContent"]["editor"]["modified"] == false, "the map was not saved");
+        // The script of the open map, with its own undo steps, saved with the map.
+        const std::string script = "game_manager\n{\n\tspawn\n\t{\n\t\twait 500\n\t\tglobalaccum 2 inc 1\n\t}\n}\n";
+        good("compile_graph", {{"document_id", "editor"}, {"text", script}, {"in_editor", true}});
+        check(good("simulate_event", {{"document_id", "editor"}, {"seconds", 2}})["structuredContent"]["shared_numbers"][2] == 1, "the script of the editor did not run");
+        check(good("undo", {{"document_id", "editor"}, {"script", true}})["structuredContent"]["labels"][0] == "Script from MCP", "the script was not one undo step");
+        check(good("import_script", {{"document_id", "editor"}})["structuredContent"]["node_count"] == 0, "undo did not reach the script");
+        good("redo", {{"document_id", "editor"}, {"script", true}});
+        check(good("get_status")["structuredContent"]["editor"]["modified"] == true, "the new script does not count as a change");
+        check(!good("save_map", {{"document_id", "editor"}})["structuredContent"].contains("script_problem"), "the script was not saved");
+        check(good("get_status")["structuredContent"]["editor"]["modified"] == false, "the script still counts as changed");
         check(call("save_map", {{"document_id", "editor"}, {"path", "../../outside.map"}})["isError"] == true, "it saves outside of the project");
         // The last byte ends the connection. The editor answers and hangs up.
         pipe.write({&mcp::end_of_input, 1});
@@ -913,8 +923,270 @@ TEST_CASE("AI assistants work in the open window") {
     if (!finished) return;
     CHECK(editor.document().content().entities.size() == 2);
     CHECK_FALSE(editor.modified());
+    const auto saved = read_file(script_file_of(editor.path()), 10000);
+    CHECK((saved && saved->find("globalaccum 2 inc 1") != std::string::npos));
     // Nobody else can listen under the same name.
     const auto second = listen_locally(name);
     REQUIRE_FALSE(second);
     CHECK(second.error().code == ErrorCode::conflict);
+}
+
+namespace {
+// Types into the field that has the keyboard.
+void type(Window& w, const std::string& text) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.windowID = w.app->window_id();
+    e.text.text = text.c_str();
+    SDL_PushEvent(&e);
+    w.app->settle(0.1);
+}
+void script_settle(Window& w) {
+    for (int i = 0; i < 100; ++i) {
+        w.app->settle(1);
+        if (!w.app->editor().busy() && !w.app->workbench().script().testing()) break;
+    }
+    w.app->settle(0.05);
+}
+} // namespace
+
+TEST_CASE("A script is made with the mouse, tested, undone and saved", "[window][script]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    ScriptPanel& panel = w.app->workbench().script();
+    ScriptSession& script = editor.script;
+    REQUIRE(editor.edit("Lift", [](MapEdit& e) -> Status {
+        const auto id = e.add_entity("script_mover");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 100"); !s) return s;
+        return e.set_key(*id, "targetname", "lift");
+    }));
+    const ObjectId lift = editor.document().content().entities.back().id;
+    editor.select({lift});
+
+    // Right-click, Add script: it gets a name, and we choose what it waits for.
+    w.app->workbench().actions().run("script.add");
+    script_settle(w);
+    CHECK(*editor.document().content().entities.back().find("scriptname") == "lift");
+    type(w, "somebody uses");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    REQUIRE(script.graph().nodes.size() == 1);
+    const NodeId event = script.graph().nodes[0]->id;
+    CHECK(script.graph().nodes[0]->name == "activate");
+    CHECK(script.graph().nodes[0]->block == "lift");
+    CHECK(panel.focused());
+
+    // Drag from the event into empty space, and search in plain words.
+    const auto drag = [&](ImVec2 from, ImVec2 to) {
+        w.mouse(from);
+        w.mouse(from, SDL_BUTTON_LEFT, true);
+        w.mouse({(from.x + to.x) / 2, (from.y + to.y) / 2});
+        w.mouse(to);
+        w.mouse(to, SDL_BUTTON_LEFT, false);
+        script_settle(w);
+    };
+    const ImVec2 dot = panel.pin_place(event, 0, true);
+    drag(dot, {dot.x, dot.y + 60});
+    type(w, "tell everyone");
+    w.keep("out/script_search.png");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    REQUIRE(script.graph().nodes.size() == 2);
+    const NodeId say = script.graph().nodes[1]->id;
+    CHECK(script.graph().nodes[1]->name == "wm_announce");
+    CHECK(script.graph().next(event) == say);
+
+    // Clicking the dot adds one in between.
+    w.click(panel.pin_place(event, 0, true));
+    script_settle(w);
+    type(w, "wait");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    REQUIRE(script.graph().nodes.size() == 3);
+    const NodeId wait = script.graph().nodes[2]->id;
+    CHECK(script.graph().next(event) == wait);
+    CHECK(script.graph().next(wait) == say);
+
+    // A node is moved with the mouse, as one step.
+    const float x = script.graph().find(say)->x;
+    const std::size_t steps = script.document().history().position();
+    const ImVec2 title = panel.node_place(say);
+    drag(title, {title.x + 80, title.y});
+    CHECK(script.graph().find(say)->x > x + 40);
+    CHECK(script.document().history().position() == steps + 1);
+    CHECK(script.checked().compiled.text.find("wait") != std::string::npos);
+    // Ctrl+Z works on the script here, and not on the map.
+    const std::size_t map_steps = editor.document().history().position();
+    w.key(SDLK_Z, SDL_SCANCODE_Z, SDL_KMOD_LCTRL);
+    CHECK(script.graph().find(say)->x == x);
+    CHECK(editor.document().history().position() == map_steps);
+
+    // Delete joins the rest.
+    w.click(panel.node_place(wait));
+    w.key(SDLK_DELETE, SDL_SCANCODE_DELETE);
+    script_settle(w);
+    CHECK(script.graph().nodes.size() == 2);
+    CHECK(script.graph().next(event) == say);
+    CHECK(editor.document().content().entities.back().id == lift);
+
+    // The test run shows what players read.
+    panel.test_run({{1000, "lift", "activate", "axis"}});
+    panel.show_tab(1);
+    script_settle(w);
+    REQUIRE(panel.result());
+    bool read = false;
+    for (const SimStep& s : panel.result()->steps) read |= s.text.starts_with("Everyone reads");
+    CHECK(read);
+    w.keep("out/script_test.png");
+
+    // Saved with the map, and there again when it is opened.
+    editor.save();
+    script_settle(w);
+    CHECK_FALSE(editor.modified());
+    const auto file = read_file(w.dir / "a.script", 1 << 20);
+    REQUIRE(file);
+    CHECK(file->find("activate") != std::string::npos);
+    CHECK(std::filesystem::exists(w.dir / "a.script.graph"));
+    editor.open(w.dir / "a.map");
+    script_settle(w);
+    CHECK(script.graph().nodes.size() == 2);
+    CHECK(script.graph().find(say)->x == x);
+    CHECK_FALSE(editor.modified());
+
+    // Another program changes the file. We hear about it and can merge.
+    w.dir.write("a.script", *file + "\ndoor\n{\n\tspawn\n\t{\n\t\twait 50\n\t}\n}\n");
+    for (int i = 0; i < 60 && !script.outside(); ++i) w.app->settle(0.1), SDL_Delay(50);
+    REQUIRE(script.outside());
+    script.take_merged();
+    CHECK(script.graph().nodes.size() == 4);
+    script_settle(w);
+    CHECK(script.checked().compiled.text.find("door") != std::string::npos);
+}
+
+TEST_CASE("Pictures of the script window", "[.][script-tour]") {
+    Window w("C:/Program Files (x86)/ETLegacy32");
+    Editor& editor = w.app->editor();
+    const char* refs = std::getenv("SPLINE_REFS");
+    if (!refs) SKIP("SPLINE_REFS is not set");
+    w.dir.write("a.script", *read_file(path_from_utf8(std::string(refs) + "/etlegacy/etmain/maps/goldrush.script"), 1 << 22));
+    editor.open(w.dir / "a.map");
+    w.app->workbench().show_script();
+    script_settle(w);
+    ScriptPanel& panel = w.app->workbench().script();
+    for (int i = 0; i < 3; ++i) w.app->draw_frame(1, 0.016f);
+    w.keep("out/tour_script1.png");
+    for (const auto& n : editor.script.graph().nodes) {
+        if (n->name == "trigger" && n->kind == NodeKind::action) {
+            panel.show_node(n->id);
+            break;
+        }
+    }
+    script_settle(w);
+    w.keep("out/tour_script2.png");
+    panel.test_run({{3000, "game_manager", "trigger", "allies_steal_tank"}});
+    panel.show_tab(1);
+    script_settle(w);
+    w.keep("out/tour_script4.png");
+    panel.show_tab(2);
+    script_settle(w);
+    w.keep("out/tour_script5.png");
+    panel.open_search("dynamite is planted");
+    script_settle(w);
+    w.keep("out/tour_script3.png");
+}
+
+TEST_CASE("An objective is added, undone and done again in the map and the script", "[window][script]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    w.app->workbench().actions().run("script.objective");
+    script_settle(w);
+    w.keep("out/objective.png");
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    const std::size_t before = editor.document().content().entities.size();
+    TemplateOptions options;
+    options.id = "vehicle", options.name = "Truck", options.place = {0, -200, -64};
+    REQUIRE(editor.add_objective(options));
+    script_settle(w);
+    const std::size_t nodes = editor.script.graph().nodes.size(), entities = editor.document().content().entities.size();
+    CHECK(nodes > 10);
+    CHECK(entities > before + 5);
+    editor.undo();
+    CHECK(editor.script.graph().nodes.empty());
+    CHECK(editor.document().content().entities.size() == before);
+    editor.redo_script();
+    CHECK(editor.script.graph().nodes.size() == nodes);
+    CHECK(editor.document().content().entities.size() == entities);
+    w.app->workbench().show_script();
+    script_settle(w);
+    w.app->workbench().script().frame_all();
+    script_settle(w);
+    w.keep("out/objective_script.png");
+}
+
+TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "realscript";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    // A larger room, so that everything has its place.
+    REQUIRE(editor.edit("Larger", [&](MapEdit& e) -> Status {
+        std::vector<ObjectId> room;
+        for (const PrimitivePtr& p : editor.document().content().entities[0].primitives) room.push_back(p->id);
+        for (const Entity& entity : editor.document().content().entities) {
+            if (iequals(entity.classname(), "func_group")) room.push_back(entity.id);
+        }
+        if (auto s = resize(editor.document(), e, room, 0, true, 1600, false); !s) return s;
+        return resize(editor.document(), e, room, 1, true, 1400, false);
+    }));
+    int row = 0;
+    const char* only = std::getenv("SPLINE_OBJECTIVE"); // one of them alone, to find out which one is wrong
+    for (const TemplateInfo& t : script_templates()) {
+        if (only && t.id != only) continue;
+        TemplateOptions options;
+        options.id = t.id, options.name = t.subject;
+        options.place = {500.0 + (row % 2) * 700, -100.0 + (row / 2) * 420, 0};
+        ++row;
+        INFO(t.id);
+        REQUIRE(editor.add_objective(options));
+    }
+    // What players would do, one after the other.
+    if (!only) REQUIRE(editor.script.edit("Try it", [](Graph& g) {
+        add_script_text(g, "game_manager\n{\n\ttrigger try\n\t{\n\t\twait 2000\n\t\talertentity old_wall_1\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 axis_capture\n"
+                           "\t\ttrigger bridge_1 \"built final\"\n\t\ttrigger truck_1 go1\n\t\twait 7000\n\t\ttrigger truck_1 go2\n\t\twait 7000\n\t\ttrigger game_manager allies_objective_done\n\t\twait 1000\n\t}\n}\nhelper\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\ttrigger game_manager try\n\t}\n}\n");
+        return Status{};
+    }));
+    if (!only) REQUIRE(editor.edit("Helper", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("info_notnull");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 64"); !s) return s;
+        return e.set_key(*id, "scriptname", "helper");
+    }));
+    script_settle(w);
+    for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s %s\n", p.message.c_str(), p.hint.c_str());
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    for (const std::string& line : play.log()) std::printf("%s\n", line.c_str());
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    CHECK(std::filesystem::exists(home / "etmain/maps/untitled.script"));
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1"});
+    // Another map in its place, to see what the game does on its own.
+    if (const char* other = std::getenv("SPLINE_OTHER_MAP")) std::replace(a.begin(), a.end(), std::string("untitled"), std::string(other));
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(only ? 8 : 35);
+    static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+    std::printf("---- the game\n%s\n", output.c_str());
 }

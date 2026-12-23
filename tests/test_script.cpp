@@ -1,0 +1,894 @@
+// Map scripts: the reader, the catalogue, the checks, the simulator and the graph.
+#include "core/file_io.h"
+#include "core/platform.h"
+#include "map/io.h"
+#include "script/node_list.h"
+#include "script/simulate.h"
+#include "script/templates.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <set>
+
+using namespace spline;
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+const ScriptCatalogue& catalogue() {
+    static const ScriptCatalogue loaded = [] {
+        auto result = ScriptCatalogue::load(fs::path(SPLINE_DATA) / "catalogue");
+        if (!result) FAIL(result.error().text());
+        return std::move(*result);
+    }();
+    return loaded;
+}
+
+const char* const sample = R"(// My map
+
+game_manager
+{
+	spawn
+	{
+		// Two objectives
+		wm_number_of_objectives 2 // the wall and the documents
+		wait 50
+		/* a
+		   long one */
+		wm_announce "The \"big\" wall!"
+	}
+
+	trigger wall destroyed twice
+	{
+		accum 1 inc 1
+		accum 1 abort_if_not_equal 2
+		wm_setwinner 1
+		// nothing after this
+	}
+}
+
+entity Wall { SPAWN { set
+{
+	origin "0 0 8"
+	health 10
+}
+} pain 100
+{
+} }
+// the end
+)";
+
+} // namespace
+
+TEST_CASE("A script is read as the game reads it", "[script]") {
+    const ParsedScript parsed = parse_script(sample);
+    CHECK(parsed.problems.empty());
+    REQUIRE(parsed.script.blocks.size() == 2);
+    const ScriptBlock& manager = parsed.script.blocks[0];
+    CHECK(manager.name == "game_manager");
+    CHECK(manager.line == 3);
+    REQUIRE(manager.handlers.size() == 2);
+    const ScriptHandler& spawn = manager.handlers[0];
+    CHECK(spawn.param().empty());
+    REQUIRE(spawn.actions.size() == 3);
+    CHECK(spawn.actions[0].args == std::vector<std::string>{"2"});
+    CHECK(spawn.actions[0].comments == std::vector<std::string>{"// Two objectives"});
+    CHECK(spawn.actions[0].side_comment == "// the wall and the documents");
+    CHECK(spawn.actions[2].args == std::vector<std::string>{"The \"big\" wall!"});
+    CHECK(spawn.actions[2].comments.size() == 1);
+    CHECK(manager.handlers[1].param() == "wall destroyed twice");
+    CHECK(manager.handlers[1].end_comments.size() == 1);
+    const ScriptBlock& wall = parsed.script.blocks[1];
+    CHECK(wall.name == "Wall");
+    REQUIRE(wall.handlers.size() == 2);
+    CHECK(wall.handlers[0].actions.at(0).args == std::vector<std::string>{"origin", "0 0 8", "health", "10"});
+    CHECK(parsed.script.find("WALL") == &wall);
+}
+
+TEST_CASE("An unedited script is written back byte for byte", "[script]") {
+    for (std::string text : {std::string(sample), std::string(), std::string("a { spawn { wait 50 \n } }"), std::string("  // only a comment"), std::string("a\r\n{\r\n\tspawn\r\n\t{\r\n\t}\r\n}\r\n")}) {
+        CHECK(write_script(parse_script(text).script) == text);
+    }
+}
+
+TEST_CASE("An edited script keeps its meaning and its comments", "[script]") {
+    Script script = parse_script(sample).script;
+    for (ScriptBlock& block : script.blocks) {
+        block.head.clear();
+        for (ScriptHandler& handler : block.handlers) handler.raw.clear(), handler.lead.clear();
+    }
+    std::vector<ScriptLines> lines;
+    const std::string text = write_script(script, &lines);
+    INFO(text);
+    const ParsedScript again = parse_script(text);
+    std::string reason;
+    CHECK(again.problems.empty());
+    CHECK((same_meaning(script, again.script, &reason) || (UNSCOPED_INFO(reason), false)));
+    for (std::size_t b = 0; b < again.script.blocks.size(); ++b) {
+        for (std::size_t h = 0; h < again.script.blocks[b].handlers.size(); ++h) {
+            const ScriptHandler& handler = again.script.blocks[b].handlers[h];
+            for (std::size_t a = 0; a < handler.actions.size(); ++a) {
+                const ScriptLines& at = lines.at(handler.actions[a].line);
+                CHECK((at.block == b && at.handler == h && at.action == static_cast<std::int32_t>(a)));
+            }
+        }
+    }
+}
+
+TEST_CASE("Words are quoted so that the game reads them back", "[script]") {
+    for (const char* word : {"plain", "two words", "with \"quotes\" inside", "//not a comment", "", "a\"b", "tab\there"}) {
+        const std::string text = "a { spawn { wm_announce " + quote_script_word(word) + "\n } }";
+        const ParsedScript parsed = parse_script(text);
+        INFO(text);
+        if (!*word) {
+            CHECK(parsed.script.blocks.at(0).handlers.at(0).actions.at(0).args.empty()); // the game cannot hold one
+        } else {
+            CHECK(parsed.script.blocks.at(0).handlers.at(0).actions.at(0).args == std::vector<std::string>{word});
+        }
+    }
+}
+
+TEST_CASE("A damaged script says where, and loses nothing", "[script]") {
+    struct Case {
+        const char* text;
+        std::uint32_t line;
+    };
+    for (const Case& c : {Case{"a\n{\n spawn\n {\n  wait 50\n }\n", 1}, Case{"a\nspawn\n", 1}, Case{"a {\n{", 2}, Case{"}", 1}, Case{"a { spawn { set x } }", 1}, Case{"a { spawn { wm_announce \"open } }", 1}, Case{"a { spawn", 1}}) {
+        INFO(c.text);
+        const ParsedScript parsed = parse_script(std::string("ok { spawn { } }\n") + c.text);
+        REQUIRE_FALSE(parsed.problems.empty());
+        CHECK(parsed.problems[0].severity == Severity::error);
+        CHECK(parsed.problems[0].line == c.line + 1);
+        CHECK(parsed.script.broken);
+        CHECK(parsed.script.blocks.size() == 1);
+        CHECK(write_script(parsed.script) == std::string("ok { spawn { } }\n") + c.text);
+    }
+    CHECK(parse_script("a { spawn { wait 50 }\n } }").problems.size() == 1); // the brace is a setting of wait
+}
+
+// The rest of the promise that the catalogue agrees with the games is kept by
+// spline_script_source --check, which needs their source.
+TEST_CASE("The catalogue has every event and action of both games", "[script][catalogue]") {
+    const json source = json::parse(*read_file(fs::path(SPLINE_DATA) / "catalogue/script_source.json", 4 << 20));
+    const json text = json::parse(*read_file(fs::path(SPLINE_DATA) / "catalogue/script.json", 4 << 20));
+    std::set<std::string> events, actions;
+    for (const char* game : {"et260b", "etlegacy"}) {
+        for (const auto& [name, x] : source[game]["events"].items()) events.insert(name);
+        for (const auto& [name, x] : source[game]["actions"].items()) actions.insert(name);
+    }
+    CHECK(source["etlegacy"]["actions"].size() == 86);
+    CHECK(source["et260b"]["actions"].size() == 94);
+    CHECK(catalogue().events().size() == events.size());
+    CHECK(catalogue().actions().size() == actions.size());
+    for (const std::string& name : events) CHECK((catalogue().event(name) != nullptr || (UNSCOPED_INFO(name), false)));
+    for (const std::string& name : actions) {
+        INFO(name);
+        const ActionInfo* info = catalogue().action(name);
+        REQUIRE(info);
+        // The words the code looks for are the ones we offer, and no others.
+        std::set<std::string> known, ours;
+        for (const char* game : {"et260b", "etlegacy"}) {
+            if (!source[game]["actions"].contains(name)) continue;
+            for (const json& w : source[game]["actions"][name]["words"]) known.insert(w.get<std::string>());
+        }
+        for (const ScriptOption& o : info->options) ours.insert(o.word);
+        for (const ScriptForm& form : info->forms) {
+            for (const ScriptArg& arg : form.args) {
+                if (arg.type == ArgType::word || arg.type == ArgType::choice) {
+                    for (const std::string& w : arg.words) ours.insert(ascii_lower(w));
+                }
+            }
+        }
+        // Words that are no fixed words of the settings: they are explained in the text or belong to an entity.
+        const std::set<std::string> elsewhere{"self", "global", "player", "activator", "gototime", "forever", "untilreachmarker", "classname", "classname_nospawn", "targetname", "trigger_objective_info", "origin", "func_static", "misc_mg42", "abort_if_equals", "yes", "on"};
+        for (const std::string& w : known) CHECK((ours.contains(w) || elsewhere.contains(w) || (UNSCOPED_INFO("the game knows " << w), false)));
+        for (const std::string& w : ours) {
+            const bool value = w.find_first_not_of("-0123456789") == std::string::npos || w == "no" || w == "off" || w.starts_with("sys_");
+            CHECK((value || known.contains(w) || (UNSCOPED_INFO("the game does not know " << w), false)));
+        }
+    }
+}
+
+TEST_CASE("Every event and action has a title, help and an example that is right", "[script][catalogue]") {
+    std::set<std::string> titles;
+    for (const auto& [name, event] : catalogue().events()) {
+        INFO(name);
+        CHECK_FALSE(event.title.empty());
+        CHECK(titles.insert(event.title).second);
+        CHECK(event.text.size() > 15);
+        const ParsedScript parsed = parse_script("x {\n" + event.example + "\n}");
+        REQUIRE(parsed.problems.empty());
+        CHECK(parsed.script.blocks[0].handlers.at(0).event == name);
+        CHECK((event.original || event.legacy));
+    }
+    for (const auto& [name, action] : catalogue().actions()) {
+        INFO(name);
+        CHECK(action.text.size() > 10);
+        const ParsedScript parsed = parse_script("x { spawn {\n" + action.example + "\n} }");
+        REQUIRE(parsed.problems.empty());
+        const ScriptAction& example = parsed.script.blocks[0].handlers[0].actions.at(0);
+        CHECK(example.name == name);
+        const ReadArgs read = ScriptCatalogue::read_args(action, example.args);
+        CHECK(read.missing == nullptr);
+        for (const ReadArgs::Part& part : read.parts) CHECK((part.arg || part.option));
+        for (const ScriptForm& form : action.forms) {
+            INFO(form.title);
+            CHECK_FALSE(form.title.empty());
+            CHECK(titles.insert(form.title).second);
+            // A new node made from the presets is read back as the same form.
+            std::vector<std::string> args;
+            for (const ScriptArg& arg : form.args) args.push_back(arg.preset.empty() ? "x" : arg.preset);
+            CHECK(&action.forms[action.form_of(args)] == &form);
+        }
+    }
+}
+
+// With SPLINE_REFS set to the folder of the game sources, all their scripts are read.
+// With SPLINE_GAME, those in the pk3 files of that game too.
+TEST_CASE("Real map scripts survive", "[script][real]") {
+    std::vector<std::pair<std::string, std::string>> files; // name and text
+    if (const char* refs = std::getenv("SPLINE_REFS")) {
+        for (const auto& entry : fs::recursive_directory_iterator(path_from_utf8(refs), fs::directory_options::skip_permission_denied)) {
+            const std::string folder = path_to_utf8(entry.path().parent_path().filename());
+            if (entry.path().extension() == ".script" && (folder == "maps" || folder == "mapscripts")) files.emplace_back(path_to_utf8(entry.path()), *read_file(entry.path(), max_script_size));
+        }
+    }
+    if (const char* game = std::getenv("SPLINE_GAME")) {
+        GameProfile profile;
+        profile.base_path = path_from_utf8(game);
+        const auto vfs = Vfs::mount(profile);
+        REQUIRE(vfs);
+        for (const std::string& name : (*vfs)->names()) {
+            if (!name.starts_with("maps/") || !name.ends_with(".script")) continue;
+            const auto text = (*vfs)->read(name);
+            REQUIRE(text);
+            files.emplace_back(name, *text);
+        }
+    }
+    if (files.empty()) SKIP("SPLINE_REFS and SPLINE_GAME are not set");
+    WARN(files.size() << " scripts");
+    for (const auto& [file, text] : files) {
+        INFO(file);
+        ParsedScript parsed = parse_script(text);
+        CHECK_FALSE(parsed.script.broken);
+        CHECK(write_script(parsed.script) == text);
+        const Graph graph = import_script(parsed.script);
+        const CompiledGraph same = compile_graph(graph, catalogue(), GameKind::etlegacy);
+        CHECK(same.problems.empty());
+        CHECK((same.text == text));
+        const auto saved = read_graph_file(write_graph_file(graph, text));
+        REQUIRE(saved);
+        CHECK((compile_graph(saved->graph, catalogue(), GameKind::etlegacy).text == text));
+        const Script before = parsed.script;
+        for (ScriptBlock& block : parsed.script.blocks) {
+            block.head.clear();
+            for (ScriptHandler& handler : block.handlers) handler.raw.clear();
+        }
+        std::string reason;
+        const ParsedScript again = parse_script(write_script(parsed.script));
+        CHECK((same_meaning(before, again.script, &reason) || (UNSCOPED_INFO(reason), false)));
+    }
+}
+
+// ---- Checks
+
+namespace {
+
+std::string problems_of(const std::string& text, GameKind game = GameKind::etlegacy, const MapNames* names = nullptr) {
+    const Script script = parse_script(text).script;
+    std::string out;
+    for (const ScriptProblem& p : check_script(script, {&catalogue(), game, names, {}, {}, {}})) out += std::to_string(p.line) + " " + to_string(p.severity) + ": " + p.message + "\n";
+    return out;
+}
+
+std::string in_spawn(const std::string& action) { return "x {\nspawn {\n" + action + "\n} }"; }
+
+} // namespace
+
+TEST_CASE("Checks find what stops the game", "[script][check]") {
+    const auto has = [](const std::string& text, const char* part) {
+        INFO(text);
+        CHECK(text.find(part) != std::string::npos);
+    };
+    has(problems_of(in_spawn("waitt 50")), "3 error: The game has no action 'waitt'");
+    has(problems_of("x { begin { } }"), "error: The game has no event 'begin'");
+    has(problems_of(in_spawn("wait")), "3 error: 'wait' needs a setting: time");
+    has(problems_of(in_spawn("wait soon")), "'soon' is not a number");
+    has(problems_of(in_spawn("accum 10 inc 1")), "outside 0 to 9");
+    has(problems_of(in_spawn("accum 1 plus 1")), "does not know 'plus'");
+    has(problems_of(in_spawn("globalaccum 8 inc 1"), GameKind::et260b), "outside 0 to 7");
+    CHECK(problems_of(in_spawn("globalaccum 8 inc 1")).empty());
+    has(problems_of(in_spawn("create {\n classname x\n }"), GameKind::et260b), "This game has no action 'create'");
+    has(problems_of(in_spawn("stopcam")), "This game has no action 'stopcam'");
+    has(problems_of("x { exploded { } }", GameKind::et260b), "This game has no event 'exploded'");
+    has(problems_of(in_spawn("setstate a gone")), "'gone' is not possible");
+    has(problems_of(in_spawn("trigger nobody hello")), "'nobody' has no script");
+    has(problems_of(in_spawn("trigger self hello")), "'self' has no event 'trigger hello'");
+    has(problems_of("x { trigger a {\n trigger self a\n } }"), "runs itself again at once");
+    has(problems_of("x { trigger a {\n trigger self b\n } trigger b {\n trigger x a\n } }"), "runs itself again at once");
+    CHECK(problems_of("x { trigger a {\n wait 50\n trigger self a\n } }").empty());
+    has(problems_of("x { spawn { } spawn { } }"), "This never runs, because the same event in line 1");
+    has(problems_of("x { trigger { } trigger a { } }"), "This never runs");
+    CHECK(problems_of("x { built stage1 { } built final { } pain 100 { } pain 50 { } }").empty());
+    has(problems_of("x { stopcam { } }"), "never sends");
+    has(problems_of("x { built stage9 { } }"), "never sent with");
+    std::string many = "x { spawn {\n";
+    for (int i = 0; i < 195; ++i) many += "resetscript\n";
+    CHECK(problems_of(many + "} }").find("196") == std::string::npos);
+    has(problems_of(many + "resetscript\n} }"), "error: This event has 196 actions");
+    has(problems_of(in_spawn("gotomarker a 10\ngotomarker b 10")), "4 warning: The game skips this move");
+    CHECK(problems_of(in_spawn("gotomarker a 10 wait\ngotomarker b 10 wait")).empty());
+    has(problems_of("x { trigger a {\n wait 100\n remove\n } trigger b {\n wait 100\n } }"), "info: While 'trigger a' waits here, the rest of it is lost if this happens: trigger b");
+}
+
+TEST_CASE("Checks compare a script with its map", "[script][check]") {
+    const char* map = R"({
+"classname" "worldspawn"
+}
+{
+"classname" "script_multiplayer"
+"scriptname" "game_manager"
+}
+{
+"classname" "func_static"
+"scriptname" "lift"
+"targetname" "lift_shape"
+"origin" "0 0 0"
+}
+{
+"classname" "path_corner"
+"targetname" "top"
+"origin" "0 0 300"
+}
+)";
+    const MapNames names = MapNames::from(parse_map(map)->map);
+    CHECK(problems_of("game_manager { spawn {\n setstate lift_shape invisible\n } }\nlift { spawn {\n gotomarker top 100 wait\n } }", GameKind::etlegacy, &names).empty());
+    const std::string wrong = problems_of("Lft { spawn {\n gotomarker bottom 100 wait\n alertentity wall\n followspline 0 top 10 wait\n } }", GameKind::etlegacy, &names);
+    INFO(wrong);
+    CHECK(wrong.find("1 warning: Nothing in the map has the script name 'Lft'") != std::string::npos);
+    CHECK(wrong.find("2 error: The map has no marker or entity 'bottom'") != std::string::npos);
+    CHECK(wrong.find("3 error: The map has no entity with the targetname 'wall'") != std::string::npos);
+    CHECK(wrong.find("4 error: The map has no spline 'top'") != std::string::npos);
+}
+
+// ---- Simulator
+
+namespace {
+
+std::string run_of(const Script& script, std::vector<SimEvent> events = {}, int end = 60000) {
+    SimOptions options;
+    options.with.catalogue = &catalogue();
+    options.events = std::move(events);
+    options.end = end;
+    const SimResult result = simulate_script(script, options);
+    std::string out;
+    for (const SimStep& s : result.steps) {
+        if (s.kind == SimStep::Kind::note && s.text.starts_with("Everyone reads: ")) out += std::to_string(s.time) + " " + s.text.substr(16) + "\n";
+        if (s.kind == SimStep::Kind::discarded) out += std::to_string(s.time) + " lost\n";
+        if (s.kind == SimStep::Kind::error) out += "ERROR " + s.text + "\n";
+    }
+    return out;
+}
+std::string run_of(const std::string& text, std::vector<SimEvent> events = {}, int end = 60000) { return run_of(parse_script(text).script, std::move(events), end); }
+
+} // namespace
+
+TEST_CASE("The simulator follows the rules of the game", "[script][simulate]") {
+    // An event that ends at once gives control back.
+    CHECK(run_of("a { spawn {\n wm_announce 1\n trigger self b\n wm_announce 3\n } trigger b {\n wm_announce 2\n } }") == "0 1\n0 2\n0 3\n");
+    // One that waits throws the rest away.
+    CHECK(run_of("a { spawn {\n wm_announce 1\n trigger self b\n wm_announce 3\n } trigger b {\n wait 100\n wm_announce 2\n } }") == "0 1\n0 lost\n150 2\n");
+    // Also when it comes while the first one waits.
+    CHECK(run_of("a { spawn {\n wait 1000\n wm_announce late\n } trigger b {\n wm_announce quick\n } }", {{500, "a", "trigger", "b"}}) == "500 quick\n1050 late\n");
+    CHECK(run_of("a { spawn {\n wait 1000\n wm_announce late\n } trigger b {\n wait 10\n wm_announce slow\n } }", {{500, "a", "trigger", "b"}}) == "500 lost\n550 slow\n");
+    // Another entity is not disturbed.
+    CHECK(run_of("a { spawn {\n trigger b go\n wm_announce first\n } }\nb { trigger go {\n wait 10\n wm_announce second\n } }") == "0 first\n50 second\n");
+    // abort_if ends the whole event. Matching ignores capitals, and an event without a name takes all.
+    CHECK(run_of("a { spawn {\n accum 1 set 3\n accum 1 abort_if_equal 3\n wm_announce no\n } }").empty());
+    CHECK(run_of("a { trigger {\n wm_announce any\n } trigger b {\n wm_announce b\n } }", {{0, "A", "Trigger", "B"}}) == "0 any\n");
+    // resetscript drops what was running.
+    CHECK(run_of("a { spawn {\n trigger self b\n wm_announce no\n } trigger b {\n resetscript\n wm_announce yes\n } }") == "0 lost\n50 yes\n");
+    // A move without wait goes on beside the script, and the game skips the next move.
+    CHECK(run_of("a { spawn {\n gotomarker m 10\n gotomarker n 10 wait\n wm_announce there\n } }") == "1000 there\n");
+    // pain fires when the health passes the value.
+    CHECK(run_of("a { pain 50 {\n wm_announce ouch\n } }", {{0, "a", "pain", "60 100"}, {50, "a", "pain", "40 60"}}) == "50 ouch\n");
+    CHECK(run_of("a { trigger b {\n trigger self b\n } }", {{0, "a", "trigger", "b"}}).starts_with("ERROR"));
+}
+
+TEST_CASE("The simulator stops at a breakpoint and knows the numbers", "[script][simulate]") {
+    const Script script = parse_script("a { spawn {\n accum 2 set 5\n wait 100\n accum 2 inc 1\n globalaccum 1 set 7\n } }").script;
+    SimOptions options;
+    options.with.catalogue = &catalogue();
+    options.breakpoints = {{0, 0, 2}};
+    const SimResult stopped = simulate_script(script, options);
+    CHECK(stopped.at_break);
+    CHECK(stopped.time == 150);
+    CHECK(stopped.numbers.accum[0][2] == 5);
+    options.skip_breaks = 1;
+    const SimResult done = simulate_script(script, options);
+    CHECK_FALSE(done.at_break);
+    CHECK(done.numbers.accum[0][2] == 6);
+    CHECK(done.numbers.global[1] == 7);
+    CHECK(done.at(1).accum[0][2] == 0);
+    CHECK(done.at(done.steps.size()).accum[0][2] == 6);
+}
+
+// ---- Graph
+
+namespace {
+
+// A small way to write graphs: each call adds a node after the one before.
+struct Builder {
+    Graph graph;
+    NodeId event(const std::string& block, const std::string& name, std::vector<std::string> args = {}) {
+        GraphNode n;
+        n.kind = NodeKind::event, n.block = block, n.name = name, n.args = std::move(args);
+        return graph.add(std::move(n));
+    }
+    NodeId add(NodeId after, int pin, NodeKind kind, const std::string& name, std::vector<std::string> args = {}, const std::string& function = {}) {
+        GraphNode n;
+        n.kind = kind, n.name = name, n.args = std::move(args), n.function = function;
+        const NodeId id = graph.add(std::move(n));
+        if (after) REQUIRE(graph.connect({after, id, static_cast<std::uint8_t>(pin), 0}));
+        return id;
+    }
+    NodeId say(NodeId after, int pin, const std::string& text) { return add(after, pin, NodeKind::action, "wm_announce", {text}); }
+    std::string run(std::vector<SimEvent> events = {}, int end = 60000, bool clean = true) {
+        const CompiledGraph c = compile_graph(graph, catalogue(), GameKind::etlegacy);
+        INFO(c.text);
+        for (const GraphProblem& p : c.problems) UNSCOPED_INFO(p.message);
+        if (clean) {
+            CHECK(c.problems.empty());
+            for (const GraphProblem& p : check_graph(graph, c, {&catalogue(), GameKind::etlegacy, nullptr, {}, {}, {}})) CHECK((p.severity != Severity::error || (UNSCOPED_INFO(p.message), false)));
+        }
+        CHECK(parse_script(c.text).problems.empty());
+        std::string out = run_of(c.script, std::move(events), end), kept;
+        // The construct may throw its own helpers away. Only what players see counts here.
+        for (std::size_t at = 0; at < out.size();) {
+            const std::size_t e = out.find('\n', at);
+            const std::string line = out.substr(at, e - at);
+            if (!line.ends_with(" lost")) kept += line.substr(line.starts_with("ERROR") ? 0 : line.find(' ') + 1) + " ";
+            at = e + 1;
+        }
+        return kept;
+    }
+};
+
+} // namespace
+
+TEST_CASE("A script that is imported and written is the same file", "[script][graph]") {
+    for (const std::string& text : {std::string(sample), std::string("a { spawn { wait 50 \n } }"), std::string(), std::string("a { spawn {\n } }\nb { }\nA { spawn {\n halt\n } }\n"), std::string("ok { spawn {\n wait 1\n }\n}\nbad {")}) {
+        const Graph graph = import_script(parse_script(text).script);
+        const CompiledGraph c = compile_graph(graph, catalogue(), GameKind::etlegacy);
+        CHECK(c.text == text);
+        CHECK(c.problems.empty());
+        // And through the file beside it.
+        const auto file = read_graph_file(write_graph_file(graph, text));
+        REQUIRE(file);
+        CHECK(file->script == text);
+        CHECK(compile_graph(file->graph, catalogue(), GameKind::etlegacy).text == text);
+    }
+    // Bytes that are not UTF-8, as in many old maps.
+    const std::string old = "// caf\xe9\na { spawn {\n wm_announce \"T\xfcr offen\"\n } }";
+    const auto file = read_graph_file(write_graph_file(import_script(parse_script(old).script), old));
+    REQUIRE(file);
+    CHECK(compile_graph(file->graph, catalogue(), GameKind::etlegacy).text == old);
+}
+
+TEST_CASE("A change to one node changes only its event", "[script][graph]") {
+    Graph graph = import_script(parse_script(sample).script);
+    for (const auto& n : graph.nodes) {
+        if (n->name == "wm_setwinner") {
+            graph.change(n->id)->args = {"0"};
+            break;
+        }
+    }
+    const CompiledGraph c = compile_graph(graph, catalogue(), GameKind::etlegacy);
+    const std::string text = sample;
+    const std::size_t at = text.find("\ttrigger wall");
+    CHECK(c.text.substr(0, at) == text.substr(0, at));
+    CHECK(c.text.find("wm_setwinner 0") != std::string::npos);
+    CHECK(c.text.find("// nothing after this") != std::string::npos);
+    CHECK(c.text.substr(c.text.find("entity Wall")) == text.substr(text.find("entity Wall")));
+    // Lines lead back to their nodes.
+    std::uint32_t line = 1 + static_cast<std::uint32_t>(std::count(c.text.begin(), c.text.begin() + static_cast<std::ptrdiff_t>(c.text.find("wm_setwinner")), '\n'));
+    const ScriptLines& l = c.lines.at(line);
+    CHECK(graph.find(c.node_at({l.block, l.handler, l.action}))->name == "wm_setwinner");
+}
+
+TEST_CASE("Flow nodes do what they say", "[script][graph]") {
+    Builder b;
+    const NodeId spawn = b.event("a", "spawn");
+    b.graph.variables.push_back({"hits", "a", 0, ""});
+    b.graph.variables.push_back({"power", "", 0, ""});
+
+    SECTION("If") {
+        for (const char* is : {"==", "!=", "<", ">", "<=", ">="}) {
+            for (int value = 0; value < 3; ++value) {
+                Builder t;
+                t.graph.variables = b.graph.variables;
+                const NodeId start = t.event("a", "spawn");
+                const NodeId set = t.add(start, 0, NodeKind::action, "accum", {"$hits", "set", "1"});
+                const NodeId iff = t.add(set, 0, NodeKind::flow, "branch", {"$hits", is, std::to_string(value)});
+                // The yes side changes the number, which must not make the no side run too.
+                const NodeId yes = t.say(iff, 0, "yes");
+                t.add(yes, 0, NodeKind::action, "accum", {"$hits", "set", std::to_string(1 - value)});
+                t.say(iff, 1, "no");
+                const std::string op = is;
+                const bool expected = op == "==" ? 1 == value : op == "!=" ? 1 != value : op == "<" ? 1 < value : op == ">" ? 1 > value : op == "<=" ? 1 <= value : 1 >= value;
+                INFO(op << " " << value);
+                CHECK(t.run() == (expected ? "yes " : "no "));
+            }
+        }
+    }
+    SECTION("If with only one side") {
+        const NodeId iff = b.add(spawn, 0, NodeKind::flow, "branch", {"globalaccum 3", "bit on", "2"});
+        b.say(iff, 1, "off");
+        CHECK(b.run() == "off ");
+        b.graph.change(iff)->args = {"globalaccum 3", "bit off", "2"};
+        CHECK(b.run().empty());
+    }
+    SECTION("One after the other, with waits and an If inside") {
+        const NodeId seq = b.add(spawn, 0, NodeKind::flow, "sequence", {"3"});
+        const NodeId iff = b.add(seq, 0, NodeKind::flow, "branch", {"$hits", "==", "1"});
+        b.say(iff, 0, "never");
+        b.say(b.add(seq, 1, NodeKind::action, "wait", {"500"}), 0, "two");
+        b.say(seq, 2, "three");
+        CHECK(b.run() == "two three ");
+        b.graph.variables[0].start = 1;
+        CHECK(b.run() == "never two three ");
+    }
+    SECTION("Repeat") {
+        const NodeId loop = b.add(spawn, 0, NodeKind::flow, "loop", {"3", "100"});
+        b.say(loop, 0, "tick");
+        b.say(loop, 1, "end");
+        CHECK(b.run() == "tick tick tick end ");
+        b.graph.change(loop)->args[0] = "0";
+        CHECK(b.run() == "end ");
+        b.graph.disconnect(loop, 1);
+        b.graph.change(loop)->args = {"forever", "1000"};
+        CHECK(b.run({}, 4900) == "tick tick tick tick tick ");
+    }
+    SECTION("Repeat inside Repeat, with a wait") {
+        const NodeId outer = b.add(spawn, 0, NodeKind::flow, "loop", {"2", "100"});
+        const NodeId inner = b.add(outer, 0, NodeKind::flow, "loop", {"2", "100"});
+        b.say(b.add(inner, 0, NodeKind::action, "wait", {"70"}), 0, "in");
+        b.say(inner, 1, "out");
+        b.say(outer, 1, "end");
+        CHECK(b.run() == "in in out in in out end ");
+    }
+    SECTION("Count, once and gate") {
+        const NodeId hit = b.event("a", "trigger", {"hit"});
+        const NodeId counter = b.add(hit, 0, NodeKind::flow, "counter", {"3", "yes"});
+        const NodeId once = b.add(counter, 0, NodeKind::flow, "once");
+        b.say(once, 0, "first");
+        b.say(counter, 1, "more");
+        std::vector<SimEvent> events;
+        for (int i = 1; i <= 6; ++i) events.push_back({i * 1000, "a", "trigger", "hit"});
+        CHECK(b.run(events) == "more more first more more ");
+        b.graph.change(counter)->args = {"3", "no"};
+        b.graph.disconnect(counter, 0);
+        b.say(counter, 0, "enough");
+        const auto unconnected = once; // the Once node now has nothing before it
+        b.graph.remove(unconnected);
+        CHECK(b.run(events) == "more more enough enough enough enough ");
+    }
+    SECTION("Gate") {
+        const NodeId gate = b.add(b.event("a", "trigger", {"go"}), 0, NodeKind::flow, "gate", {"closed"});
+        b.say(gate, 0, "through");
+        REQUIRE(b.graph.connect({b.event("a", "trigger", {"open"}), gate, 0, 1}));
+        REQUIRE(b.graph.connect({b.event("a", "trigger", {"close"}), gate, 0, 2}));
+        const auto at = [](int t, const char* n) { return SimEvent{t, "a", "trigger", n}; };
+        CHECK(b.run({at(100, "go"), at(200, "open"), at(300, "go"), at(400, "close"), at(500, "go")}) == "through ");
+        b.graph.change(gate)->args = {"open"};
+        CHECK(b.run({at(100, "go"), at(200, "close"), at(300, "go"), at(400, "open"), at(500, "go")}) == "through through ");
+    }
+    SECTION("One at random") {
+        const NodeId random = b.add(spawn, 0, NodeKind::flow, "random", {"3"});
+        for (int i = 0; i < 3; ++i) b.say(random, i, std::to_string(i));
+        const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::etlegacy);
+        INFO(c.text);
+        std::map<std::string, int> seen;
+        for (std::uint32_t seed = 1; seed <= 300; ++seed) {
+            SimOptions options;
+            options.with.catalogue = &catalogue();
+            options.seed = seed * 7919;
+            std::string said;
+            for (const SimStep& s : simulate_script(c.script, options).steps) {
+                if (s.text.starts_with("Everyone")) said += s.text.back();
+            }
+            ++seen[said];
+        }
+        CHECK(seen.size() == 3);
+        for (int i = 0; i < 3; ++i) CHECK(seen[std::to_string(i)] > 50);
+    }
+    SECTION("Two wires into one node") {
+        const NodeId iff = b.add(spawn, 0, NodeKind::flow, "branch", {"$hits", "==", "0"});
+        const NodeId yes = b.say(iff, 0, "yes"), no = b.say(iff, 1, "no");
+        const NodeId both = b.say(yes, 0, "both");
+        REQUIRE(b.graph.connect({no, both, 0, 0}));
+        CHECK(b.run() == "yes both ");
+        b.graph.variables[0].start = 5;
+        CHECK(b.run() == "no both ");
+    }
+    SECTION("A wire that leads back") {
+        const NodeId say = b.say(spawn, 0, "tick");
+        const NodeId wait = b.add(say, 0, NodeKind::action, "wait", {"900"});
+        REQUIRE(b.graph.connect({wait, say, 0, 0}));
+        CHECK(b.run({}, 3000) == "tick tick tick tick ");
+        // Without a wait the game would crash, and the check says so.
+        b.graph.change(wait)->name = "wm_endround";
+        b.graph.change(wait)->args.clear();
+        const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::etlegacy);
+        bool found = false;
+        for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), GameKind::etlegacy, nullptr, {}, {}, {}})) found |= p.severity == Severity::error && p.message.find("runs itself") != std::string::npos;
+        CHECK(found);
+    }
+}
+
+TEST_CASE("Functions are written out where they are called", "[script][graph]") {
+    Builder b;
+    b.graph.functions.push_back({"greet", "", {"who", "time"}});
+    GraphNode entry;
+    entry.kind = NodeKind::entry, entry.name = "greet", entry.function = "greet";
+    const NodeId start = b.graph.add(entry);
+    const NodeId wait = b.add(start, 0, NodeKind::action, "wait", {"$time"}, "greet");
+    b.add(wait, 0, NodeKind::action, "wm_announce", {"Hello ${who}"}, "greet");
+    const NodeId spawn = b.event("a", "spawn");
+    const NodeId one = b.add(spawn, 0, NodeKind::call, "greet", {"Axis", "100"});
+    const NodeId two = b.add(one, 0, NodeKind::call, "greet", {"Allies", "200"});
+    b.say(two, 0, "done");
+    CHECK(b.run() == "Hello Axis Hello Allies done ");
+    CHECK_FALSE(b.graph.connect({two, wait, 0, 0})); // not into the function
+    // A function that runs itself has no end.
+    REQUIRE(b.graph.connect({b.graph.chain(start).back(), b.add(0, 0, NodeKind::call, "greet", {"x", "1"}, "greet"), 0, 0}));
+    CHECK(compile_graph(b.graph, catalogue(), GameKind::etlegacy).problems.at(0).message.find("runs itself") != std::string::npos);
+}
+
+TEST_CASE("Named numbers get free places", "[script][graph]") {
+    Graph graph = import_script(parse_script("a { spawn {\n accum 0 set 1\n accum 2 set 1\n } }").script);
+    graph.variables = {{"one", "a", 0, ""}, {"two", "a", 0, ""}, {"all", "", 0, ""}};
+    GraphNode event;
+    event.kind = NodeKind::event, event.block = "a", event.name = "death";
+    const NodeId first = graph.add(event);
+    GraphNode set;
+    set.name = "accum", set.args = {"$one", "set", "1"};
+    const NodeId a = graph.add(set);
+    set.args = {"$two", "set", "2"};
+    const NodeId c = graph.add(set);
+    set.args = {"$all", "set", "3"}; // shared, so it becomes globalaccum
+    const NodeId d = graph.add(set);
+    REQUIRE((graph.connect({first, a, 0, 0}) && graph.connect({a, c, 0, 0}) && graph.connect({c, d, 0, 0})));
+    CompiledGraph done = compile_graph(graph, catalogue(), GameKind::etlegacy);
+    INFO(done.text);
+    CHECK(done.problems.empty());
+    CHECK(done.text.find("accum 1 set 1") != std::string::npos);
+    CHECK(done.text.find("accum 3 set 2") != std::string::npos);
+    CHECK(done.text.find("globalaccum 0 set 3") != std::string::npos);
+    CHECK(done.free_accum.at(0) == std::pair<std::string, int>{"a", 6});
+    CHECK(done.free_global == 9);
+    for (int i = 0; i < 7; ++i) graph.variables.push_back({"more" + std::to_string(i), "a", 0, ""});
+    CHECK(compile_graph(graph, catalogue(), GameKind::etlegacy).problems.at(0).message.find("needs 1 more") != std::string::npos);
+}
+
+TEST_CASE("Edits made outside are merged into the graph", "[script][graph]") {
+    const std::string base = "a\n{\n\tspawn\n\t{\n\t\twait 50\n\t}\n\n\tdeath\n\t{\n\t\tremove\n\t}\n}\n";
+    Graph graph = import_script(parse_script(base).script);
+    // Here: the wait of spawn is longer. Outside: death does something else, and there is a new block.
+    for (const auto& n : graph.nodes) {
+        if (n->name == "wait") {
+            graph.change(n->id)->args = {"99"};
+            break;
+        }
+    }
+    const std::string outside = "a\n{\n\tspawn\n\t{\n\t\twait 50\n\t}\n\n\tdeath\n\t{\n\t\tstopsound\n\t}\n}\n\nb\n{\n\tspawn\n\t{\n\t\thalt\n\t}\n}\n";
+    std::vector<std::string> both;
+    const Graph merged = merge_script(graph, parse_script(base).script, parse_script(outside).script, compile_graph(graph, catalogue(), GameKind::etlegacy), &both);
+    const std::string text = compile_graph(merged, catalogue(), GameKind::etlegacy).text;
+    INFO(text);
+    CHECK(both.empty());
+    CHECK(text.find("wait 99") != std::string::npos);
+    CHECK(text.find("stopsound") != std::string::npos);
+    CHECK(text.find("remove") == std::string::npos);
+    CHECK(text.find("halt") != std::string::npos);
+    // Changed on both sides: the file wins, and we hear about it.
+    const std::string clash = "a\n{\n\tspawn\n\t{\n\t\twait 7\n\t}\n}\n";
+    const Graph taken = merge_script(graph, parse_script(base).script, parse_script(clash).script, compile_graph(graph, catalogue(), GameKind::etlegacy), &both);
+    CHECK(both.size() == 1);
+    CHECK(compile_graph(taken, catalogue(), GameKind::etlegacy).text.find("wait 7") != std::string::npos);
+}
+
+TEST_CASE("Edits of a graph can be undone", "[script][graph]") {
+    GraphDocument document;
+    document.replace(import_script(parse_script(sample).script));
+    const auto text = [&] { return compile_graph(document.graph(), catalogue(), GameKind::etlegacy).text; };
+    REQUIRE(document.edit("Delete node", [](Graph& g) {
+        g.remove(g.nodes[1]->id);
+        return Status{};
+    }));
+    CHECK(document.history().modified());
+    CHECK(text() != sample);
+    document.undo();
+    CHECK(text() == sample);
+    CHECK_FALSE(document.history().modified());
+    document.redo();
+    CHECK(text() != sample);
+    document.undo();
+    CHECK_FALSE(document.edit("Bad", [](Graph& g) {
+        g.nodes.clear();
+        return Status(Error{ErrorCode::internal, "no", {}, {}});
+    }));
+    CHECK(text() == sample);
+    REQUIRE(document.edit("Nothing", [](Graph&) { return Status{}; }));
+    CHECK_FALSE(document.history().can_undo());
+}
+
+TEST_CASE("Every event and action can be written and is accepted", "[script][graph][catalogue]") {
+    for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+        for (const auto& [name, action] : catalogue().actions()) {
+            if (!action.in(game)) continue;
+            for (const ScriptForm& form : action.forms) {
+                INFO(name << ": " << form.title);
+                Builder b;
+                std::vector<std::string> args;
+                for (const ScriptArg& arg : form.args) args.push_back(arg.preset.empty() ? "x" : arg.preset);
+                if (action.keys) args = {"targetname", "x"};
+                b.add(b.event("x", "spawn"), 0, NodeKind::action, name, args);
+                const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
+                CHECK(c.problems.empty());
+                const ParsedScript back = parse_script(c.text);
+                REQUIRE(back.problems.empty());
+                CHECK(back.script.blocks.at(0).handlers.at(0).actions.at(0).args == args);
+                for (const ScriptProblem& p : check_script(back.script, {&catalogue(), game, nullptr, {}, {}, {}})) CHECK((p.severity != Severity::error || (UNSCOPED_INFO(p.message), false)));
+            }
+        }
+        for (const auto& [name, event] : catalogue().events()) {
+            if (!event.in(game)) continue;
+            INFO(name);
+            Builder b;
+            b.say(b.event("x", name, event.has_param && !event.param.preset.empty() ? std::vector<std::string>{event.param.preset} : std::vector<std::string>()), 0, "ok");
+            const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
+            CHECK(parse_script(c.text).script.blocks.at(0).handlers.at(0).event == name);
+            for (const ScriptProblem& p : check_script(c.script, {&catalogue(), game, nullptr, {}, {}, {}})) CHECK((p.severity != Severity::error || (UNSCOPED_INFO(p.message), false)));
+        }
+    }
+}
+
+TEST_CASE("Nodes are found by plain words", "[script][nodes]") {
+    const std::vector<NodeOffer> offers = node_offers(catalogue());
+    const auto first = [&](const char* query) {
+        const auto found = search_nodes(offers, query);
+        INFO(query);
+        REQUIRE_FALSE(found.empty());
+        return found[0]->name;
+    };
+    CHECK(first("When dynamite is planted") == "dynamited");
+    CHECK(first("dynamite planted") == "dynamited");
+    CHECK(first("wait") == "wait");
+    CHECK(first("play sound") == "playsound");
+    CHECK(first("gotomarker") == "gotomarker");
+    CHECK(first("hide") == "setstate");
+    CHECK(first("map starts") == "spawn");
+    CHECK(first("repeat") == "loop");
+    CHECK(first("set winner") == "wm_setwinner");
+    CHECK(search_nodes(offers, "xyzzy").empty());
+    CHECK(search_nodes(offers, "").size() == offers.size());
+    // Each has words to read, and a node that is what it says.
+    for (const NodeOffer& o : offers) {
+        INFO(o.name);
+        CHECK_FALSE(o.title.empty());
+        CHECK_FALSE(o.text.empty());
+    }
+}
+
+TEST_CASE("Nodes become a function, and can be taken out of a chain", "[script][nodes]") {
+    Builder b;
+    const NodeId spawn = b.event("a", "spawn");
+    const NodeId one = b.say(spawn, 0, "one"), two = b.say(one, 0, "two"), three = b.say(two, 0, "three"), four = b.say(three, 0, "four");
+    const std::string before = b.run();
+    CHECK_FALSE(make_function(b.graph, {spawn, one}, "f"));
+    CHECK_FALSE(make_function(b.graph, {one, three}, "f"));
+    CHECK_FALSE(make_function(b.graph, {two, three}, "not good"));
+    const auto call = make_function(b.graph, {two, three}, "middle");
+    REQUIRE(call);
+    CHECK(b.graph.find(two)->function == "middle");
+    CHECK(b.run() == before);
+    remove_and_join(b.graph, {*call});
+    CHECK(b.graph.next(one) == four);
+    CHECK(b.run() == "one four ");
+    // The clipboard keeps wires.
+    const auto pasted = paste_nodes(b.graph, copy_nodes(b.graph, {one, four}), 500, 500, "");
+    REQUIRE(pasted);
+    REQUIRE(pasted->size() == 2);
+    CHECK(b.graph.next((*pasted)[0]) == (*pasted)[1]);
+    CHECK_FALSE(paste_nodes(b.graph, "hello", 0, 0, ""));
+}
+
+namespace {
+struct Built {
+    MapDocument map{MapContent{}};
+    Graph graph;
+    std::vector<std::string> next;
+    Status add(TemplateOptions options) {
+        static const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+        MapEdit edit(map, "Add objective");
+        Graph changed = graph;
+        auto made = add_template(options, map, edit, entities, changed);
+        if (!made) return made.error();
+        graph = std::move(changed);
+        next.push_back(made->next);
+        edit.commit();
+        return {};
+    }
+    SimResult run(std::vector<SimEvent> events) {
+        const CompiledGraph c = compile_graph(graph, catalogue(), GameKind::etlegacy);
+        names = MapNames::from(map.content());
+        SimOptions options;
+        options.with.catalogue = &catalogue();
+        options.with.map = &names;
+        options.events = std::move(events);
+        options.end = 120000;
+        return simulate_script(c.script, options);
+    }
+    MapNames names;
+};
+bool has_step(const SimResult& r, std::string_view text) {
+    return std::any_of(r.steps.begin(), r.steps.end(), [&](const SimStep& s) { return s.text.find(text) != std::string::npos; });
+}
+} // namespace
+
+TEST_CASE("Ready-made objectives fit both games", "[script][templates]") {
+    for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+        for (const bool allies : {true, false}) {
+            Built all; // one after the other in one map
+            for (const TemplateInfo& t : script_templates()) {
+                INFO(t.id << " for " << (allies ? "Allies" : "Axis"));
+                Built one;
+                for (Built* b : {&one, &all}) {
+                    TemplateOptions options;
+                    options.id = t.id;
+                    options.allies_attack = allies;
+                    options.place = {512, 0, 0};
+                    const Status made = b->add(options);
+                    REQUIRE((made || (UNSCOPED_INFO(made.error().text()), false)));
+                    const CompiledGraph c = compile_graph(b->graph, catalogue(), game);
+                    const MapNames names = MapNames::from(b->map.content());
+                    for (const GraphProblem& p : check_graph(b->graph, c, {&catalogue(), game, &names, {}, {}, {}})) {
+                        UNSCOPED_INFO(p.line << ": " << p.message << "\n" << c.text);
+                        CHECK(p.severity == Severity::info);
+                    }
+                    // Undo takes all of it out of the map again.
+                    if (b == &one) {
+                        b->map.history().undo();
+                        CHECK(b->map.content().entities.size() <= 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("The attackers win when all objectives that count are done", "[script][templates]") {
+    Built b;
+    TemplateOptions wall, truck;
+    wall.id = "dynamite", truck.id = "vehicle";
+    truck.place = {2000, 0, 0};
+    REQUIRE(b.add(wall));
+    CHECK(has_step(b.run({{1000, "old_wall_1", "death", ""}}), "wm_endround"));
+    REQUIRE(b.add(truck));
+    CHECK_FALSE(has_step(b.run({{1000, "old_wall_1", "death", ""}}), "wm_endround"));
+    const std::vector<SimEvent> ride{{1000, "old_wall_1", "death", ""}, {2000, "truck_1_stop1", "activate", "allies"}, {2500, "truck_1_stop1", "activate", "allies"}, {20000, "truck_1_stop2", "activate", "allies"}};
+    CHECK(has_step(b.run(ride), "wm_endround"));
+    // Axis standing beside it do not move it.
+    auto axis = ride;
+    axis[1].param = axis[2].param = "axis";
+    CHECK_FALSE(has_step(b.run(axis), "wm_endround"));
+    for (int i = 0; i < 6; ++i) REQUIRE(b.add(wall));
+    CHECK_FALSE(b.add(wall)); // the game lists eight
+}

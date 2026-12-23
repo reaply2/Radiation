@@ -23,6 +23,8 @@ Versions are pinned by the vcpkg baseline in `vcpkg.json`. vcpkg downloads them,
 |---|---|---|
 | `data/fonts/Roboto-Medium.ttf` | Apache-2.0 | Google Fonts, copied from the Dear ImGui repository. The licence text is beside it |
 | `data/catalogue/entities.json` | GPL-3.0-or-later | Made by `tools/make_catalogue.cpp` from the `QUAKED` comments in the source of id-Software/Enemy-Territory and etlegacy/etlegacy. It holds text of those comments |
+| `data/catalogue/script_source.json` | GPL-3.0-or-later | Made by `tools/read_script_source.cpp` from `g_script.c` and `g_script_actions.c` of id-Software/Enemy-Territory and etlegacy/etlegacy. It holds names and words that the game compares with |
+| `data/catalogue/script.json` | GPL-3.0-or-later | Our own descriptions of these events and actions |
 
 ## Built from source, not in this repository
 

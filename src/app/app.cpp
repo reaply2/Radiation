@@ -101,6 +101,8 @@ Status App::start(const AppOptions& options) {
     editor_ = std::make_unique<Editor>(*jobs_, data_folder, std::move(*settings));
     if (auto catalogue = Catalogue::load(path_from_utf8(base ? base : "") / "data" / "catalogue" / "entities.json"); catalogue) editor_->set_catalogue(std::move(*catalogue));
     else editor_->report(catalogue.error());
+    if (auto scripts = ScriptCatalogue::load(path_from_utf8(base ? base : "") / "data" / "catalogue")) editor_->script.catalogue = std::make_shared<ScriptCatalogue>(std::move(*scripts));
+    else editor_->report(scripts.error());
     if (settings_error) editor_->report(*settings_error);
     auto renderer = MapRenderer::create();
     if (!renderer) return renderer.error();

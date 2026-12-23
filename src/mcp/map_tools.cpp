@@ -5,6 +5,7 @@
 #include "map/check.h"
 #include "map/io.h"
 #include "mcp/server.h"
+#include "script/graph.h"
 
 #include <algorithm>
 #include <chrono>
@@ -146,8 +147,10 @@ Result<json> save_map(Workspace& ws, const json& args) {
     d.stamp = *stamp;
     d.map.history().mark_saved();
     d.shown_modified.reset();
-    if (d.id == editor_document) ws.editor_map_saved(d);
     json out = summary(d);
+    if (d.id == editor_document) {
+        if (const auto s = ws.editor_map_saved(d, same_file, args.value("overwrite", false)); !s) out["script_problem"] = "The map is saved, but not its script: " + s.error().text();
+    }
     out["bytes"] = stamp->size;
     if (existed) out["backup"] = path_to_utf8(backup_path(*path, 1));
     return out;
@@ -557,11 +560,15 @@ Result<json> apply_edits(Workspace& ws, const json& args) {
 Result<json> step(Workspace& ws, const json& args, bool undo) {
     const auto doc = ws.document(args["document_id"]);
     if (!doc) return doc.error();
-    UndoStack& history = (*doc)->map.history();
+    const bool script = args.value("script", false), in_editor = (*doc)->id == editor_document;
+    if (script && !in_editor) return Error{ErrorCode::invalid_argument, "only the script in the editor's window has undo steps.", (*doc)->id, ""};
+    UndoStack& history = in_editor ? ws.editor()->history(script) : (*doc)->map.history();
     json labels = json::array();
     for (int steps = args.value("steps", 1); steps > 0; --steps) {
         const std::size_t at = history.position();
-        if (!(undo ? history.undo() : history.redo())) break;
+        if (undo ? !history.can_undo() : !history.can_redo()) break;
+        if (in_editor) ws.editor()->step(undo, script);
+        else static_cast<void>(undo ? history.undo() : history.redo());
         labels.push_back(history.label(undo ? at - 1 : at));
     }
     if (labels.empty()) return Error{ErrorCode::invalid_argument, undo ? "there is nothing to undo." : "there is nothing to redo.", (*doc)->id, ""};
@@ -572,11 +579,30 @@ Result<json> step(Workspace& ws, const json& args, bool undo) {
 
 // ---- files
 
+Result<json> roundtrip_script(const std::filesystem::path& path) {
+    const auto original = read_file(path, max_script_size);
+    if (!original) return original.error();
+    const ParsedScript parsed = parse_script(*original);
+    const Graph graph = import_script(parsed.script);
+    // An empty catalogue will do, because nothing here is a flow node.
+    const bool identical = write_script(parsed.script) == *original && compile_graph(graph, {}, GameKind::etlegacy).text == *original;
+    Script anew = parsed.script;
+    for (ScriptBlock& block : anew.blocks) {
+        for (ScriptHandler& handler : block.handlers) handler.raw.clear();
+    }
+    std::string difference;
+    const bool same = same_meaning(parsed.script, parse_script(write_script(anew)).script, &difference);
+    json out{{"identical", identical}, {"same_meaning", same}, {"ok", identical && same}, {"bytes", original->size()}, {"problems", to_json(parsed.problems)}, {"problem_count", parsed.problems.size()}};
+    if (!same) out["difference"] = difference;
+    return out;
+}
+
 Result<json> roundtrip_file(Workspace& ws, const json& args) {
     const auto path = ws.readable(args["path"].get<std::string>());
     if (!path) return path.error();
+    if (iequals(path_to_utf8(path->extension()), ".script")) return roundtrip_script(*path);
     if (!iequals(path_to_utf8(path->extension()), ".map")) {
-        return Error{ErrorCode::unsupported, "only .map files are supported so far.", args["path"], "Scripts and waypoints follow in milestones 5 and 6."};
+        return Error{ErrorCode::unsupported, "only .map and .script files are supported so far.", args["path"], "Waypoints follow in milestone 6."};
     }
     const auto original = read_file(*path, max_map_file_size);
     if (!original) return original.error();
@@ -652,7 +678,7 @@ std::vector<Tool> map_tools() {
     edits["minItems"] = 1;
     json label = text("Name of the undo step");
     label["maxLength"] = 100;
-    json steps_input = object({{"document_id", document_id()}, {"steps", integer("How many steps, 1 when left out", 1, 1000)}}, {"document_id"});
+    json steps_input = object({{"document_id", document_id()}, {"steps", integer("How many steps, 1 when left out", 1, 1000)}, {"script", flag("Steps of the script in the editor, and not of the map")}}, {"document_id"});
     json steps_output = object(with(history_fields(), {{"labels", list("The steps, in order", text(""))}}), {"labels", "modified"});
 
     std::vector<Tool> tools;
@@ -666,7 +692,7 @@ std::vector<Tool> map_tools() {
                      false, false, create_map});
     tools.push_back({"save_map", "Save a map", "Writes the map safely: it is read back and compared first, the old version goes to a backup, and a file that another program changed is not replaced unless asked.",
                      object({{"document_id", document_id()}, {"path", text("Where to save. The file it came from when left out")}, {"overwrite", flag("Also replace a file that is not the one this document came from, or that changed on disk")}}, {"document_id"}),
-                     object(with(summary_fields(), {{"bytes", count}, {"backup", text("Where the old version went")}}), {"document_id", "path", "bytes"}),
+                     object(with(summary_fields(), {{"bytes", count}, {"backup", text("Where the old version went")}, {"script_problem", text("The map was saved, but its script was not")}}), {"document_id", "path", "bytes"}),
                      false, true, save_map});
     tools.push_back({"close_map", "Close a map", "Forgets an open document. Refuses when it has unsaved changes, unless told to discard them.",
                      object({{"document_id", document_id()}, {"discard_changes", flag("")}}, {"document_id"}), object({{"closed", flag("")}}, {"closed"}), false, true, close_map});
@@ -697,7 +723,7 @@ std::vector<Tool> map_tools() {
     tools.push_back({"redo", "Redo", "Makes undone edits again.", steps_input, steps_output, false, false, [](Workspace& ws, const json& args) { return step(ws, args, false); }});
     tools.push_back({"roundtrip_file", "Check that a file survives saving",
                      "Reads a file and writes it in memory, once unchanged and once with every block written anew. Reports whether the first is identical and the second means the same. The file is not changed.",
-                     object({{"path", text("Path of the .map file")}}, {"path"}),
+                     object({{"path", text("Path of the .map or .script file")}}, {"path"}),
                      object({{"ok", flag("Both checks passed")}, {"identical", flag("")}, {"same_meaning", flag("")}, {"difference", text("")}, {"bytes", count}, {"stats", stats_schema()}, {"problems", problems_schema()}, {"problem_count", count}},
                             {"ok", "identical", "same_meaning"}),
                      true, false, roundtrip_file});

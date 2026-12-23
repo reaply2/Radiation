@@ -6,6 +6,7 @@
 #include "map/edit.h"
 #include "mcp/link.h"
 #include "mcp/schema.h"
+#include "script/catalogue.h"
 #include "vfs/profiles.h"
 
 #include <filesystem>
@@ -79,8 +80,12 @@ public:
     EditorLink* editor() const { return config_.editor; }
     Result<const GameProfile*> profile(const std::string& name) const;
 
+    // Read when the first tool needs it.
+    Result<std::shared_ptr<const ScriptCatalogue>> script_catalogue();
+
     // After the borrowed copy was written to a file.
-    void editor_map_saved(const Document& document);
+    // The script goes to its file too. Fails when only that part failed.
+    Status editor_map_saved(const Document& document, bool same_file, bool overwrite);
 
 private:
     Workspace() = default;
@@ -89,6 +94,7 @@ private:
     WorkspaceConfig config_;
     std::map<std::string, std::unique_ptr<Document>> documents_;
     std::vector<std::unique_ptr<JobRecord>> jobs_;
+    std::shared_ptr<const ScriptCatalogue> scripts_;
     std::uint64_t borrowed_state_ = 0, borrowed_version_ = 0;
     JobSystem job_system_; // last, so jobs stop before the rest goes away
 };

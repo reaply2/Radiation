@@ -1,11 +1,14 @@
 #include "bench/scenarios.h"
 
+#include "bench/script_graph.h"
 #include "core/platform.h"
 #include "map/brush_geometry.h"
 #include "map/check.h"
 #include "map/edit.h"
 #include "map/generate.h"
 #include "map/io.h"
+#include "script/script_file.h"
+#include "script/simulate.h"
 #include "vfs/pk3_writer.h"
 #include "vfs/vfs.h"
 
@@ -124,6 +127,12 @@ std::shared_ptr<const Vfs> mount(const Folder& folder) {
     return *vfs;
 }
 
+std::shared_ptr<const ScriptCatalogue> script_catalogue() {
+    auto loaded = ScriptCatalogue::load(executable_path().parent_path() / "data" / "catalogue");
+    require(loaded);
+    return std::make_shared<const ScriptCatalogue>(std::move(*loaded));
+}
+
 std::vector<Scenario> make() {
     std::vector<Scenario> list;
     list.push_back({"open_map_m", "Read and parse map M from disk", 0, 30, [] { return open_map('M'); }});
@@ -155,6 +164,40 @@ std::vector<Scenario> make() {
                             static const char* const queries[] = {"w", "wall", "textures brick dark", "zzzz", "plank_door tga", "499"};
                             const char* query = queries[i++ % 6];
                             return time_ms([&] { static_cast<void>(vfs->search(query, 200)); });
+                        };
+                    }});
+    list.push_back({"compile_graph_2000", "Turn a script graph with 2,000 nodes into a script", 50, 200, [] {
+                        return [catalogue = script_catalogue(), graph = test_graph(2000)] {
+                            CompiledGraph made;
+                            const double time = time_ms([&] { made = compile_graph(graph, *catalogue, GameKind::etlegacy); });
+                            for (const GraphProblem& p : made.problems) {
+                                if (p.severity == Severity::error) throw std::runtime_error("the test graph has a problem: " + p.message);
+                            }
+                            return time;
+                        };
+                    }});
+    list.push_back({"check_graph_2000", "Find the problems of that script, as after each edit", 0, 100, [] {
+                        const auto catalogue = script_catalogue();
+                        const Graph graph = test_graph(2000);
+                        return [catalogue, graph, made = compile_graph(graph, *catalogue, GameKind::etlegacy)] {
+                            return time_ms([&] { static_cast<void>(check_graph(graph, made, {.catalogue = catalogue.get()})); });
+                        };
+                    }});
+    list.push_back({"open_script_2000", "Read that script and its graph file, and make the graph", 0, 100, [] {
+                        const auto catalogue = script_catalogue();
+                        const Graph graph = test_graph(2000);
+                        const std::string text = compile_graph(graph, *catalogue, GameKind::etlegacy).text;
+                        return [catalogue, text, file = write_graph_file(graph, text)] {
+                            return time_ms([&] { static_cast<void>(join_script(text, file, *catalogue, GameKind::etlegacy)); });
+                        };
+                    }});
+    list.push_back({"simulate_2000", "Test run that script for one minute, with an event for ten script names", 0, 50, [] {
+                        const auto catalogue = script_catalogue();
+                        SimOptions options;
+                        options.with.catalogue = catalogue.get();
+                        for (int i = 0; i < 10; ++i) options.events.push_back({1000, "thing_" + std::to_string(i * 9), "trigger", "go"});
+                        return [catalogue, options, script = compile_graph(test_graph(2000), *catalogue, GameKind::etlegacy).script] {
+                            return time_ms([&] { static_cast<void>(simulate_script(script, options)); });
                         };
                     }});
     return list;

@@ -15,12 +15,19 @@ add_library(spline_map STATIC
     map/mesh.cpp map/parser.cpp map/scene.cpp map/shapes.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 
+add_library(spline_script STATIC script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/node_list.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp)
+target_link_libraries(spline_script PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
+
 add_library(spline_build STATIC build/compile.cpp build/compile_log.cpp build/launch.cpp)
-target_link_libraries(spline_build PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(spline_build PUBLIC spline_script PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_mcp_lib STATIC
-    mcp/editor_tools.cpp mcp/map_tools.cpp mcp/play_tools.cpp mcp/schema.cpp mcp/self_test.cpp mcp/server.cpp mcp/system_tools.cpp mcp/transport.cpp mcp/workspace.cpp)
+    mcp/editor_tools.cpp mcp/map_tools.cpp mcp/play_tools.cpp mcp/schema.cpp mcp/script_tools.cpp mcp/self_test.cpp mcp/server.cpp mcp/system_tools.cpp mcp/transport.cpp mcp/workspace.cpp)
 target_link_libraries(spline_mcp_lib PUBLIC spline_build spline_map spline_vfs spline_bench_lib nlohmann_json::nlohmann_json)
+
+# The programs find it beside themselves.
+add_custom_target(spline_data COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/data ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/data VERBATIM)
+add_dependencies(spline_mcp_lib spline_data)
 
 add_executable(spline-mcp mcp/main.cpp)
 target_link_libraries(spline-mcp PRIVATE spline_mcp_lib)
@@ -36,7 +43,7 @@ if(SPLINE_EDITOR)
     target_link_libraries(spline_render PUBLIC spline_map)
 
     add_library(spline_ui STATIC
-        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/play.cpp ui/settings.cpp ui/theme.cpp ui/tools.cpp
+        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/play.cpp ui/script_panel.cpp ui/script_session.cpp ui/settings.cpp ui/theme.cpp ui/tools.cpp
         ui/viewport.cpp ui/workbench.cpp)
     target_include_directories(spline_ui SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${MINIAUDIO_INCLUDE_DIR})
     target_link_libraries(spline_ui PUBLIC spline_build spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
@@ -49,10 +56,10 @@ if(SPLINE_EDITOR)
         # A window program, but with the usual main().
         target_link_options(SplineEditor PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
     endif()
-    add_custom_command(TARGET SplineEditor POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/data $<TARGET_FILE_DIR:SplineEditor>/data VERBATIM)
 endif()
 
 # Makes data/catalogue from the game sources. Run by hand when they change.
 add_executable(spline_catalogue ${PROJECT_SOURCE_DIR}/tools/make_catalogue.cpp)
 target_link_libraries(spline_catalogue PRIVATE spline_core nlohmann_json::nlohmann_json)
+add_executable(spline_script_source ${PROJECT_SOURCE_DIR}/tools/read_script_source.cpp)
+target_link_libraries(spline_script_source PRIVATE spline_core nlohmann_json::nlohmann_json)

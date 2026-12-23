@@ -1,0 +1,20 @@
+# 10. A script graph that is written as plain script
+
+Date: 2026-12-23. Status: accepted.
+
+## Decision
+
+- The `.script` file is the truth, because the game reads it and other people edit it. The graph is made from it, so every script opens as nodes, also one that this editor never saw.
+- What a script cannot hold is in a second file, `<map>.script.graph`: places, names of numbers, flow nodes, functions and frames. It also holds the script text that was written with it. When the script on disk differs from that text, somebody else edited it, and the changed events are merged into the graph.
+- A script is split into words exactly as the game does it, and each event keeps its original text. An event that nobody changed is written back byte for byte, with its comments. Unknown actions stay as they are.
+- Each event is a chain of nodes from top to bottom, because the game has no other order. Flow nodes, numbers and functions exist only in the graph. They become plain actions, numbers in `accum` and `globalaccum`, and extra `trigger` events whose names begin with `_sp_`.
+- A pause inside such an extra event can cut short another one of the same thing, as in every script. The checks say where.
+- The list of events and actions comes from the source of both games. `tools/read_script_source.cpp` reads the names and words, and a test fails when our descriptions do not fit them.
+- The simulator follows `G_Script_ScriptChange` and `G_Script_ScriptRun`, and nothing else of the game. It is always called a simulation.
+- Ready-made objectives add plain entities and plain events. Nothing marks them afterwards, so they can be changed like everything else.
+
+## Consequences
+
+- Without the graph file nothing is lost for the game, but flow nodes come back as the plain actions they were turned into.
+- Loops need a pause of at least 50 ms, because the game stops when an event triggers itself without end.
+- The graph and the map have separate undo steps. An objective is one step in both, and undo takes back both sides as long as it is the last step of each.

@@ -6,6 +6,8 @@
 #include <random>
 #include <stdexcept>
 
+#include "script/script_file.h"
+
 namespace spline::mcp {
 namespace {
 
@@ -149,8 +151,33 @@ Status Workspace::borrow_editor_map(bool live) {
     return {};
 }
 
-void Workspace::editor_map_saved(const Document& document) {
-    static_cast<void>(config_.editor->on_main([&] { config_.editor->saved(document.path, document.stamp, borrowed_state_, borrowed_version_); }));
+Status Workspace::editor_map_saved(const Document& document, bool same_file, bool overwrite) {
+    EditorLink& editor = *config_.editor;
+    ScriptState script;
+    if (auto s = editor.on_main([&] {
+            script = editor.script();
+            editor.saved(document.path, document.stamp, borrowed_state_, borrowed_version_);
+        });
+        !s) return s;
+    const Graph& g = script.graph;
+    const bool nothing = g.nodes.empty() && g.blocks.empty() && g.tail.empty() && g.variables.empty() && g.functions.empty();
+    const bool known = same_file && script.stamp;
+    if ((!script.modified && same_file) || (nothing && !known)) return {};
+    const FileStamp none;
+    SaveScriptOptions how;
+    if (!overwrite) how.expected = known ? &*script.stamp : &none;
+    const auto saved = save_script(script_file_of(document.path), g, compile_graph(g, *script.catalogue, script.with.game), how);
+    if (!saved) return saved.error();
+    return editor.on_main([&] { editor.script_saved(*saved, script.state, borrowed_version_); });
+}
+
+Result<std::shared_ptr<const ScriptCatalogue>> Workspace::script_catalogue() {
+    if (!scripts_) {
+        auto loaded = ScriptCatalogue::load(config_.program_folder / "data" / "catalogue");
+        if (!loaded) return loaded.error();
+        scripts_ = std::make_shared<const ScriptCatalogue>(std::move(*loaded));
+    }
+    return scripts_;
 }
 
 Result<Document*> Workspace::add_document(std::unique_ptr<Document> document) {

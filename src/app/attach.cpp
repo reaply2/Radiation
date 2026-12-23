@@ -161,6 +161,34 @@ Status Attach::open(const fs::path& path) {
 
 bool Attach::busy() const { return app_.editor().loading() || app_.editor().saving(); }
 
+mcp::ScriptState Attach::script() const {
+    const ScriptSession& s = app_.editor().script;
+    return {s.catalogue, s.check_with(nullptr), s.graph(), s.stamp(), s.document().history().state(), s.modified()};
+}
+
+Status Attach::edit_script(const std::string& label, Graph graph) {
+    ScriptSession& s = app_.editor().script;
+    const Status done = s.document().edit(label, [&](Graph& g) -> Status {
+        graph.next_id = std::max(graph.next_id, g.next_id); // ids are never used again
+        g = std::move(graph);
+        return {};
+    });
+    s.changed();
+    return done;
+}
+
+void Attach::script_saved(const FileStamp& stamp, std::uint64_t state, std::uint64_t version) {
+    if (version == app_.editor().document_version) app_.editor().script.saved(stamp, state);
+}
+
+UndoStack& Attach::history(bool script) { return script ? app_.editor().script.document().history() : app_.editor().document().history(); }
+
+void Attach::step(bool undo, bool script) {
+    Editor& e = app_.editor();
+    if (script) undo ? e.undo_script() : e.redo_script();
+    else undo ? e.undo() : e.redo();
+}
+
 mcp::json Attach::state() const {
     const Editor& editor = app_.editor();
     const Camera& camera = app_.workbench().views().camera();

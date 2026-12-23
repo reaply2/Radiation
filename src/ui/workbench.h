@@ -6,6 +6,7 @@
 #include "ui/inspector.h"
 #include "ui/outliner.h"
 #include "ui/play.h"
+#include "ui/script_panel.h"
 #include "ui/viewport.h"
 
 namespace spline {
@@ -18,12 +19,14 @@ public:
     void open_map(const std::filesystem::path& path); // asks about unsaved work first
     void request_quit();
     bool quitting() const { return quit_; }
-    bool needs_frames() const { return views_.moving(); }
+    bool needs_frames() const { return views_.moving() || (show_script_ && script_.needs_frames()); }
 
     Viewports& views() { return views_; }
     AssetBrowser& browser() { return browser_; }
     GameSetup& setup() { return setup_; }
     Play& play() { return play_; }
+    ScriptPanel& script() { return script_; }
+    void show_script() { show_script_ = focus_script_ = true; }
     std::string tools_note; // about the connection for AI assistants, shown in the preferences
     bool tools_good = false;
     void start_play(Play::Mode mode, bool from_scratch = false); // saves first
@@ -36,6 +39,7 @@ private:
     void draw_tools();
     void draw_start(ImVec2 low, ImVec2 high); // what to do with an empty map
     void draw_context_menu();
+    void draw_objective();
     void draw_recovery();
     void place_entity(const char* classname);
     void draw_status_bar();
@@ -63,13 +67,16 @@ private:
     Inspector inspector_;
     Outliner outliner_;
     Play play_;
+    ScriptPanel script_;
+    TemplateOptions objective_; // what the window for a new one shows
+    bool ask_objective_ = false;
     std::size_t leak_place_ = 0;
     std::uint64_t seen_log_ = 0;
     bool was_playing_ = false;
 
     bool quit_ = false, reset_layout_ = false;
     bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
-    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false;
     bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog
     bool ask_unsaved_ = false, ask_conflict_ = false;

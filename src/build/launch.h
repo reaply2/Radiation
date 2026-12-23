@@ -33,7 +33,7 @@ std::filesystem::path output_folder(const GameProfile& profile, const std::files
 // script files beside the .map. Older files are kept as backups. Returns
 // warnings, such as an archive that hides the new map.
 Result<std::vector<std::string>> install_map(const std::filesystem::path& bsp, const std::string& name, const std::filesystem::path& source_map, const GameProfile& profile,
-                                             const std::filesystem::path& output);
+                                             const std::filesystem::path& output, const std::string* script = nullptr);
 
 // The program and its arguments. `output` is the home folder of the game.
 Result<ProcessOptions> launch_command(const GameProfile& profile, const std::string& name, const std::filesystem::path& output, const LaunchOptions& options);

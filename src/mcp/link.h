@@ -4,6 +4,7 @@
 #include "core/file_io.h"
 #include "map/document.h"
 #include "mcp/schema.h"
+#include "script/graph.h"
 #include "vfs/image.h"
 
 #include <cstdint>
@@ -19,6 +20,16 @@ struct Shot {
     bool map_only = true; // without the panels
     std::optional<Vec3> from;
     double yaw = 0, pitch = 0;
+};
+
+// The script of the map in the editor. Copying it is cheap.
+struct ScriptState {
+    std::shared_ptr<const ScriptCatalogue> catalogue;
+    ScriptCheck with; // without the names of the map
+    Graph graph;
+    std::optional<FileStamp> stamp; // of the script file
+    std::uint64_t state = 0;        // of its undo steps
+    bool modified = false;
 };
 
 class EditorLink {
@@ -39,6 +50,12 @@ public:
     virtual void saved(const std::filesystem::path& path, const FileStamp& stamp, std::uint64_t state, std::uint64_t version) = 0;
     virtual Status open(const std::filesystem::path& path) = 0; // refuses when there are unsaved changes
     virtual bool busy() const = 0;                              // still loading or saving
+
+    virtual ScriptState script() const = 0;
+    virtual Status edit_script(const std::string& label, Graph graph) = 0; // one undo step
+    virtual void script_saved(const FileStamp& stamp, std::uint64_t state, std::uint64_t version) = 0;
+    virtual UndoStack& history(bool script) = 0;
+    virtual void step(bool undo, bool script) = 0; // an objective is one step in both
 
     virtual json state() const = 0;   // selection, camera, view
     virtual json actions() const = 0; // every command of the editor

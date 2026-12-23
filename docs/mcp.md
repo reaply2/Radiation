@@ -1,6 +1,6 @@
 # spline-mcp
 
-`spline-mcp` is an MCP server. It lets an AI agent open and edit maps, check files, run the self-test and measure speed. It speaks MCP over standard input and output, revision 2026-07-28, and also answers clients that use `initialize` (2025-11-25 and 2025-06-18).
+`spline-mcp` is an MCP server. It lets an AI agent open and edit maps, write and test their scripts, check files, run the self-test and measure speed. It speaks MCP over standard input and output, revision 2026-07-28, and also answers clients that use `initialize` (2025-11-25 and 2025-06-18).
 
 It works in two ways:
 
@@ -70,9 +70,19 @@ A profile file:
 
 `compile_map` runs q3map2 and copies the finished map to the home folder of the profile. The result says whether the map has a hole, and lists problems with the `object_id` they are about. `launch_game` starts the game in that map. The job runs as long as the game does, and `cancel_job` stops the game. `make_playable` adds a spawn point and a spawn area to the compiled copy if the map has none.
 
+## Scripts
+
+- `list_script_nodes` finds events and actions in plain words, with their settings and an example.
+- `import_script` turns a script into nodes and wires. `compile_graph` turns them back into the text that the game reads. It can save it with `save_as`, together with a graph file for the editor. It does not save a script that would stop the map from loading, unless `even_with_errors` is set.
+- `validate_script` lists mistakes. With a `document_id` it also compares all names with that map.
+- `simulate_event` test runs a script, and sends it events such as a trigger or the death of an object. It leaves out players and physics.
+
+Each of them takes the script as `text`, as `path`, as `graph`, or from the map with `document_id`. In a graph, a wire is `[from id, out pin, to id, in pin]`. Nodes without a place are arranged.
+
 ## In the open editor
 
 - The map in the window has the `document_id` `"editor"`. All map tools work with it. Each `apply_edits` is one step in the user's history.
+- Its script belongs to the same `document_id`. `compile_graph` with `in_editor` replaces it as one undo step, and `undo` with `script` takes that back. `save_map` saves both.
 - `get_status` also tells the selection, the camera and the chosen game.
 - `take_screenshot` returns a picture of the 3D view or the window. With `from`, `yaw` and `pitch` it looks from anywhere, without moving the user's camera. With `save_as` it saves a new `.png` file.
 - `compare_screenshot` tells how much two pictures differ, and can draw the difference.
@@ -90,6 +100,6 @@ To check a change for speed, call `run_benchmark` with `save_as` before and afte
 
 - The server only touches the folders you name, also when a path contains `..` or a link.
 - It never writes inside the game folder of a profile, unless you chose a folder inside it as `--root`, such as `etmain/maps`.
-- It saves only `.map` files, `.json` files for benchmark results and `.png` pictures. Results and pictures never replace a file. `compile_map` also writes to the home folder of the chosen profile.
+- It saves only `.map` files, `.script` files with their `.script.graph`, `.json` files for benchmark results and `.png` pictures. Results and pictures never replace a file. `compile_map` also writes to the home folder of the chosen profile.
 - There is no tool that runs commands. `launch_game` starts only the program in a game profile, takes no free text for its command line, and is off until you allow it.
 - Only programs of your own user can attach. Attached tools cannot use the clipboard or close your map.
