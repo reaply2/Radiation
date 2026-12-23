@@ -8,6 +8,57 @@ The window "Welcome to SplineEditor" lists the games it found. Press **Use** bes
 
 Your game files are only read. You can go on without a game, but then you see no textures and models. The window is always under **File > Game folders...**, where you can also add more games, a mod, and extra folders with textures.
 
+## Build your first room
+
+Everything you need is on the left under **Tools**. If you have an empty map open, the middle of the window also offers the first steps.
+
+1. Press **Room** and drag on the ground. The walls, the floor and the ceiling come with it, and the size is shown while you drag. Or press **Start with a room**, which also adds light and spawn points.
+2. Press **Room** again and draw a second one beside it.
+3. Press **Door** and click the wall between them. The opening goes through both walls. Drag to choose its size, for example for a window.
+4. Click a texture in **Assets**, press **Paint**, and click the walls that should have it.
+5. Press **Allies**, **Axis** and **Light**, and click where each should stand.
+6. Save with Ctrl+S. Ctrl+Z takes back any step.
+
+You cannot compile and play the map from here yet. That comes with the next milestone.
+
+You normally see into rooms from outside, because their outer sides are caulk and drawn as lines only. The button **Look into rooms** changes that.
+
+## Tools
+
+Each tool shows what the mouse does in the bar at the bottom, and its settings above the map. After one use you are back at **Select**. Hold Shift to go on with the same tool.
+
+| Tool | Key | What it does |
+|---|---|---|
+| Select | Q | Click a thing, then drag it. Arrows move it in one direction, white dots resize it. Shift+drag makes a copy. Shift+click selects one side |
+| Rotate | R | Drag a ring. Ctrl turns freely |
+| Room | O | Drag on the ground |
+| Block | B | Drag on the ground |
+| Door | H | Click a wall, or drag an opening |
+| Stairs, Ramp | | Drag in the direction that goes up |
+| Cylinder, Cone, Arch, Curve | | Drag on the ground. Curve makes pipes, corners and smooth sheets |
+| Paint | U | Click a side. Alt+click takes the texture from a side |
+| Corners | P | Drag corners, edges or sides. On a curve, its points |
+| Cut | C | Draw a line across a brush, then press Enter or choose the part to keep |
+| Hollow, Cut out, Join | | Make a selected block hollow, cut its shape out of what it touches, or make one brush of several |
+| Path | | Click point after point. Trains and vehicles follow it |
+| More things... | E | All other entities, with a search |
+
+A click instead of a drag makes a thing of a standard size. While you drag you can type a number for an exact size or distance. Ctrl leaves the grid, and Escape cancels.
+
+A right click on something shows what you can do with it. In the 3D view that is a short click. Holding the button looks around.
+
+## Changing things
+
+- **Inspector** (right): place and size as numbers, and all settings of an entity with an explanation, taken from the source of the games. Settings that name another entity, a model or a sound have a list to choose from. For surfaces it has shift, scale, turn, fit and a picture of how the texture lies.
+- **Outliner:** all objects with search, hide and lock. **Layers** and **Sets** are beside it. A set remembers a selection under a name. Hidden things are only hidden in the editor, and the game still has them.
+- **History:** every step. Click one to go back to it.
+- **Connect** (Ctrl+K): select a trigger, then Ctrl+click a door, and connect them. A line shows it in the map.
+- **Copy and paste** use the text of `.map` files, so they also work between this editor and a text editor.
+
+## After a crash
+
+A copy of unsaved work is written one minute after your last change. You can change the time under **Edit > Preferences**. After a crash the editor offers the copy at the next start. Your own file never changes until you save.
+
 ## Moving around
 
 | View | Do this | What happens |
@@ -30,27 +81,32 @@ The bar at the bottom always shows what the mouse can do at that place.
 | Ctrl+P | Command palette: find any command by name |
 | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | New map, Open map, Save map, Save map as |
 | Ctrl+Z, Ctrl+Y | Undo, Redo |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+D, Del | Cut, Copy, Paste, Duplicate, Delete |
+| Arrows, Page Up, Page Down | Move the selection by one grid step |
+| Ctrl+A, Ctrl+I | Select all, Invert selection |
+| Ctrl+G, Ctrl+Shift+G | Group, Ungroup |
+| Ctrl+H, Ctrl+Shift+H, Shift+H | Hide, Hide everything else, Show everything |
 | 1 to 5 | Textured, Lit preview, Wireframe, Flat colours, Overdraw |
 | V | One view or four |
 | G, [ and ] | Grid on or off, smaller, larger |
-| T | Show or hide tool surfaces such as caulk and clip |
+| T, I | Show or hide tool surfaces such as caulk and clip, look into rooms |
 | F, Home | Look at the selection, look at the whole map |
-| Esc | Deselect |
+| Esc | Stops the drag, then the tool, then the selection |
 | F5 | Reload game files |
 
-Change them under **Edit > Keyboard shortcuts...**.
+Keys without Ctrl work while the mouse was last used in the map. Change all of them under **Edit > Keyboard shortcuts...**. There you can also choose the keys of NetRadiant.
 
 ## Assets
 
 The **Assets** panel shows textures, shaders, models and sounds. Search looks at names and at your own tags. "In this map" and "Favourites" narrow the list. Click something to see which file it comes from, and which other files it hides. A click on a sound plays it.
 
-Drag a texture onto a surface to use it there. If the brush is selected, all selected brushes get it. Drag a model or a sound into the map to place it. All of this can be undone.
+A click on a texture makes it the current one for building and painting. A double click puts it on everything that is selected. You can also drag it onto a surface. Drag a model or a sound into the map to place it. All of this can be undone.
 
 The editor notices when files in the game folders change, and loads them again.
 
 ## Problems
 
-The **Problems** panel lists what is wrong with the map, and textures and models that are missing. A click goes to the first place that uses it. In the 3D view a missing texture is a pink checkerboard. A tool surface without a picture has a plain colour.
+The **Problems** panel lists what is wrong with the map, and textures and models that are missing. A click goes to the place. **Fix** solves simple problems for you, such as two brushes in the same place, and Undo takes it back. In the 3D view a missing texture is a pink checkerboard. A tool surface without a picture has a plain colour.
 
 ## What the pictures do not show
 

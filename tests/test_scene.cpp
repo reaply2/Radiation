@@ -182,6 +182,8 @@ TEST_CASE("Clicks find brushes, patches, entities and models", "[scene]") {
     CHECK(near_box != far_box);
     CHECK(doc.content().entities[0].primitives[0]->brush()->faces[static_cast<std::size_t>(hits[0].side)].plane().normal == Vec3{-1, 0, 0});
     CHECK(scene.objects()[hits[1].object].id == far_box);
+    // A light without a colour of its own is white, as in q3map2.
+    CHECK(scene.objects()[*scene.find(light)].color == decltype(SceneObject::color){1, 1, 1});
     // A camera inside a brush can click through it.
     CHECK(scene.pick({{32, 32, 32}, {1, 0, 0}}).size() == 1);
     CHECK(scene.objects()[scene.pick({{32, 200, 32}, {0, 1, 0}})[0].object].id == light);

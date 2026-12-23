@@ -84,7 +84,17 @@ void Viewports::frame_all() {
     if (box.empty()) camera_.position = {-420, -420, 380}; // looks at the middle of the grid
     else camera_.frame(box, static_cast<double>(std::max(main.target.width(), 1)) / std::max(main.target.height(), 1));
     if (box.empty()) box = {{-512, -512, -512}, {512, 512, 512}};
-    for (std::size_t i = 1; i < panes_.size(); ++i) panes_[i].flat.frame(box, panes_[i].target.width(), panes_[i].target.height());
+    frame_flat(box);
+}
+
+void Viewports::frame_flat(const Aabb& box) {
+    // A view that was never shown has no size yet.
+    for (std::size_t i = 1; i < panes_.size(); ++i) {
+        Pane& pane = panes_[i];
+        pane.frame.reset();
+        if (pane.target.width() > 1) pane.flat.frame(box, pane.target.width(), pane.target.height());
+        else pane.frame = box;
+    }
 }
 
 void Viewports::frame_selection() {
@@ -92,7 +102,7 @@ void Viewports::frame_selection() {
     if (box.empty()) return frame_all();
     const Pane& main = panes_[0];
     camera_.frame(box, static_cast<double>(std::max(main.target.width(), 1)) / std::max(main.target.height(), 1));
-    for (std::size_t i = 1; i < panes_.size(); ++i) panes_[i].flat.frame(box, panes_[i].target.width(), panes_[i].target.height());
+    frame_flat(box);
 }
 
 void Viewports::show(ObjectId object) {
@@ -150,6 +160,10 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     const ImGuiIO& io = ImGui::GetIO();
     const int w = std::max(static_cast<int>(width), 1), h = std::max(static_cast<int>(height), 1);
     const bool resized = pane.target.resize(w, h);
+    if (pane.frame && w > 1) {
+        pane.flat.frame(*pane.frame, w, h);
+        pane.frame.reset();
+    }
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##view", {static_cast<float>(w), static_cast<float>(h)}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);

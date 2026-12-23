@@ -164,6 +164,10 @@ private:
     std::vector<std::uint32_t> index_copy_, edge_copy_; // what the two pools hold
     std::vector<std::uint8_t> kinds_;               // by material, as the chunks were built
     std::vector<std::uint32_t> loose_, lights_;     // objects that are in no chunk, and lights
+    // What build_chunks() must know of each object, so that it need not visit
+    // all geometry after every change. 0 when it has to look again.
+    static constexpr std::uint8_t trait_known = 1, trait_shown = 2, trait_blended = 4, trait_light = 8;
+    std::vector<std::uint8_t> traits_;
     bool chunks_old_ = true;
 
     // Draw commands, in three parts so that the card can still read the last two.

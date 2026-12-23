@@ -555,11 +555,22 @@ void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) 
 
 // ---- Checks
 
-void Editor::check_soon() { check_due_ = true; }
+void Editor::check_soon() {
+    // After a short pause, so that it does not compete with a row of edits.
+    check_due_ = true;
+    check_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+}
+
+double Editor::seconds_to_update() const {
+    const double copy = live_ ? -1 : seconds_to_autosave();
+    if (!check_due_ || check_job_ || load_job_ || live_) return copy;
+    const double check = std::max(std::chrono::duration<double>(check_at_ - std::chrono::steady_clock::now()).count(), 0.0);
+    return copy < 0 ? check : std::min(copy, check);
+}
 
 void Editor::update() {
     if (!live_ && seconds_to_autosave() == 0) autosave();
-    if (!check_due_ || check_job_ || load_job_ || live_) return;
+    if (!check_due_ || check_job_ || load_job_ || live_ || std::chrono::steady_clock::now() < check_at_) return;
     check_due_ = false;
     check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, classes = catalogue, kind = game(), &system = jobs](Job&) {
         struct Found {

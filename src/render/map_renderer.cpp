@@ -245,6 +245,7 @@ void MapRenderer::clear() {
     instances_.clear();
     models_.clear();
     selected_.clear();
+    traits_.clear();
     chunks_.clear();
     chunk_of_.clear();
     index_copy_.clear();
@@ -329,6 +330,10 @@ void MapRenderer::update(const Scene& scene, const Scene::Changes& changes, cons
     instances_.resize(objects + 1);
     chunk_of_.resize(objects, none);
     chunks_old_ = true;
+    traits_.resize(objects, 0);
+    for (const auto* list : {&changes.updated, &changes.removed}) {
+        for (const std::uint32_t i : *list) traits_[i] = 0;
+    }
     const auto drop = [&](std::uint32_t i) {
         touch(i);
         if (geometry_[i] && owns_[i]) release(*geometry_[i]);
@@ -470,16 +475,23 @@ void MapRenderer::update(const Scene& scene, const Scene::Changes& changes, cons
     }
 
     place_in_chunks(scene, solids);
-    std::uint32_t low = UINT32_MAX, high = 0;
+    std::vector<std::uint32_t> sent;
+    sent.reserve(changes.updated.size());
     for (const std::uint32_t i : changes.updated) {
         set_instance(i, scene);
-        low = std::min(low, instance_of(i));
-        high = std::max(high, instance_of(i));
+        sent.push_back(instance_of(i));
     }
     for (const std::uint32_t i : selected_) {
         if (instance_of(i) < instances_.size()) instances_[instance_of(i)].flags = flag_selected;
     }
-    if (low <= high) send_instances(low, high - low + 1);
+    // Close ones go in one call. Between far ones lies too much that did not change.
+    std::sort(sent.begin(), sent.end());
+    for (std::size_t from = 0; from < sent.size();) {
+        std::size_t to = from + 1;
+        while (to < sent.size() && sent[to] - sent[to - 1] <= 128) ++to;
+        send_instances(sent[from], sent[to - 1] - sent[from] + 1);
+        from = to;
+    }
 }
 
 void MapRenderer::select(const std::vector<std::uint32_t>& objects) {
@@ -601,6 +613,7 @@ void MapRenderer::build_chunks(const Scene& scene, const Materials& materials) {
     SPLINE_ZONE("MapRenderer::build_chunks");
     if (other_kinds) {
         for (Chunk& chunk : chunks_) chunk.dirty = true;
+        std::fill(traits_.begin(), traits_.end(), std::uint8_t{0});
     }
     for (Chunk& chunk : chunks_) {
         if (chunk.dirty) build_chunk(chunk, scene);
@@ -608,10 +621,21 @@ void MapRenderer::build_chunks(const Scene& scene, const Materials& materials) {
     loose_.clear();
     lights_.clear();
     for (std::uint32_t i = 0; i < geometry_.size(); ++i) {
-        const Geometry* g = geometry_[i].get();
-        if (!g) continue;
-        if (scene.objects()[i].light > 0) lights_.push_back(i);
-        if (chunk_of_[i] == none || instances_[instance_of(i)].flags == flag_selected || std::any_of(g->parts.begin(), g->parts.end(), [&](const Part& p) { return kinds_[p.material] == kind_blended; })) loose_.push_back(i);
+        std::uint8_t& traits = traits_[i];
+        if (!traits) {
+            traits = trait_known;
+            if (const Geometry* g = geometry_[i].get()) {
+                traits |= trait_shown;
+                if (scene.objects()[i].light > 0) traits |= trait_light;
+                if (std::any_of(g->parts.begin(), g->parts.end(), [&](const Part& p) { return kinds_[p.material] == kind_blended; })) traits |= trait_blended;
+            }
+        }
+        if (!(traits & trait_shown)) continue;
+        if (traits & trait_light) lights_.push_back(i);
+        if (chunk_of_[i] == none || traits & trait_blended) loose_.push_back(i);
+    }
+    for (const std::uint32_t i : selected_) {
+        if (i < traits_.size() && traits_[i] & trait_shown && chunk_of_[i] != none && !(traits_[i] & trait_blended)) loose_.push_back(i);
     }
     chunks_old_ = false;
 }

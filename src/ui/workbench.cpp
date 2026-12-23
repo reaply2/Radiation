@@ -398,7 +398,7 @@ void Workbench::draw_start(ImVec2 low, ImVec2 high) {
             const auto all = all_tools();
             return std::find_if(all.begin(), all.end(), [&](const ToolInfo& i) { return i.tool == t; })->icon;
         };
-        start("build.ready_room", "Start with a room", "A closed room with light and a spawn point for each team. You can walk in it right away.", "0 4 5 0 10 4,1 4 1 9 9 9 9 4,4 9 4 6 6 6 6 9");
+        start("build.ready_room", "Start with a room", "A closed room with light and spawn points for both teams, to build on.", "0 4 5 0 10 4,1 4 1 9 9 9 9 4,4 9 4 6 6 6 6 9");
         ImGui::SameLine();
         start("tool.room", "Draw a room", "Then drag on the ground. The walls, floor and ceiling come with it.", icon(Tool::room));
         ImGui::SameLine();

@@ -53,6 +53,7 @@ A profile file:
 1. `open_map` or `create_map` returns a `document_id`. It stays valid until `close_map` or until the server stops.
 2. `query_map` shows entities, brushes, problems and history. Objects have a number that stays the same while the document is open.
 3. `apply_edits` changes the map in memory. A call is one undo step, and if one edit fails, none are made. Give a new object a name with `"as": "tank"` and use it as `"$tank"` in later edits of the same call.
+   Besides single brushes it can build: `add_shape` makes rooms, blocks, ramps, stairs, round shapes and curves. `carve` cuts an opening, `split`, `hollow` and `join` change brushes, `duplicate`, `turn`, `mirror` and `resize` do what they say, `make_entity` turns brushes into a door or a trigger, and `connect` links two entities.
 4. `save_map` writes the file. It reads the new text back first, keeps five backups in `.spline-backup`, and refuses to replace a file that another program changed unless `overwrite` is set.
 
 `validate_assets`, `run_self_test` and `run_benchmark` return a `job_id`. Ask `get_job` for the result, and stop one with `cancel_job`.

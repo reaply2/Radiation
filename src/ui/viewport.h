@@ -5,6 +5,7 @@
 #include "ui/editor.h"
 #include "ui/tools.h"
 
+#include <optional>
 #include <array>
 
 namespace spline {
@@ -36,6 +37,7 @@ public:
     const std::string& hint() const { return hint_; }
     const std::string& place() const { return place_; } // coordinates under the mouse
     Camera& camera() { return camera_; }
+    const FlatCamera& flat(std::size_t view) const { return panes_[view].flat; } // 1 to 3
     ImVec2 middle() const { return middle_; } // of the 3D view, on the screen
     ImVec2 size() const { return size_; }     // of the 3D view
     DrawOptions options(double seconds) const;
@@ -45,8 +47,10 @@ private:
         FlatCamera flat;
         bool perspective = false;
         ViewTarget target;
+        std::optional<Aabb> frame; // to look at as soon as the size is known
         std::vector<double> drawn; // everything the last picture depended on
     };
+    void frame_flat(const Aabb& box);
     void draw_pane(Pane& pane, float width, float height, double seconds, float seconds_passed);
     void fly(float seconds_passed);
     void flat_input(Pane& pane, const View& view, double x, double y);

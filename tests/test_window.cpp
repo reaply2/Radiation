@@ -512,3 +512,18 @@ TEST_CASE("A tour of the building tools", "[.][tour]") {
     editor.settings.look_inside = false;
     keep("outside");
 }
+
+TEST_CASE("Flat views that open later show the map", "[window]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.four_views = false;
+    w.app->settle(5);
+    w.app->workbench().views().frame_all();
+    editor.settings.four_views = true;
+    w.app->settle(5);
+    for (std::size_t i = 1; i < 4; ++i) {
+        CHECK(w.app->workbench().views().flat(i).units_per_pixel < 8);
+        CHECK(w.app->workbench().views().flat(i).units_per_pixel > 0.5);
+    }
+}

@@ -200,7 +200,7 @@ public:
 
     // Call once per frame. Starts checks that became due.
     void update();
-    bool busy() const { return mounting() || loading() || saving() || check_job_ != nullptr; }
+    bool busy() const { return mounting() || loading() || saving() || check_due_ || check_job_ != nullptr; }
 
     // ---- Copies for after a crash, in the data folder
     struct Recovered {
@@ -211,6 +211,7 @@ public:
     void forget_recovered();
     void autosave(); // now, in a job
     double seconds_to_autosave() const; // negative when nothing waits
+    double seconds_to_update() const;   // until update() has something to do. Negative when nothing waits
     std::string activity() const; // what the running job does, for the status bar
 
 private:
@@ -249,7 +250,7 @@ private:
     std::unordered_set<ObjectId> locked_;
     std::unordered_set<int> locked_layers_;
     std::uint64_t autosaved_state_ = 0;
-    std::chrono::steady_clock::time_point changed_at_{};
+    std::chrono::steady_clock::time_point changed_at_{}, check_at_{};
     bool autosave_written_ = false;
     JobPtr autosave_job_;
     std::vector<std::filesystem::path> replaced_copies_; // of an older editor, until ours is written

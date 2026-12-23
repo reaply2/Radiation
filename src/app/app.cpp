@@ -191,12 +191,12 @@ void App::step() {
     const bool now = !minimized && (redraws_ > 0 || workbench_->needs_frames() || materials_->waiting());
     SDL_Event event;
     int wait = minimized ? -1 : settling_ ? 500 : ImGui::GetIO().WantTextInput ? 400 : -1;
-    const double due = editor_->seconds_to_autosave();
-    const int until_copy = due < 0 ? -1 : static_cast<int>(std::min(due, 3600.0) * 1000) + 10;
-    const bool for_copy = until_copy >= 0 && (wait < 0 || until_copy < wait);
-    if (for_copy) wait = until_copy;
+    const double due = editor_->seconds_to_update();
+    const int until_work = due < 0 ? -1 : static_cast<int>(std::min(due, 3600.0) * 1000) + 10;
+    const bool for_work = until_work >= 0 && (wait < 0 || until_work < wait);
+    if (for_work) wait = until_work;
     bool any = now ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, wait);
-    if (!now && !any && !for_copy) {
+    if (!now && !any && !for_work) {
         settling_ = false;
         redraws_ = 1; // the pause is over: tooltips and the text cursor
     }

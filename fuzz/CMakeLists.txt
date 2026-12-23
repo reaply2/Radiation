@@ -1,4 +1,4 @@
-foreach(name fuzz_asset fuzz_map fuzz_pk3)
+foreach(name fuzz_asset fuzz_catalogue fuzz_map fuzz_pk3)
     add_executable(${name} ${name}.cpp)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR})
     target_link_libraries(${name} PRIVATE spline_map spline_vfs)

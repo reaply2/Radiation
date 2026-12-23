@@ -176,10 +176,13 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
             object.light_fade = number_key(entity, "fade", 1);
             if (object.light_fade == 0) object.light_fade = 1;
             object.light_squared = (static_cast<int>(std::clamp(number_key(entity, "spawnflags", 0), 0.0, 1e9)) & 1) != 0;
+            // Without a colour of its own a light is white, whatever its box looks like.
+            object.color = {1, 1, 1};
             Vec3 color;
             if (const std::string* text = entity.find("_color"); text && parse_vector(*text, color)) {
                 const double most = std::max({color.x, color.y, color.z});
-                if (most > 0) object.color = {static_cast<float>(std::max(0.0, color.x / most)), static_cast<float>(std::max(0.0, color.y / most)), static_cast<float>(std::max(0.0, color.z / most))};
+                if (most <= 0) object.color = {0, 0, 0};
+                else object.color = {static_cast<float>(std::max(0.0, color.x / most)), static_cast<float>(std::max(0.0, color.y / most)), static_cast<float>(std::max(0.0, color.z / most))};
             }
         }
         const std::string* model = entity.find("model");
@@ -189,7 +192,7 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
         changes_.updated.push_back(slot);
     }
     for (std::uint32_t i = 0; i < objects_.size(); ++i) {
-        if (objects_[i].id == 0 || seen_[i] == stamp_) continue;
+        if (seen_[i] == stamp_ || objects_[i].id == 0) continue; // in this order, to leave most objects untouched
         slots_.erase(objects_[i].id);
         entity_keys_.erase(objects_[i].id);
         objects_[i] = {};

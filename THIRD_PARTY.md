@@ -22,6 +22,7 @@ Versions are pinned by the vcpkg baseline in `vcpkg.json`. vcpkg downloads them,
 | File | Licence | Source |
 |---|---|---|
 | `data/fonts/Roboto-Medium.ttf` | Apache-2.0 | Google Fonts, copied from the Dear ImGui repository. The licence text is beside it |
+| `data/catalogue/entities.json` | GPL-3.0-or-later | Made by `tools/make_catalogue.cpp` from the `QUAKED` comments in the source of id-Software/Enemy-Territory and etlegacy/etlegacy. It holds text of those comments |
 
 ## Sources we read
 

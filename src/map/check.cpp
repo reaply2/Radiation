@@ -22,6 +22,15 @@ std::string solid_key(const Brush& brush) {
     return std::string(reinterpret_cast<const char*>(planes.data()), planes.size() * sizeof planes[0]);
 }
 
+// Cheap, and different for nearly all brushes that are not the same.
+std::uint64_t box_key(const Aabb& box, std::size_t sides) {
+    std::uint64_t key = sides;
+    for (const Vec3& corner : {box.min, box.max}) {
+        for (int i = 0; i < 3; ++i) key = (key ^ static_cast<std::uint64_t>(std::llround(corner[i] * 16))) * 0x9E3779B97F4A7C15ull, key ^= key >> 29;
+    }
+    return key;
+}
+
 } // namespace
 
 const char* to_string(Fix fix) {
@@ -64,7 +73,8 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
     if (catalogue && stats.brushes > 0 && !(axis && allies)) {
         add(Severity::warning, 0, std::string("There is no spawn point for ") + (axis ? "the Allies" : allies ? "the Axis" : "either team") + ". Place one with the buttons on the left.");
     }
-    std::unordered_map<std::string, ObjectId> solids;
+    std::unordered_multimap<std::uint64_t, const Brush*> solids;
+    solids.reserve(stats.brushes);
     for (std::size_t e = 0; e < map.entities.size(); ++e) {
         const Entity& entity = map.entities[e];
         const std::string name(entity.classname());
@@ -95,8 +105,11 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             if (!shape.usable()) continue;
             const Vec3 size = shape.bounds.size();
             if (std::max({size.x, size.y, size.z}) < 1) add(Severity::warning, p->id, "This brush is smaller than one unit. The compiler may drop it.", Fix::remove_object);
-            const auto [it, fresh] = solids.emplace(solid_key(*brush), p->id);
-            if (!fresh) add(Severity::warning, p->id, "Another brush has exactly the same shape and place.", Fix::remove_object);
+            const std::uint64_t key = box_key(shape.bounds, brush->faces.size());
+            const auto [first, last] = solids.equal_range(key);
+            const bool twice = first != last && std::any_of(first, last, [mine = solid_key(*brush)](const auto& other) { return solid_key(*other.second) == mine; });
+            if (!twice) solids.emplace(key, brush);
+            else add(Severity::warning, p->id, "Another brush has exactly the same shape and place.", Fix::remove_object);
         }
     }
     return out;
