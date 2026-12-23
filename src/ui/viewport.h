@@ -1,0 +1,62 @@
+#pragma once
+// The pictures of the map: one 3D view, or 3D with three flat views.
+#include "render/map_renderer.h"
+#include "ui/actions.h"
+#include "ui/editor.h"
+
+#include <array>
+
+namespace spline {
+
+const char* to_string(DrawMode mode); // as shown in menus
+DrawMode draw_mode_from(std::string_view id);
+const char* draw_mode_id(DrawMode mode); // as stored in the settings
+
+class Viewports {
+public:
+    Viewports(Editor& editor, MapRenderer& renderer, Materials& materials);
+
+    // Inside the "Map" window. The hint for the current tool goes to the status bar.
+    void draw(double seconds, float seconds_passed);
+    void scene_changed() { ++scene_version_; }
+    void materials_changed() { ++materials_version_; }
+    void frame_all();
+    void frame_selection();
+    void show(ObjectId object); // selects it and moves the cameras to it
+
+    // Pictures must be drawn again without an event.
+    bool moving() const { return flying_ || editor_.settings.animate; }
+    bool flying() const { return flying_; }
+    void look(double x, double y) { look_x_ += x, look_y_ += y; } // mouse movement while the pointer is locked
+    const std::string& hint() const { return hint_; }
+    const std::string& place() const { return place_; } // coordinates under the mouse
+    Camera& camera() { return camera_; }
+    ImVec2 middle() const { return middle_; } // of the 3D view, on the screen
+    DrawOptions options(double seconds) const;
+
+private:
+    struct Pane {
+        FlatCamera flat;
+        bool perspective = false;
+        ViewTarget target;
+        std::vector<double> drawn; // everything the last picture depended on
+    };
+    void draw_pane(Pane& pane, float width, float height, double seconds, float seconds_passed);
+    void fly(float seconds_passed);
+    void flat_input(Pane& pane, const View& view, double x, double y);
+    void click(const View& view, double x, double y);
+
+    Editor& editor_;
+    MapRenderer& renderer_;
+    Materials& materials_;
+    Camera camera_;
+    std::array<Pane, 4> panes_;
+    std::uint64_t scene_version_ = 0, materials_version_ = 0, drawn_selection_ = UINT64_MAX;
+    bool flying_ = false, orbiting_ = false;
+    Vec3 orbit_center_;
+    double look_x_ = 0, look_y_ = 0;
+    std::string hint_, place_;
+    ImVec2 middle_;
+};
+
+} // namespace spline

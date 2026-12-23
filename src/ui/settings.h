@@ -1,0 +1,43 @@
+#pragma once
+// What the editor remembers between starts. It never blocks the window: the
+// text is made here, and a job writes it.
+#include "core/result.h"
+#include "vfs/profiles.h"
+
+#include <filesystem>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace spline {
+
+struct Settings {
+    std::vector<GameProfile> profiles; // in their own file, shared with spline-mcp
+    std::string profile;               // name of the active one
+    std::vector<std::string> recent;   // maps, newest first
+    std::set<std::string> favourites;  // asset names
+    std::map<std::string, std::string> tags; // asset name to words
+    std::map<std::string, std::string> shortcuts; // action id to keys, only changed ones
+    std::string layout;                // of the panels, in Dear ImGui's own format
+    std::string view_mode = "textured";
+    bool four_views = false, grid = true, edges = false, tool_surfaces = true, entities = true, animate = false;
+    double grid_size = 8;
+    double fly_speed = 640; // units per second
+    double mouse_speed = 1;
+    double text_size = 15;
+    double brightness = 1.4; // of the 3D view
+
+    const GameProfile* active() const;
+    void remember_map(const std::string& path);
+};
+
+struct SettingsFiles {
+    std::string settings, profiles; // contents
+};
+SettingsFiles write_settings(const Settings& settings);
+// Missing files give the defaults. A damaged one is an error, and is kept.
+Result<Settings> load_settings(const std::filesystem::path& folder);
+Status save_settings(const std::filesystem::path& folder, const SettingsFiles& files);
+
+} // namespace spline

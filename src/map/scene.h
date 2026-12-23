@@ -33,6 +33,9 @@ struct SceneObject {
     std::string model; // file name, or empty
     Transform transform;
     std::array<float, 3> color{1, 1, 1};
+    // For lights. The preview follows the rules q3map2 has for ET.
+    double light = 0, light_fade = 1;
+    bool light_squared = false; // weaker with the square of the distance, not in a straight line
     Aabb bounds;
 };
 
@@ -58,7 +61,7 @@ public:
     std::optional<std::uint32_t> find(ObjectId id) const;
 
     // The scene asks for models by name and works with a box until they come.
-    void set_model(const std::string& name, std::shared_ptr<const Model> model);
+    const Changes& set_model(const std::string& name, std::shared_ptr<const Model> model);
     const Model* model(const std::string& name) const;
 
     void visible(const Frustum& frustum, std::vector<std::uint32_t>& out) const { bvh_.visible(frustum, out); }
@@ -75,6 +78,12 @@ private:
     std::vector<std::uint32_t> free_;
     std::vector<std::uint32_t> seen_; // stamp of the last sync that found this slot
     std::uint32_t stamp_ = 0;
+    struct LastEntity {
+        ObjectId id = 0;
+        std::vector<const Primitive*> primitives;
+        std::vector<std::uint32_t> slots;
+    };
+    std::vector<LastEntity> last_; // as in the last sync
     std::unordered_map<ObjectId, std::uint32_t> slots_;
     std::unordered_map<ObjectId, std::vector<KeyValue>> entity_keys_;
     std::unordered_map<std::string, std::shared_ptr<const Model>> models_;

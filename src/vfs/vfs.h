@@ -27,6 +27,8 @@ struct GameProfile {
     std::filesystem::path home_path; // may be empty
     std::string mod;                 // fs_game. Empty or "etmain" for none.
     std::vector<std::filesystem::path> extra_folders; // editor only, lowest priority
+    // Used from milestone 4 on. All may be empty.
+    std::filesystem::path executable, compiler, omnibot_path;
 };
 
 // Checks that base_path holds etmain/pak0.pk3 and explains what is wrong if not.
@@ -61,6 +63,9 @@ public:
     std::vector<AssetRef> find_all(std::string_view name) const;
     Result<std::string> read(std::string_view name) const;
     Result<std::string> read(const AssetRef& ref) const;
+    // Changes when the file changes. Reads no contents, but may ask the disk.
+    std::uint64_t stamp(const AssetRef& ref) const;
+    const std::vector<std::string>& names() const { return names_; } // sorted, in lower case
 
     // Names in a folder with an ending, both in lower case, without subfolders.
     std::vector<std::string_view> list(std::string_view folder, std::string_view ending) const;

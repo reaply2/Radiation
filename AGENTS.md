@@ -40,6 +40,7 @@ cmake --preset linux-debug            # or windows-debug, linux-release, windows
 cmake --build --preset linux-debug
 ctest --preset linux-debug --output-on-failure
 ./build/linux-release/bin/spline_bench --json out/bench.json
+./build/linux-release/bin/SplineEditor --bench --json out/window.json   # needs OpenGL 4.5, shows no window
 ./build/linux-debug/bin/spline-mcp --headless --root <project>
 ```
 

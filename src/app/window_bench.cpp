@@ -1,0 +1,205 @@
+#include "app/app.h"
+
+#include "bench/runner.h"
+#include "core/build_info.h"
+#include "core/file_io.h"
+#include "core/platform.h"
+#include "map/generate.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <numbers>
+#include <stdexcept>
+#include <thread>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace spline {
+namespace {
+
+double now_ms() { return static_cast<double>(SDL_GetTicksNS()) * 1e-6; }
+
+// Processor time that this program has used, on all cores.
+double cpu_ms() {
+#if defined(_WIN32)
+    FILETIME created, exited, kernel, user;
+    GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+    const auto value = [](FILETIME t) { return static_cast<double>(static_cast<std::uint64_t>(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000; };
+    return value(kernel) + value(user);
+#else
+    timespec t{};
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) * 1000 + static_cast<double>(t.tv_nsec) / 1e6;
+#endif
+}
+
+// From starting the program until it says that its first frame is done.
+double start_program(const std::string& program, const std::string& game, bool with_files) {
+    std::vector<const char*> args{program.c_str(), "--start-test", with_files ? "files" : "window"};
+    if (!game.empty()) args.insert(args.end(), {"--game", game.c_str()});
+    args.push_back(nullptr);
+    const double start = now_ms();
+    const std::unique_ptr<SDL_Process, void (*)(SDL_Process*)> process(SDL_CreateProcess(args.data(), true), SDL_DestroyProcess);
+    if (!process) throw std::runtime_error(std::string("the program could not be started again: ") + SDL_GetError());
+    SDL_IOStream* out = SDL_GetProcessOutput(process.get());
+    std::string text;
+    char part[64];
+    while (text.find("ready") == std::string::npos) {
+        const std::size_t got = SDL_ReadIO(out, part, sizeof part);
+        text.append(part, got);
+        if (got == 0 && SDL_GetIOStatus(out) != SDL_IO_STATUS_NOT_READY) throw std::runtime_error("the program ended before its first frame.");
+        if (got == 0) SDL_DelayPrecise(200'000);
+    }
+    const double time = now_ms() - start;
+    int code = 0;
+    SDL_WaitProcess(process.get(), true, &code);
+    return time;
+}
+
+} // namespace
+
+int run_window_benchmarks(App& app, const fs::path& program, const fs::path& game, const std::string& json_file, int samples, bool check) {
+    Editor& editor = app.editor();
+    const fs::path map_file = fs::temp_directory_path() / ("spline_window_bench_" + std::to_string(SDL_GetTicksNS()) + ".map");
+    if (auto saved = save_file(map_file, write_map(generate_test_map(test_map_size('L'))), {.backups = 0}); !saved) {
+        std::fprintf(stderr, "%s\n", saved.error().text().c_str());
+        return 2;
+    }
+    const auto open = [&] {
+        const std::uint64_t before = editor.document_version;
+        editor.open(map_file);
+        while (editor.document_version == before) {
+            SDL_Event event;
+            SDL_WaitEventTimeout(&event, 5);
+            editor.jobs.run_main_queue();
+            if (!editor.loading() && editor.document_version == before) throw std::runtime_error("the test map could not be opened.");
+        }
+    };
+    const auto frame = [&app] {
+        static double seconds = 0;
+        seconds += 1.0 / 60;
+        app.draw_frame(seconds, 1.0f / 60);
+        gl::Finish(); // the graphics card counts too
+    };
+    const auto ready = [&] {
+        if (editor.document().content().entities.size() < 100) open();
+        editor.select({});
+        editor.settings.view_mode = "textured";
+        editor.settings.four_views = false;
+        if (!app.settle(60)) throw std::runtime_error("the files did not finish loading.");
+    };
+    // A loop through and around the map, at full window size.
+    const auto fly = [&](const char* mode, bool four) {
+        return [&app, &editor, ready, frame, mode, four]() -> std::function<double()> {
+            ready();
+            editor.settings.view_mode = mode;
+            editor.settings.four_views = four;
+            frame();
+            const Aabb box = editor.scene().bounds();
+            auto step = std::make_shared<int>(0);
+            return [&app, frame, box, step] {
+                const double t = (*step)++ / 600.0 * 2 * std::numbers::pi;
+                Camera& camera = app.workbench().views().camera();
+                const Vec3 size = box.size(), mid = box.center();
+                camera.position = mid + Vec3{std::cos(t) * size.x * 0.45, std::sin(2 * t) * size.y * 0.45, size.z * (0.4 + 0.3 * std::sin(3 * t))};
+                camera.look_at(mid + Vec3{std::sin(t) * size.x * 0.2, std::cos(t) * size.y * 0.2, 0});
+                const double start = now_ms();
+                frame();
+                return now_ms() - start;
+            };
+        };
+    };
+    const auto drag = [&](std::size_t count) {
+        return [&editor, ready, frame, &app, count]() -> std::function<double()> {
+            ready();
+            app.workbench().views().frame_all();
+            const auto& primitives = editor.document().content().entities[0].primitives;
+            std::vector<ObjectId> ids;
+            for (std::size_t i = 0; i < count; ++i) ids.push_back(primitives[i * (primitives.size() / count)]->id);
+            editor.select(ids);
+            auto step = std::make_shared<int>(0);
+            return [&editor, frame, ids, step] {
+                const double start = now_ms();
+                editor.edit("Move", [&](MapEdit& e) { return e.translate(ids, {(*step)++ % 2 ? 8.0 : -8.0, 0, 0}); });
+                frame();
+                return now_ms() - start;
+            };
+        };
+    };
+    const std::string program_text = path_to_utf8(program), game_text = path_to_utf8(game);
+    std::vector<bench::Scenario> scenarios{
+        {"window_start", "Start the program until its first frame", 1500, 20, [&] { return [&] { return start_program(program_text, game_text, false); }; }},
+        {"window_open_l", "Open map L until it is on screen", 2000, 15,
+         [&]() -> std::function<double()> {
+             return [&] {
+                 const double start = now_ms();
+                 open();
+                 frame();
+                 return now_ms() - start;
+             };
+         }},
+        {"window_fly_l", "One frame while flying through map L, textured", 8, 1200, fly("textured", false)},
+        {"window_fly_l_lit", "The same with the lit preview", 0, 600, fly("lit", false)},
+        {"window_fly_l_lines", "The same as wireframe", 0, 600, fly("wireframe", false)},
+        {"window_fly_l_four", "The same with four views", 0, 600, fly("textured", true)},
+        {"window_drag_1_l", "Drag one brush in map L, with the new frame", 16, 300, drag(1)},
+        {"window_drag_1000_l", "Drag 1,000 brushes in map L, with the new frame", 16, 200, drag(1000)},
+        // One percent of a core is 10 ms in each second.
+        {"window_idle_1s", "Processor time used in one idle second, from 5 seconds each", 10, 6,
+         [&]() -> std::function<double()> {
+             ready();
+             const double end = now_ms() + 2000;
+             while (now_ms() < end) {
+                 std::thread waker([] { SDL_Delay(100); SDL_Event e{}; e.type = SDL_EVENT_USER; SDL_PushEvent(&e); });
+                 app.step();
+                 waker.join();
+             }
+             return [&] {
+                 std::thread clock([] {
+                     SDL_Delay(5000);
+                     SDL_Event e{};
+                     e.type = SDL_EVENT_USER;
+                     SDL_PushEvent(&e);
+                 });
+                 const double before = cpu_ms(), start = now_ms();
+                 while (now_ms() - start < 5000) app.step();
+                 clock.join();
+                 return (cpu_ms() - before) / 5;
+             };
+         }},
+    };
+    if (!game.empty()) scenarios.push_back({"window_start_files", "Start the program until all game files are listed", 0, 10, [&] { return [&] { return start_program(program_text, game_text, true); }; }});
+
+    bench::RunOptions options;
+    options.scenarios = &scenarios;
+    options.samples = samples;
+    options.driver = app.gpu().renderer + ", " + app.gpu().version;
+    options.progress = [](std::size_t i, std::size_t count, const std::string& name) {
+        std::fprintf(stderr, "[%zu/%zu] %s\n", i + 1, count, name.c_str());
+        return true;
+    };
+    const auto result = bench::run(options);
+    std::error_code ec;
+    fs::remove(map_file, ec);
+    if (!result) {
+        std::fprintf(stderr, "%s\n", result.error().text().c_str());
+        return 2;
+    }
+    std::printf("%s", bench::text_table(*result).c_str());
+    std::fflush(stdout);
+    if (!json_file.empty()) {
+        const fs::path path = path_from_utf8(json_file);
+        if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
+        if (auto s = save_file(path, result->dump(2) + "\n", {.backups = 0}); !s) std::fprintf(stderr, "%s\n", s.error().text().c_str());
+    }
+    return check && !bench::over_budget(*result).empty() ? 1 : 0;
+}
+
+} // namespace spline

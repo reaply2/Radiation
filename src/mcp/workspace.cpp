@@ -33,40 +33,6 @@ bool in_any(const fs::path& path, const std::vector<fs::path>& folders) {
 
 } // namespace
 
-Result<std::vector<GameProfile>> read_profiles(const fs::path& file) {
-    const auto contents = read_file(file, 1 << 20);
-    if (!contents) return contents.error();
-    const std::string where = path_to_utf8(file);
-    const json config = json::parse(*contents, nullptr, false, true);
-    if (config.is_discarded()) return Error{ErrorCode::corrupt, "the configuration is not valid JSON.", where, "Compare it with the example in docs/mcp.md."};
-    using namespace schema;
-    const json shape = object({{"profiles", list("", object({{"name", text("")},
-                                                              {"game", choice("", {"et260b", "etlegacy"})},
-                                                              {"base_path", text("")},
-                                                              {"home_path", text("")},
-                                                              {"mod", text("")},
-                                                              {"extra_folders", list("", text(""))}},
-                                                             {"name", "game", "base_path"}))}},
-                              {"profiles"});
-    if (const std::string problem = validate(shape, config); !problem.empty()) {
-        return Error{ErrorCode::invalid_argument, "in the configuration, " + problem, where, "Compare it with the example in docs/mcp.md."};
-    }
-    std::vector<GameProfile> profiles;
-    for (const json& entry : config["profiles"]) {
-        GameProfile profile;
-        profile.name = entry["name"];
-        profile.kind = *game_kind_from_string(entry["game"].get<std::string>());
-        profile.base_path = path_from_utf8(entry["base_path"].get<std::string>());
-        profile.home_path = path_from_utf8(entry.value("home_path", ""));
-        profile.mod = entry.value("mod", "");
-        for (const json& folder : entry.value("extra_folders", json::array())) {
-            profile.extra_folders.push_back(path_from_utf8(folder.get<std::string>()));
-        }
-        profiles.push_back(std::move(profile));
-    }
-    return profiles;
-}
-
 Result<std::unique_ptr<Workspace>> Workspace::open(WorkspaceConfig config) {
     if (config.roots.empty()) return Error{ErrorCode::invalid_argument, "no project folder was given.", "", "Start with --root <project folder>."};
     for (auto* folders : {&config.roots, &config.assets}) {

@@ -37,13 +37,16 @@ A profile file:
       "base_path": "C:/Program Files (x86)/ETLegacy32",
       "home_path": "",
       "mod": "legacy",
-      "extra_folders": []
+      "extra_folders": [],
+      "executable": "",
+      "compiler": "",
+      "omnibot_path": ""
     }
   ]
 }
 ```
 
-`game` is `etlegacy` or `et260b`. The two search their files in a different order.
+`game` is `etlegacy` or `et260b`. The two search their files in a different order. The last three are not used yet. The editor writes the same file, see [editor.md](editor.md).
 
 ## How to use it
 

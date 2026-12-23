@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--assets" && more) {
             config.assets.push_back(path_from_utf8(args[++i]));
         } else if (arg == "--config" && more) {
-            auto profiles = mcp::read_profiles(path_from_utf8(args[++i]));
+            auto profiles = read_profiles(path_from_utf8(args[++i]));
             if (!profiles) return fail(profiles.error().text());
             config.profiles = std::move(*profiles);
         } else {

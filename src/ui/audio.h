@@ -1,0 +1,37 @@
+#pragma once
+// Plays one sound at a time, for the asset browser.
+#include "core/jobs.h"
+#include "vfs/vfs.h"
+
+#include <functional>
+
+#include <memory>
+#include <string>
+
+namespace spline {
+
+class SoundPlayer {
+public:
+    explicit SoundPlayer(JobSystem& jobs);
+    ~SoundPlayer();
+    // Reads, decodes and starts in a job. Errors arrive on the main thread.
+    void play(std::shared_ptr<const Vfs> vfs, const std::string& name, std::function<void(const Error&)> failed);
+    void stop();
+    const std::string& name() const { return name_; }
+    bool playing() const;
+
+private:
+    struct Device;
+    JobSystem& jobs_;
+    std::shared_ptr<Device> device_;
+    std::string name_;
+};
+
+struct Sound {
+    std::vector<float> samples; // left, right
+    int rate = 0;
+    double seconds() const { return rate > 0 ? static_cast<double>(samples.size()) / 2 / rate : 0; }
+};
+Result<Sound> decode_sound(const std::string& bytes); // WAV and OGG
+
+} // namespace spline

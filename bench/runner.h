@@ -12,6 +12,8 @@ namespace spline::bench {
 struct RunOptions {
     std::vector<std::string> names; // empty runs all of them
     int samples = 0;                // 0 uses the number of each scenario
+    const std::vector<Scenario>* scenarios = nullptr; // the ones without a window when null
+    std::string driver = "none, headless";
     // Called before each scenario with its index, the total and its name.
     // Return false to stop.
     std::function<bool(std::size_t, std::size_t, const std::string&)> progress;

@@ -5,7 +5,7 @@
 #include "core/result.h"
 #include "map/edit.h"
 #include "mcp/schema.h"
-#include "vfs/vfs.h"
+#include "vfs/profiles.h"
 
 #include <filesystem>
 #include <map>
@@ -20,9 +20,6 @@ struct WorkspaceConfig {
     std::vector<std::filesystem::path> assets; // tools may read here
     std::vector<GameProfile> profiles;
 };
-
-// Reads {"profiles": [{"name", "game", "base_path", "home_path", "mod", "extra_folders"}]}.
-Result<std::vector<GameProfile>> read_profiles(const std::filesystem::path& file);
 
 struct Document {
     std::string id;

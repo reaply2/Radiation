@@ -235,6 +235,20 @@ Result<std::string> Vfs::read(const AssetRef& ref) const {
     return read_file(mounted.loose[ref.entry].path, max_loose_size);
 }
 
+std::uint64_t Vfs::stamp(const AssetRef& ref) const {
+    const Mounted& mounted = mounted_[ref.source];
+    std::string text = path_to_utf8(sources_[ref.source].path);
+    if (mounted.pk3) {
+        const Pk3Entry& entry = mounted.pk3->entries()[ref.entry];
+        text += "|" + entry.name + "|" + std::to_string(entry.crc) + "|" + std::to_string(entry.size);
+    } else {
+        const LooseFile& file = mounted.loose[ref.entry];
+        std::error_code ec;
+        text += "|" + file.name + "|" + std::to_string(fs::last_write_time(file.path, ec).time_since_epoch().count()) + "|" + std::to_string(fs::file_size(file.path, ec));
+    }
+    return hash64(text);
+}
+
 std::vector<std::string_view> Vfs::list(std::string_view folder, std::string_view ending) const {
     std::vector<std::string_view> out;
     for (auto it = std::lower_bound(names_.begin(), names_.end(), folder); it != names_.end() && it->starts_with(folder); ++it) {

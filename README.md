@@ -1,6 +1,6 @@
 # SplineEditor
 
-A map editor for Wolfenstein: Enemy Territory (2.60b) and ET: Legacy, for Windows and Linux. It is at an early stage: there is no window yet. What works today is listed in [docs/STATUS.md](docs/STATUS.md).
+A map editor for Wolfenstein: Enemy Territory (2.60b) and ET: Legacy, for Windows and Linux. It is at an early stage: you can open, look at and save maps, browse the game files, and drop assets into a map, but the tools for building are still to come. What works today is listed in [docs/STATUS.md](docs/STATUS.md).
 
 ## Build
 
@@ -19,14 +19,16 @@ cmake --build --preset windows-debug
 ctest --preset windows-debug --output-on-failure
 ```
 
-The programs end up in `build/<preset>/bin`.
+The programs end up in `build/<preset>/bin`. Add `-DSPLINE_EDITOR=OFF` to the first command to leave out the window and build only the tools that work without a display.
 
 | Program | What it does |
 |---|---|
+| `SplineEditor` | The editor. See [docs/editor.md](docs/editor.md) |
 | `spline-mcp` | Lets an AI agent open, edit, test and benchmark. See [docs/mcp.md](docs/mcp.md) |
 | `spline_bench` | Measures speed. `--check-budgets` compares with the targets in `PROMPT.md` |
 | `spline_tests` | Unit tests |
-| `fuzz_map`, `fuzz_pk3` | Parser fuzzers, in the `windows-asan` and `linux-fuzz` presets |
+| `spline_window_tests` | Tests with a hidden window. They need OpenGL 4.5 and skip themselves without it |
+| `fuzz_map`, `fuzz_pk3`, `fuzz_asset`, `fuzz_sound` | Parser fuzzers, in the `windows-asan` and `linux-fuzz` presets |
 
 ## Licence
 

@@ -3,6 +3,8 @@
 #include "core/crash.h"
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "map/generate.h"
+#include "map/io.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,7 +22,8 @@ constexpr const char* usage =
     "  --samples <n>              override the sample count\n"
     "  --check-budgets            fail when a result misses its target (release builds)\n"
     "  --compare <before> <after> compare two result files, fail when something is over 10% slower\n"
-    "  --force                    compare results from different machines or builds\n";
+    "  --force                    compare results from different machines or builds\n"
+    "  --write-map <S|M|L> <file> write a generated test map\n";
 
 int fail(const std::string& message) {
     std::fprintf(stderr, "%s\n", message.c_str());
@@ -67,6 +70,12 @@ int main(int argc, char** argv) {
         else if (arg == "--force") force = true;
         else if (arg == "--json" && left >= 1) json_file = args[++i];
         else if (arg == "--samples" && left >= 1) options.samples = std::atoi(args[++i].c_str());
+        else if (arg == "--write-map" && left >= 2) {
+            const char size = args[++i].empty() ? ' ' : args[i][0];
+            if (size != 'S' && size != 'M' && size != 'L') return fail(usage);
+            const auto saved = save_file(path_from_utf8(args[++i]), write_map(generate_test_map(test_map_size(size))), {.backups = 0});
+            return saved ? 0 : fail(saved.error().text());
+        }
         else if (arg == "--compare" && left >= 2) before = args[++i], after = args[++i];
         else if (!arg.starts_with("-")) options.names.push_back(arg);
         else return fail(usage);

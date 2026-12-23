@@ -165,6 +165,12 @@ void JobSystem::parallel_for(std::size_t count, std::size_t grain,
 void JobSystem::post_to_main(std::function<void()> function) {
     const std::lock_guard lock(main_mutex_);
     main_queue_.push_back(std::move(function));
+    if (wake_main_) wake_main_();
+}
+
+void JobSystem::set_wake(std::function<void()> wake) {
+    const std::lock_guard lock(main_mutex_);
+    wake_main_ = std::move(wake);
 }
 
 std::size_t JobSystem::run_main_queue() {

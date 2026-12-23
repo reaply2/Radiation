@@ -181,7 +181,16 @@ Result<ShaderScript> parse_shader_script(std::string contents) {
                         def.fog = def.fog || iequals(value, "fog");
                     }
                 } else if (iequals(word, "skyparms")) {
+                    // The outer box, the height of the clouds, the inner box.
                     def.sky = true;
+                    if (words.next(value, true) && value != "-") def.sky_box = value;
+                } else if (iequals(word, "fogparms")) {
+                    // "( r g b ) distance", also without spaces at the brackets
+                    def.fog = true;
+                    for (std::size_t i = 0; i < 3 && words.next(value, true);) {
+                        while (value.starts_with('(')) value.remove_prefix(1);
+                        if (!value.empty()) def.fog_color[i++] = std::clamp(to_number(value), 0.0, 1.0);
+                    }
                 } else if (iequals(word, "implicitmap") || iequals(word, "implicitmask") || iequals(word, "implicitblend")) {
                     // ParseShader in tr_shader.c. "-" means the name of the shader.
                     ShaderStage stage;

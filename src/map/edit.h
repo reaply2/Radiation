@@ -61,6 +61,7 @@ public:
     // These accept entities too, and then change everything inside them.
     Status translate(std::span<const ObjectId> ids, Vec3 offset);
     Status set_shader(std::span<const ObjectId> ids, std::string_view name);
+    Status set_face_shader(ObjectId brush, std::size_t face, std::string_view name);
     Status set_layer(std::span<const ObjectId> ids, int layer);
 
     bool changed() const;

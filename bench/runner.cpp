@@ -30,7 +30,7 @@ public:
     std::string error;
 };
 
-json describe_machine() {
+json describe_machine(const std::string& driver) {
     const HardwareInfo& hardware = hardware_info();
     const BuildInfo& build = build_info();
     return {{"schema", 1},
@@ -46,7 +46,7 @@ json describe_machine() {
               {"memory_bytes", hardware.memory_bytes},
               {"os", hardware.os},
               {"fingerprint", hardware.fingerprint}}},
-            {"driver", "none, headless"}};
+            {"driver", driver}};
 }
 
 } // namespace
@@ -62,17 +62,18 @@ Result<json> run(const RunOptions& options) {
     const std::unique_lock lock(mutex, std::try_to_lock);
     if (!lock) return Error{ErrorCode::conflict, "a benchmark is already running.", "", "Wait for it or cancel it. Two at once would disturb each other."};
 
+    const std::vector<Scenario>& known = options.scenarios ? *options.scenarios : scenarios();
     std::vector<const Scenario*> chosen;
     for (const std::string& name : options.names) {
-        const auto it = std::find_if(scenarios().begin(), scenarios().end(), [&](const Scenario& s) { return s.name == name; });
-        if (it == scenarios().end()) return Error{ErrorCode::not_found, "there is no benchmark named \"" + name + "\".", "", "List the benchmarks to see the names."};
+        const auto it = std::find_if(known.begin(), known.end(), [&](const Scenario& s) { return s.name == name; });
+        if (it == known.end()) return Error{ErrorCode::not_found, "there is no benchmark named \"" + name + "\".", "", "List the benchmarks to see the names."};
         chosen.push_back(&*it);
     }
     if (chosen.empty()) {
-        for (const Scenario& scenario : scenarios()) chosen.push_back(&scenario);
+        for (const Scenario& scenario : known) chosen.push_back(&scenario);
     }
 
-    json out = describe_machine();
+    json out = describe_machine(options.driver);
     out["results"] = json::array();
     for (std::size_t i = 0; i < chosen.size(); ++i) {
         const Scenario& scenario = *chosen[i];

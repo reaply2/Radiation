@@ -61,4 +61,16 @@ std::string ShaderIndex::image_file(const Vfs& vfs, std::string_view name) const
 
 bool ShaderIndex::exists(const Vfs& vfs, std::string_view name) const { return find(name) || !image_file(vfs, name).empty(); }
 
+std::string ShaderIndex::picture(const Vfs& vfs, std::string_view name) const {
+    if (const Entry* entry = find(name)) {
+        std::string file = entry->def.editor_image.empty() ? std::string() : image_file(vfs, entry->def.editor_image);
+        for (const ShaderStage& stage : entry->def.stages) {
+            if (!file.empty()) break;
+            if (!stage.map.empty() && stage.map[0] != '$' && stage.map[0] != '*') file = image_file(vfs, stage.map == "-" ? name : std::string_view(stage.map));
+        }
+        if (!file.empty()) return file;
+    }
+    return image_file(vfs, name);
+}
+
 } // namespace spline

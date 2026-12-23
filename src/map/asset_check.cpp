@@ -27,7 +27,13 @@ std::vector<MissingAsset> find_missing_assets(const MapContent& map, const Vfs& 
     std::vector<MissingAsset> missing;
     for (ShaderId id = 0; id < textures.size(); ++id) {
         // The map leaves out "textures/", which q3map2 puts in front.
-        if (textures[id].uses == 0 || shaders.exists(vfs, "textures/" + map.shaders.name(id))) continue;
+        const std::string name = "textures/" + map.shaders.name(id);
+        if (textures[id].uses == 0) continue;
+        const auto* entry = shaders.find(name);
+        // Surfaces that the game does not draw need no picture.
+        if (entry && (entry->def.nodraw || entry->def.sky || entry->def.fog || entry->def.stages.empty())) continue;
+        if (!shaders.picture(vfs, name).empty()) continue;
+        textures[id].has_shader = entry != nullptr;
         textures[id].name = map.shaders.name(id);
         missing.push_back(std::move(textures[id]));
     }

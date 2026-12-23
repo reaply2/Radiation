@@ -65,6 +65,8 @@ public:
     void parallel_for(std::size_t count, std::size_t grain, const std::function<void(std::size_t, std::size_t)>& body);
 
     void post_to_main(std::function<void()> function);
+    // Called from any thread after post_to_main, so a sleeping window can wake up.
+    void set_wake(std::function<void()> wake);
     std::size_t run_main_queue(); // main thread only
 
     unsigned thread_count() const { return static_cast<unsigned>(threads_.size()); }
@@ -85,6 +87,7 @@ private:
 
     std::mutex main_mutex_;
     std::vector<std::function<void()>> main_queue_;
+    std::function<void()> wake_main_;
 };
 
 } // namespace spline

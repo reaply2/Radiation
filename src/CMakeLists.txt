@@ -4,10 +4,11 @@ add_library(spline_core STATIC
 target_link_libraries(spline_core PUBLIC spline_options Threads::Threads)
 add_dependencies(spline_core spline_version)
 
-add_library(spline_vfs STATIC vfs/pk3.cpp vfs/image.cpp vfs/model.cpp vfs/pk3_writer.cpp vfs/shader_index.cpp vfs/shader_script.cpp vfs/vfs.cpp)
+add_library(spline_vfs STATIC vfs/pk3.cpp vfs/image.cpp vfs/model.cpp vfs/pk3_writer.cpp vfs/profiles.cpp
+    vfs/shader_index.cpp vfs/shader_script.cpp vfs/thumbnail.cpp vfs/vfs.cpp vfs/watch.cpp)
 target_include_directories(spline_vfs SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_link_libraries(spline_vfs PUBLIC spline_core
-    PRIVATE $<IF:$<TARGET_EXISTS:libdeflate::libdeflate_static>,libdeflate::libdeflate_static,libdeflate::libdeflate_shared>)
+    PRIVATE nlohmann_json::nlohmann_json $<IF:$<TARGET_EXISTS:libdeflate::libdeflate_static>,libdeflate::libdeflate_static,libdeflate::libdeflate_shared>)
 
 add_library(spline_map STATIC
     map/asset_check.cpp map/brush_geometry.cpp map/bvh.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/io.cpp
@@ -20,3 +21,31 @@ target_link_libraries(spline_mcp_lib PUBLIC spline_map spline_vfs spline_bench_l
 
 add_executable(spline-mcp mcp/main.cpp)
 target_link_libraries(spline-mcp PRIVATE spline_mcp_lib)
+
+if(SPLINE_EDITOR)
+    find_package(SDL3 CONFIG REQUIRED)
+    find_package(imgui CONFIG REQUIRED)
+    find_package(Stb REQUIRED)
+    find_path(GLCOREARB_INCLUDE_DIR GL/glcorearb.h REQUIRED)
+    find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+    add_library(spline_render STATIC render/camera.cpp render/gl.cpp render/map_renderer.cpp render/materials.cpp)
+    target_include_directories(spline_render SYSTEM PUBLIC ${GLCOREARB_INCLUDE_DIR})
+    target_link_libraries(spline_render PUBLIC spline_map)
+
+    add_library(spline_ui STATIC
+        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/editor.cpp ui/game_setup.cpp ui/settings.cpp ui/theme.cpp
+        ui/viewport.cpp ui/workbench.cpp)
+    target_include_directories(spline_ui SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${MINIAUDIO_INCLUDE_DIR})
+    target_link_libraries(spline_ui PUBLIC spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+
+    add_library(spline_app STATIC app/app.cpp app/window_bench.cpp)
+    target_link_libraries(spline_app PUBLIC spline_ui spline_bench_lib)
+    add_executable(SplineEditor app/main.cpp)
+    target_link_libraries(SplineEditor PRIVATE spline_app)
+    if(MSVC)
+        # A window program, but with the usual main().
+        target_link_options(SplineEditor PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+    endif()
+    add_custom_command(TARGET SplineEditor POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/data $<TARGET_FILE_DIR:SplineEditor>/data VERBATIM)
+endif()

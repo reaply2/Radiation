@@ -426,6 +426,18 @@ Status MapEdit::set_shader(std::span<const ObjectId> ids, std::string_view name)
     });
 }
 
+Status MapEdit::set_face_shader(ObjectId brush_id, std::size_t face, std::string_view name) {
+    if (auto s = check_text(name, "The texture name", false); !s) return s;
+    const ShaderId id = shader(name);
+    return change_primitives(std::span(&brush_id, 1), [&](Primitive& p) -> Status {
+        auto* brush = std::get_if<Brush>(&p.data);
+        if (!brush || face >= brush->faces.size()) return Error{ErrorCode::invalid_argument, "this brush has no such side.", "object " + std::to_string(p.id), ""};
+        brush->faces[face].shader = id;
+        p.raw = {};
+        return {};
+    });
+}
+
 Status MapEdit::set_layer(std::span<const ObjectId> ids, int layer) {
     if (layer < 0 || (layer > 0 && static_cast<std::size_t>(layer) >= document_.content_.layers.size())) {
         return Error{ErrorCode::not_found, "there is no layer " + std::to_string(layer) + ".", "", ""};

@@ -1,0 +1,62 @@
+#pragma once
+// The whole window: menus, panels, dialogs and the status bar.
+#include "ui/actions.h"
+#include "ui/asset_browser.h"
+#include "ui/game_setup.h"
+#include "ui/viewport.h"
+
+namespace spline {
+
+class Workbench {
+public:
+    Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu);
+
+    void draw(double seconds, float seconds_passed);
+    void open_map(const std::filesystem::path& path); // asks about unsaved work first
+    void request_quit();
+    bool quitting() const { return quit_; }
+    bool needs_frames() const { return views_.moving(); }
+
+    Viewports& views() { return views_; }
+    AssetBrowser& browser() { return browser_; }
+    GameSetup& setup() { return setup_; }
+    Actions& actions() { return actions_; }
+
+private:
+    void add_actions();
+    void draw_menus();
+    void draw_toolbar();
+    void draw_status_bar();
+    void draw_inspector();
+    void draw_problems();
+    void draw_messages();
+    void draw_dialogs();
+    void draw_preferences();
+    void draw_about();
+    void draw_error_toast();
+    void default_layout(ImGuiID dock);
+    void when_saved(std::function<void()> then); // offers to save first
+    void save_as(std::function<void()> then = {});
+
+    Editor& editor_;
+    SDL_Window* window_;
+    const GpuInfo& gpu_;
+    Actions actions_;
+    SoundPlayer sounds_;
+    Viewports views_;
+    AssetBrowser browser_;
+    GameSetup setup_;
+
+    bool quit_ = false, reset_layout_ = false;
+    bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true;
+    std::function<void()> after_save_; // waiting for the unsaved-changes dialog
+    bool ask_unsaved_ = false, ask_conflict_ = false;
+    std::filesystem::path conflict_path_;
+    std::function<void()> conflict_then_;
+    std::uint64_t framed_document_ = UINT64_MAX;
+    std::string toast_;
+    std::uint64_t seen_notes_ = 0;
+};
+
+} // namespace spline

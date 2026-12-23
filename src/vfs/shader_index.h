@@ -25,6 +25,9 @@ public:
     bool exists(const Vfs& vfs, std::string_view name) const; // a shader or an image
     // The image file the game would load for this name, or an empty string.
     std::string image_file(const Vfs& vfs, std::string_view name) const;
+    // The file that shows best what a name looks like: the editor image, else the
+    // first stage that has one. Empty when there is none.
+    std::string picture(const Vfs& vfs, std::string_view name) const;
 
     std::size_t size() const { return entries_.size(); }
     const std::unordered_map<std::string, Entry>& entries() const { return entries_; } // by name in lower case

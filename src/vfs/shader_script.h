@@ -36,12 +36,16 @@ struct ShaderDef {
     double opacity = 1; // qer_trans
     bool two_sided = false;
     bool nodraw = false, sky = false, fog = false;
+    std::string sky_box; // the six pictures are this name with _rt, _lf, _bk, _ft, _up and _dn
+    std::array<double, 3> fog_color{0.5, 0.5, 0.5};
     std::vector<ShaderStage> stages;
     std::uint32_t line = 0;
     std::string_view text; // the block in the script, with its braces
 
     // The stage that shows best what the surface looks like, or null.
     const ShaderStage* main_stage() const;
+    // How the whole surface mixes with what is behind it. The first stage decides.
+    BlendMode blend() const { return stages.empty() ? BlendMode::none : stages.front().blend; }
 };
 
 struct ShaderScript {

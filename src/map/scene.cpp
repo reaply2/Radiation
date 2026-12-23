@@ -89,6 +89,7 @@ void Scene::clear() {
     objects_.clear();
     free_.clear();
     seen_.clear();
+    last_.clear();
     slots_.clear();
     entity_keys_.clear();
     boxes_.clear();
@@ -118,11 +119,26 @@ const Scene::Changes& Scene::sync(const MapContent& map) {
         seen_[it->second] = stamp_;
         return it->second;
     };
+    last_.resize(map.entities.size());
     for (std::size_t e = 0; e < map.entities.size(); ++e) {
         const Entity& entity = map.entities[e];
-        for (const PrimitivePtr& p : entity.primitives) {
+        // Most primitives are where they were in the last call. Comparing
+        // addresses finds them without touching their memory, and an address
+        // cannot be used again while the scene holds the object.
+        LastEntity& last = last_[e];
+        if (last.id != entity.id) last = {entity.id, {}, {}};
+        last.primitives.resize(entity.primitives.size());
+        last.slots.resize(entity.primitives.size());
+        for (std::size_t i = 0; i < entity.primitives.size(); ++i) {
+            const PrimitivePtr& p = entity.primitives[i];
+            if (last.primitives[i] == p.get()) {
+                seen_[last.slots[i]] = stamp_;
+                continue;
+            }
             bool fresh = false;
             const std::uint32_t slot = slot_for(p->id, fresh);
+            last.primitives[i] = p.get();
+            last.slots[i] = slot;
             SceneObject& object = objects_[slot];
             if (!fresh && object.primitive == p && object.entity == entity.id) continue;
             const bool moved = object.primitive != p;
@@ -142,6 +158,19 @@ const Scene::Changes& Scene::sync(const MapContent& map) {
         object.id = object.entity = entity.id;
         object.transform = entity_transform(entity);
         object.color = entity_color(entity.classname());
+        object.light = 0;
+        if (entity.classname() == "light") {
+            // CreateEntityLights in q3map2/light.cpp
+            object.light = number_key(entity, "_light", number_key(entity, "light", 300));
+            object.light_fade = number_key(entity, "fade", 1);
+            if (object.light_fade == 0) object.light_fade = 1;
+            object.light_squared = (static_cast<int>(std::clamp(number_key(entity, "spawnflags", 0), 0.0, 1e9)) & 1) != 0;
+            Vec3 color;
+            if (const std::string* text = entity.find("_color"); text && parse_vector(*text, color)) {
+                const double most = std::max({color.x, color.y, color.z});
+                if (most > 0) object.color = {static_cast<float>(std::max(0.0, color.x / most)), static_cast<float>(std::max(0.0, color.y / most)), static_cast<float>(std::max(0.0, color.z / most))};
+            }
+        }
         const std::string* model = entity.find("model");
         object.model = model && !model->starts_with('*') ? normalize_asset_name(*model) : std::string();
         update_bounds(object);
@@ -203,7 +232,7 @@ const Model* Scene::model(const std::string& name) const {
     return it == models_.end() ? nullptr : it->second.get();
 }
 
-void Scene::set_model(const std::string& name, std::shared_ptr<const Model> loaded) {
+const Scene::Changes& Scene::set_model(const std::string& name, std::shared_ptr<const Model> loaded) {
     models_[name] = std::move(loaded);
     changes_.updated.clear();
     changes_.removed.clear();
@@ -213,6 +242,7 @@ void Scene::set_model(const std::string& name, std::shared_ptr<const Model> load
         changes_.updated.push_back(i);
     }
     if (changes_.any()) rebuild_tree(false);
+    return changes_;
 }
 
 std::optional<Hit> Scene::test(std::uint32_t index, const Ray& ray) const {
