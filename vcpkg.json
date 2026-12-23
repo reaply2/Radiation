@@ -1,16 +1,29 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "splineeditor",
-  "version-string": "0.1.0",
+  "version-string": "0.2.0",
   "license": "GPL-3.0-or-later",
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489",
   "dependencies": [
     "benchmark",
     "catch2",
     "libdeflate",
-    "nlohmann-json"
+    "nlohmann-json",
+    "stb"
   ],
   "features": {
+    "editor": {
+      "description": "The editor with its window. The other programs build without it.",
+      "dependencies": [
+        {
+          "name": "imgui",
+          "features": ["docking-experimental", "opengl3-binding", "sdl3-binding"]
+        },
+        "miniaudio",
+        "opengl-registry",
+        "sdl3"
+      ]
+    },
     "tracy": {
       "description": "Profiling with Tracy. Never used in release builds.",
       "dependencies": ["tracy"]

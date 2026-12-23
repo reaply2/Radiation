@@ -3,7 +3,11 @@
 #include "map/brush_geometry.h"
 #include "map/check.h"
 #include "map/io.h"
+#include "map/mesh.h"
+#include "vfs/image.h"
+#include "vfs/model.h"
 #include "vfs/pk3.h"
+#include "vfs/shader_script.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +28,10 @@ inline void check_map_text(std::string_view input) {
         fail("an unedited map changed. It was:\n" + std::string(input) + "\n--- now ---\n" + text);
     }
     static_cast<void>(check_map(parsed->map));
+    Mesh mesh;
+    for (const Entity& entity : parsed->map.entities) {
+        for (const PrimitivePtr& p : entity.primitives) build_mesh(*p, mesh);
+    }
     MapContent edited = parsed->map;
     for (Entity& entity : edited.entities) {
         for (KeyValue& kv : entity.keys) {
@@ -50,6 +58,16 @@ inline void check_pk3_file(const std::filesystem::path& path) {
         const auto data = (*archive)->read(entry);
         if (data && data->size() != entry.size) fail("wrong size");
     }
+}
+
+// Images, models and shader scripts share one fuzzer. Their first bytes tell them apart.
+inline void check_asset(std::string_view input) {
+    if (const auto image = decode_image(input)) {
+        if (image->rgba.size() != static_cast<std::size_t>(image->width) * static_cast<std::size_t>(image->height) * 4) fail("wrong image size");
+        static_cast<void>(shrink(*image, 32));
+    }
+    static_cast<void>(parse_model(input));
+    static_cast<void>(parse_shader_script(std::string(input)));
 }
 
 } // namespace spline::fuzz

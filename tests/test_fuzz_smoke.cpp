@@ -2,6 +2,7 @@
 #include "core/platform.h"
 #include "fuzz/checks.h"
 #include "map/generate.h"
+#include "model_builder.h"
 #include "temp_dir.h"
 #include "vfs/pk3_writer.h"
 
@@ -51,5 +52,16 @@ TEST_CASE("Damaged archives never crash", "[fuzz]") {
         dir.write("x.pk3", mutate(seed, random, {}));
         fuzz::check_pk3_file(dir / "x.pk3");
     }
+    SUCCEED();
+}
+
+TEST_CASE("Damaged images, models and shader scripts never crash", "[fuzz]") {
+    std::string packed(18, '\0');
+    packed[2] = 10, packed[12] = 20, packed[14] = 10, packed[16] = 24;
+    for (int i = 0; i < 4; ++i) packed += "\xB1" "abc";
+    const std::string seeds[] = {make_model(false), make_model(true), encode_png({8, 8, std::vector<std::uint8_t>(256, 90), false}), packed,
+                                 "textures/a\n{\n\tqer_trans 0.5\n\t{\n\t\tmap a.tga\n\t\ttcMod scale 1 2\n\t\tblendFunc add\n\t}\n}\n"};
+    std::mt19937 random(777);
+    for (int i = 0; i < 10000; ++i) fuzz::check_asset(mutate(seeds[i % 5], random, i % 5 == 4 ? "{}\"\n/* .1a" : ""));
     SUCCEED();
 }

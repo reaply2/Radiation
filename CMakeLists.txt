@@ -2,13 +2,17 @@ cmake_minimum_required(VERSION 3.28)
 
 option(SPLINE_TRACY "Build with Tracy profiling. Not allowed in release builds." OFF)
 option(SPLINE_FUZZERS "Build the libFuzzer targets (Clang or MSVC)." OFF)
+option(SPLINE_EDITOR "Build the editor. The other programs need no display libraries." ON)
 set(SPLINE_SANITIZER "" CACHE STRING "address or thread")
 if(SPLINE_TRACY)
     list(APPEND VCPKG_MANIFEST_FEATURES tracy)
 endif()
+if(SPLINE_EDITOR)
+    list(APPEND VCPKG_MANIFEST_FEATURES editor)
+endif()
 include(cmake/Vcpkg.cmake)
 
-project(SplineEditor VERSION 0.1.0 LANGUAGES CXX)
+project(SplineEditor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +71,7 @@ add_custom_target(spline_version
 find_package(Threads REQUIRED)
 find_package(libdeflate CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(Stb REQUIRED)
 find_package(benchmark CONFIG REQUIRED)
 find_package(Catch2 CONFIG REQUIRED)
 

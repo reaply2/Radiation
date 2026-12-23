@@ -1,31 +1,42 @@
 #pragma once
-// Which textures exist: names defined in scripts/*.shader, and image files.
+// Which textures exist: shaders defined in scripts/*.shader, and image files.
+#include "vfs/shader_script.h"
 #include "vfs/vfs.h"
 
 #include <string>
 #include <string_view>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace spline {
 
 class ShaderIndex {
 public:
+    struct Entry {
+        ShaderDef def;
+        std::uint32_t file = 0; // index into files()
+    };
+
     static ShaderIndex build(const Vfs& vfs, GameKind kind, Job* job = nullptr);
 
-    // Name as in the game, such as "textures/common/caulk".
-    bool defined(std::string_view name) const { return names_.contains(normalize_asset_name(name)); }
+    // Names as in the game, such as "textures/common/caulk". Null when no
+    // script defines it.
+    const Entry* find(std::string_view name) const;
     bool exists(const Vfs& vfs, std::string_view name) const; // a shader or an image
-    std::size_t size() const { return names_.size(); }
+    // The image file the game would load for this name, or an empty string.
+    std::string image_file(const Vfs& vfs, std::string_view name) const;
+
+    std::size_t size() const { return entries_.size(); }
+    const std::unordered_map<std::string, Entry>& entries() const { return entries_; } // by name in lower case
+    const std::vector<std::string>& files() const { return files_; }
     const std::vector<Error>& problems() const { return problems_; }
 
 private:
     GameKind kind_ = GameKind::etlegacy;
-    std::unordered_set<std::string> names_;
+    std::unordered_map<std::string, Entry> entries_;
+    std::vector<std::string> files_;
+    std::vector<std::shared_ptr<const std::string>> texts_;
     std::vector<Error> problems_;
 };
-
-// The names a shader script defines, in order.
-Result<std::vector<std::string>> shader_names(std::string_view script);
 
 } // namespace spline

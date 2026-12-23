@@ -1,0 +1,28 @@
+#pragma once
+// Decodes the image types the games use, from memory. Input is hostile.
+#include "core/result.h"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace spline {
+
+struct Image {
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> rgba; // rows from top to bottom
+    bool has_alpha = false;         // some pixel is not opaque
+};
+
+constexpr int max_image_side = 8192;
+
+// TGA, JPG and PNG. The contents decide, not the file name.
+Result<Image> decode_image(std::string_view data);
+
+// Smaller copy that fits into a square, by averaging. Never enlarges.
+Image shrink(const Image& image, int side);
+
+std::string encode_png(const Image& image);
+
+} // namespace spline

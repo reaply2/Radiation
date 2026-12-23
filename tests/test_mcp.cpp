@@ -2,7 +2,6 @@
 #include "mcp/self_test.h"
 #include "mcp/server.h"
 #include "temp_dir.h"
-#include "vfs/shader_index.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -206,10 +205,3 @@ TEST_CASE("Benchmark results compare only like with like", "[bench]") {
     CHECK(bench::percentile({}, 0.5) == 0);
 }
 
-TEST_CASE("Shader scripts give their names", "[vfs]") {
-    const auto names = shader_names("// c { \ntextures/a/b\n{\n\tqer_editorimage x\n\t{\n\tmap $lightmap // }\n\t}\n}\n/* skip\n{ */ \"textures/c d\"\n{\n}\ntextures/last{\n{\n}");
-    REQUIRE(names);
-    CHECK(*names == std::vector<std::string>{"textures/a/b", "textures/c d", "textures/last{"});
-    CHECK_FALSE(shader_names("a\n{\n"));
-    CHECK_FALSE(shader_names("}"));
-}

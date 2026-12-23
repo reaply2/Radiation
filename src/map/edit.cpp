@@ -1,7 +1,7 @@
 #include "map/edit.h"
 
 #include "core/profile.h"
-#include "map/tokenizer.h"
+#include "map/scene.h"
 
 #include <algorithm>
 #include <charconv>
@@ -196,17 +196,6 @@ std::string format_vector(Vec3 v) {
         out.append(buffer, result.ptr);
     }
     return out;
-}
-
-bool parse_vector(std::string_view text, Vec3& out) {
-    Tokenizer tokens(text);
-    Token token;
-    for (int i = 0; i < 3; ++i) {
-        if (tokens.next(token) != Tokenizer::Status::token) return false;
-        const auto [end, ec] = std::from_chars(token.text.data(), token.text.data() + token.text.size(), out[i]);
-        if (ec != std::errc() || end != token.text.data() + token.text.size()) return false;
-    }
-    return tokens.next(token) == Tokenizer::Status::end && is_finite(out);
 }
 
 } // namespace
