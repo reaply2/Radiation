@@ -50,6 +50,8 @@ public:
     MapEdit(const MapEdit&) = delete;
     MapEdit& operator=(const MapEdit&) = delete;
 
+    const MapDocument& document() const { return document_; }
+
     Result<ObjectId> add_entity(std::string_view classname);
     Status remove_entity(ObjectId entity); // with its brushes. Not the world.
     Status set_key(ObjectId entity, std::string_view key, std::string_view value);

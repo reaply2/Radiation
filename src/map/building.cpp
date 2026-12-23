@@ -131,6 +131,13 @@ Result<std::vector<ObjectId>> add_ready_room(MapDocument& document, MapEdit& edi
         if (auto e = add("team_CTF_bluespawn", {-320, y, 32}, 0); !e) return e.error();
         if (auto e = add("team_CTF_redspawn", {320, y, 32}, 180); !e) return e.error();
     }
+    // The game groups spawn points around these, and stops without any.
+    for (const auto& [x, text, flag] : {std::tuple(-256.0, "Allied start", "2"), std::tuple(256.0, "Axis start", "1")}) {
+        const auto e = add("team_WOLF_objective", {x, 0, 32}, 0);
+        if (!e) return e.error();
+        if (auto s = edit.set_key(*e, "description", text); !s) return s.error();
+        if (auto s = edit.set_key(*e, "spawnflags", flag); !s) return s.error();
+    }
     for (const double x : {-192.0, 192.0}) {
         if (auto e = add("light", {x, 0, 152}, 0); !e) return e.error();
         else if (auto s = edit.set_key(*e, "light", "400"); !s) return s.error();

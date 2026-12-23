@@ -1,6 +1,6 @@
 # core, vfs, map: no UI and no OpenGL. They must build without a display.
 add_library(spline_core STATIC
-    core/build_info.cpp core/crash.cpp core/file_io.cpp core/jobs.cpp core/log.cpp core/platform.cpp core/undo.cpp)
+    core/build_info.cpp core/crash.cpp core/file_io.cpp core/jobs.cpp core/log.cpp core/platform.cpp core/process.cpp core/undo.cpp)
 target_link_libraries(spline_core PUBLIC spline_options Threads::Threads)
 add_dependencies(spline_core spline_version)
 
@@ -15,9 +15,12 @@ add_library(spline_map STATIC
     map/mesh.cpp map/parser.cpp map/scene.cpp map/shapes.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 
+add_library(spline_build STATIC build/compile.cpp build/compile_log.cpp build/launch.cpp)
+target_link_libraries(spline_build PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
+
 add_library(spline_mcp_lib STATIC
     mcp/map_tools.cpp mcp/schema.cpp mcp/self_test.cpp mcp/server.cpp mcp/system_tools.cpp mcp/workspace.cpp)
-target_link_libraries(spline_mcp_lib PUBLIC spline_map spline_vfs spline_bench_lib nlohmann_json::nlohmann_json)
+target_link_libraries(spline_mcp_lib PUBLIC spline_build spline_map spline_vfs spline_bench_lib nlohmann_json::nlohmann_json)
 
 add_executable(spline-mcp mcp/main.cpp)
 target_link_libraries(spline-mcp PRIVATE spline_mcp_lib)
@@ -36,7 +39,7 @@ if(SPLINE_EDITOR)
         ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/settings.cpp ui/theme.cpp ui/tools.cpp
         ui/viewport.cpp ui/workbench.cpp)
     target_include_directories(spline_ui SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${MINIAUDIO_INCLUDE_DIR})
-    target_link_libraries(spline_ui PUBLIC spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+    target_link_libraries(spline_ui PUBLIC spline_build spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 
     add_library(spline_app STATIC app/app.cpp app/window_bench.cpp)
     target_link_libraries(spline_app PUBLIC spline_ui spline_bench_lib)

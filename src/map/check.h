@@ -13,7 +13,7 @@ struct MapLimits {
 };
 
 // What one click can do about a problem, without a decision that is the user's.
-enum class Fix { none, remove_object, remove_unused_sides, remove_target };
+enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area };
 const char* to_string(Fix fix); // as shown on a button
 
 struct MapProblem : Diagnostic {

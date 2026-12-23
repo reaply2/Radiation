@@ -39,6 +39,7 @@ const char* to_string(Fix fix) {
     case Fix::remove_object: return "Remove it";
     case Fix::remove_unused_sides: return "Remove those sides";
     case Fix::remove_target: return "Clear the target";
+    case Fix::add_spawn_area: return "Add it";
     }
     return "";
 }
@@ -62,17 +63,22 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
     limit(stats.entities, limits.entities, "entities");
 
     std::unordered_set<std::string> names;
-    bool axis = false, allies = false;
+    bool axis = false, allies = false, area = false;
+    ObjectId spawn = 0;
     for (const Entity& entity : map.entities) {
         // G_Find compares without looking at capitals.
         if (const std::string* name = entity.find("targetname")) names.insert(ascii_lower(*name));
         // SelectRandomTeamSpawnPoint in g_team.c
         axis |= iequals(entity.classname(), "team_CTF_redspawn");
         allies |= iequals(entity.classname(), "team_CTF_bluespawn");
+        area |= iequals(entity.classname(), "team_WOLF_objective");
+        if (iequals(entity.classname(), "team_CTF_redspawn") || iequals(entity.classname(), "team_CTF_bluespawn")) spawn = entity.id;
     }
     if (catalogue && stats.brushes > 0 && !(axis && allies)) {
         add(Severity::warning, 0, std::string("There is no spawn point for ") + (axis ? "the Allies" : allies ? "the Axis" : "either team") + ". Place one with the buttons on the left.");
     }
+    // The same function ends the game with "No spawnpoints found".
+    if (catalogue && spawn != 0 && !area) add(Severity::error, spawn, "The map has no spawn area (team_WOLF_objective). The game stops when a player joins.", Fix::add_spawn_area);
     std::unordered_multimap<std::uint64_t, const Brush*> solids;
     solids.reserve(stats.brushes);
     for (std::size_t e = 0; e < map.entities.size(); ++e) {
@@ -119,6 +125,17 @@ Status apply_fix(MapEdit& edit, ObjectId object, Fix fix) {
     switch (fix) {
     case Fix::none: return {};
     case Fix::remove_object: return edit.remove(std::span(&object, 1));
+    case Fix::add_spawn_area: {
+        const auto& all = edit.document().content().entities;
+        const auto spawn = std::find_if(all.begin(), all.end(), [&](const Entity& e) { return e.id == object; });
+        const std::string* origin = spawn != all.end() ? spawn->find("origin") : nullptr;
+        if (!origin) return Error{ErrorCode::invalid_argument, "this spawn point has no place.", "", "Delete it and place a new one."};
+        const std::string place = *origin;
+        const auto entity = edit.add_entity("team_WOLF_objective");
+        if (!entity) return entity.error();
+        if (auto status = edit.set_key(*entity, "origin", place); !status) return status;
+        return edit.set_key(*entity, "description", "Start");
+    }
     case Fix::remove_target: return edit.remove_key(object, "target");
     case Fix::remove_unused_sides:
         return edit.change(std::span(&object, 1), [](Primitive& p) -> Status {

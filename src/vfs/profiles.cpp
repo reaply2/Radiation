@@ -141,6 +141,16 @@ std::string write_profiles(const std::vector<GameProfile>& profiles) {
     return json{{"profiles", std::move(list)}}.dump(2) + "\n";
 }
 
+fs::path usual_home_folder(GameKind kind) {
+    // Sys_DefaultHomePath in both sources: ET: Legacy uses Documents\ETLegacy or
+    // ~/.etlegacy. The original uses its own folder on Windows, and ~/.etwolf.
+#if defined(_WIN32)
+    return kind == GameKind::etlegacy ? known_folder(FOLDERID_Documents) / "ETLegacy" : fs::path();
+#else
+    return home_folder().empty() ? fs::path() : home_folder() / (kind == GameKind::etlegacy ? ".etlegacy" : ".etwolf");
+#endif
+}
+
 GameProfile profile_from_folder(const fs::path& folder) {
     GameProfile p;
     p.base_path = folder;
@@ -160,13 +170,7 @@ GameProfile profile_from_folder(const fs::path& folder) {
             if (is_file(base / name)) p.executable = base / name;
         }
     }
-    // Sys_DefaultHomePath in both sources: ET: Legacy uses Documents\ETLegacy or
-    // ~/.etlegacy. The original uses its own folder on Windows, and ~/.etwolf.
-#if defined(_WIN32)
-    if (legacy) p.home_path = known_folder(FOLDERID_Documents) / "ETLegacy";
-#else
-    if (!home_folder().empty()) p.home_path = home_folder() / (legacy ? ".etlegacy" : ".etwolf");
-#endif
+    p.home_path = usual_home_folder(p.kind);
     if (!fs::is_directory(p.home_path, ec)) p.home_path.clear();
     return p;
 }

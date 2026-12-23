@@ -22,4 +22,8 @@ std::vector<FoundGame> find_installed_games();
 // Fills in what a folder tells about itself: which game, its program and home.
 GameProfile profile_from_folder(const std::filesystem::path& folder);
 
+// The folder that the game writes to when nobody says otherwise (Sys_DefaultHomePath).
+// Empty when that is its own folder.
+std::filesystem::path usual_home_folder(GameKind kind);
+
 } // namespace spline

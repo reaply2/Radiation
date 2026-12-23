@@ -1,0 +1,202 @@
+#include "build/launch.h"
+
+#include "build/compile.h"
+#include "core/file_io.h"
+#include "core/platform.h"
+#include "vfs/profiles.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
+
+namespace fs = std::filesystem;
+
+namespace spline {
+namespace {
+
+bool same_folder(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (fs::equivalent(a, b, ec) && !ec) return true;
+    const std::string x = path_to_utf8(fs::weakly_canonical(a, ec)), y = path_to_utf8(fs::weakly_canonical(b, ec));
+#if defined(_WIN32)
+    return iequals(x, y);
+#else
+    return x == y;
+#endif
+}
+
+// Copies a file when it is different. The one that was there becomes a backup.
+Status copy_changed(const fs::path& from, const fs::path& to, int backups) {
+    if (same_folder(from, to)) return {};
+    auto data = read_file(from, 512ull << 20);
+    if (!data) return data.error();
+    if (const auto old = stamp_file(to, 512ull << 20); old && *old == stamp_of(*data)) return {};
+    std::error_code ec;
+    fs::create_directories(to.parent_path(), ec);
+    return save_file(to, *data, {.backups = backups});
+}
+
+constexpr const char* join_mark = "// Written by SplineEditor. It is replaced each time you press Play.\n";
+
+void set_key(Entity& entity, const char* key, const std::string& value) {
+    std::erase_if(entity.keys, [&](const KeyValue& kv) { return iequals(kv.key, key); });
+    KeyValue kv;
+    kv.key = key;
+    kv.value = value;
+    entity.keys.push_back(std::move(kv));
+}
+
+Entity point_entity(MapContent& map, const char* classname, std::initializer_list<std::pair<const char*, std::string>> keys) {
+    Entity entity;
+    entity.id = map.next_id++;
+    set_key(entity, "classname", classname);
+    for (const auto& [key, value] : keys) set_key(entity, key, value);
+    return entity;
+}
+
+} // namespace
+
+fs::path output_folder(const GameProfile& profile, const fs::path& own_folder) {
+    if (!profile.home_path.empty()) return profile.home_path;
+    if (const fs::path usual = usual_home_folder(profile.kind); !usual.empty()) return usual;
+    return own_folder;
+}
+
+Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::string& name, const fs::path& source_map, const GameProfile& profile, const fs::path& output) {
+    const fs::path maps = output / "etmain" / "maps", work = bsp.parent_path();
+    std::error_code ec;
+    fs::create_directories(maps, ec);
+    if (ec) return Error{ErrorCode::access_denied, "the folder for maps cannot be made: " + ec.message(), path_to_utf8(maps), "Choose another home folder in the game settings."};
+    if (auto status = copy_changed(bsp, maps / (name + ".bsp"), 1); !status) return status.error();
+    // Light that does not fit into the map is beside it.
+    for (fs::directory_iterator at(work / name, ec), end; !ec && at != end; at.increment(ec)) {
+        std::error_code own;
+        if (!at->is_regular_file(own)) continue;
+        if (auto status = copy_changed(at->path(), maps / name / at->path().filename(), 0); !status) return status.error();
+    }
+    const std::string shader = "q3map2_" + name + ".shader";
+    if (fs::is_regular_file(work.parent_path() / "scripts" / shader, ec)) {
+        if (auto status = copy_changed(work.parent_path() / "scripts" / shader, output / "etmain" / "scripts" / shader, 0); !status) return status.error();
+    }
+    // Text files that the game reads for this map (g_script.c, cg_loadpanel.c, g_sv_entities.c).
+    if (!source_map.empty()) {
+        for (const char* ending : {".script", "_lms.script", ".objdata", "_lms.objdata", ".stats"}) {
+            const fs::path from = source_map.parent_path() / (path_to_utf8(source_map.stem()) + ending);
+            if (!fs::is_regular_file(from, ec)) continue;
+            if (auto status = copy_changed(from, maps / (name + ending), 5); !status) return status.error();
+        }
+    }
+    std::vector<std::string> warnings;
+    GameProfile seen = profile;
+    seen.home_path = output;
+    seen.extra_folders.clear();
+    if (const auto files = Vfs::mount(seen)) {
+        for (const char* ending : {".bsp", ".script"}) {
+            const fs::path ours = maps / (name + ending);
+            const auto found = (*files)->find_all("maps/" + name + ending);
+            if (found.empty() || !fs::exists(ours, ec)) continue;
+            const AssetSource& source = (*files)->sources()[found[0].source];
+            if (source.type != AssetSource::Type::folder || !same_folder(source.path, output / "etmain")) {
+                warnings.push_back("The game will load an older maps/" + name + ending + " from " + path_to_utf8(source.path) + ". Move that file away, or save your map with another name.");
+            }
+        }
+    }
+    return warnings;
+}
+
+Result<ProcessOptions> launch_command(const GameProfile& profile, const std::string& name, const fs::path& output, const LaunchOptions& options) {
+    std::error_code ec;
+    if (profile.executable.empty() || !fs::is_regular_file(profile.executable, ec)) {
+        return Error{ErrorCode::not_found, "the program of the game was not found.", path_to_utf8(profile.executable), "Choose it in the game settings, such as etl.exe or ET.exe."};
+    }
+    if (profile.kind == GameKind::etlegacy && same_folder(output, profile.base_path)) {
+        // FS_Startup in files.c ends the game with this.
+        return Error{ErrorCode::invalid_argument, "ET: Legacy does not start when its home folder is the game folder itself.", path_to_utf8(output), "Choose another home folder in the game settings."};
+    }
+    ProcessOptions command;
+    command.program = profile.executable;
+    command.folder = profile.base_path;
+    command.hidden = false;
+    auto& a = command.arguments;
+    const auto set = [&](const char* key, const std::string& value) { a.insert(a.end(), {"+set", key, value}); };
+    set("fs_basepath", path_to_utf8(profile.base_path));
+    set("fs_homepath", path_to_utf8(output));
+    if (!profile.mod.empty() && !iequals(profile.mod, "etmain")) set("fs_game", profile.mod);
+    set("sv_pure", "0"); // a loose map cannot be loaded otherwise
+    set("r_fullscreen", options.full_screen ? "1" : "0");
+    if (!options.full_screen) {
+        set("r_mode", "-1");
+        set("r_customwidth", std::to_string(std::clamp(options.width, 320, 16384)));
+        set("r_customheight", std::to_string(std::clamp(options.height, 240, 16384)));
+    }
+    if (options.bots > 0) {
+        set("omnibot_enable", "1");
+        if (!profile.omnibot_path.empty()) set("omnibot_path", path_to_utf8(profile.omnibot_path));
+    }
+    for (std::string& word : split_options(options.arguments)) a.push_back(std::move(word));
+    a.insert(a.end(), {"+devmap", name});
+    if (options.bots > 0) {
+        const std::string count = std::to_string(std::min(options.bots, 63));
+        a.insert(a.end(), {"+bot", "minbots", count, "+bot", "maxbots", count});
+    }
+    return command;
+}
+
+Status write_join_file(const GameProfile& profile, const std::string& name, const fs::path& output, const LaunchOptions& options) {
+    if (profile.kind != GameKind::etlegacy) return {}; // the original has no file for this
+    // CG_MapAutoexec in cg_main.c. The command is "team <r|b> <class>" (Cmd_Team_f in g_cmds.c).
+    const fs::path file = output / (profile.mod.empty() ? "etmain" : profile.mod) / ("autoexec_devmap_" + name + ".cfg");
+    const auto old = read_file(file, 1 << 20);
+    if (old && !old->starts_with(join_mark)) return {}; // the player's own
+    std::error_code ec;
+    if (options.team != 1 && options.team != 2) {
+        if (old) fs::remove(file, ec);
+        return {};
+    }
+    fs::create_directories(file.parent_path(), ec);
+    return save_file(file, std::string(join_mark) + "team " + (options.team == 1 ? "r " : "b ") + std::to_string(std::clamp(options.player_class, 0, 4)) + "\n", {.backups = 0});
+}
+
+std::vector<std::string> make_playable(MapContent& map, Vec3 eye, double yaw) {
+    std::vector<std::string> notes;
+    bool any_objective = false;
+    std::optional<std::string> spot;
+    for (const Entity& e : map.entities) {
+        any_objective |= iequals(e.classname(), "team_WOLF_objective");
+        const std::string* origin = e.find("origin");
+        const std::string* flags = e.find("spawnflags");
+        // SelectRandomTeamSpawnPoint in g_team.c skips points without flag 2.
+        if (origin && flags && (std::atoi(flags->c_str()) & 2) && (iequals(e.classname(), "team_CTF_redspawn") || iequals(e.classname(), "team_CTF_bluespawn"))) spot = *origin;
+    }
+    if (!spot) {
+        map = start_here(map, eye, yaw);
+        spot = *map.entities.back().find("origin");
+        notes.push_back("The map has no active spawn point, so you start at the camera. Place spawn points with the buttons on the left.");
+    }
+    if (!any_objective) {
+        // Without one the game stops with "No spawnpoints found" when a player joins.
+        map.entities.push_back(point_entity(map, "team_WOLF_objective", {{"origin", *spot}, {"description", "Start"}}));
+        map.renumber = true;
+        notes.push_back("The map has no spawn area, which the game needs. One was added to the test copy. Problems has a button that adds it to your map.");
+    }
+    return notes;
+}
+
+MapContent start_here(const MapContent& map, Vec3 eye, double yaw) {
+    MapContent copy = map;
+    // The other spawns stay, because the script may name them, but they are off.
+    for (Entity& e : copy.entities) {
+        if (iequals(e.classname(), "team_CTF_redspawn") || iequals(e.classname(), "team_CTF_bluespawn")) set_key(e, "spawnflags", "0");
+    }
+    char origin[96], angle[32];
+    // The view of a player is 40 above the middle of the box, and the box starts 24 below it (bg_public.h).
+    std::snprintf(origin, sizeof origin, "%.0f %.0f %.0f", std::round(eye.x), std::round(eye.y), std::round(eye.z - 40));
+    std::snprintf(angle, sizeof angle, "%.0f", std::round(yaw));
+    for (const char* name : {"team_CTF_redspawn", "team_CTF_bluespawn"}) copy.entities.push_back(point_entity(copy, name, {{"origin", origin}, {"angle", angle}, {"spawnflags", "2"}}));
+    copy.renumber = true;
+    return copy;
+}
+
+} // namespace spline
