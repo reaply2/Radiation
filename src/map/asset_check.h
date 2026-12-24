@@ -1,5 +1,5 @@
 #pragma once
-#include "map/document.h"
+#include "map/check.h"
 #include "vfs/shader_index.h"
 
 namespace spline {
@@ -14,5 +14,10 @@ struct MissingAsset {
 
 // Textures and models that the map names but the game cannot find.
 std::vector<MissingAsset> find_missing_assets(const MapContent& map, const Vfs& vfs, const ShaderIndex& shaders);
+
+// Things made of brushes that nobody can see in the game, because all their
+// textures are a sky or are not drawn. Those that are invisible on purpose,
+// such as areas and clip brushes, are left out.
+std::vector<MapProblem> find_unseen(const MapContent& map, const ShaderIndex& shaders);
 
 } // namespace spline

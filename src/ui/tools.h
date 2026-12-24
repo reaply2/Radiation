@@ -130,6 +130,7 @@ private:
     void typed_input();
     std::vector<double> typed_numbers() const;
     void done_with_tool();
+    void tell_about_sky(); // when a shape did not get the chosen texture
     void draw_measure(const PaneInput& pane, ImDrawList* list) const;
     void draw_links(const PaneInput& pane, ImDrawList* list);
     void draw_facings(const PaneInput& pane, ImDrawList* list) const;

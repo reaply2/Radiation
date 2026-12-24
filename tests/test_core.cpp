@@ -1,3 +1,4 @@
+#include "core/color_text.h"
 #include "core/jobs.h"
 #include "core/log.h"
 #include "core/math.h"
@@ -11,6 +12,38 @@
 #include <stdexcept>
 
 using namespace spline;
+
+TEST_CASE("Colours in texts are read as the game reads them", "[core][colors]") {
+    const auto runs = color_runs("Hi ^1red ^^6x^");
+    REQUIRE(runs.size() == 3);
+    CHECK((runs[0].text == "Hi " && runs[0].code == 0));
+    CHECK((runs[1].text == "red ^" && runs[1].code == '1')); // the first ^ of two is only a letter
+    CHECK((runs[2].text == "x^" && runs[2].code == '6'));
+}
+
+TEST_CASE("Colours are put into a text without breaking it", "[core][colors]") {
+    CHECK(without_colors("^1a^7b^") == "ab^");
+    CHECK(text_color('6') == std::array<std::uint8_t, 3>{255, 0, 255});
+    CHECK(text_color('q') == text_color('1')); // ColorIndex looks at five bits
+    std::string s = "Hello all";
+    CHECK(insert_color(s, 6, 6, '6') == 8);
+    CHECK(s == "Hello ^6all");
+    // Another click replaces the colour, wherever the cursor is around the code.
+    for (const std::size_t at : {std::size_t{6}, std::size_t{7}, std::size_t{8}}) {
+        insert_color(s, at, at, '2');
+        CHECK(s == "Hello ^2all");
+    }
+    // Only the marked word, and the rest keeps its colour.
+    s = "^3one two three";
+    insert_color(s, 6, 9, '1');
+    CHECK(s == "^3one ^1two^3 three");
+    s = "one two";
+    insert_color(s, 7, 4, '1');
+    CHECK(s == "one ^1two");
+    s.clear();
+    CHECK(insert_color(s, 5, 9, '1') == 2);
+    CHECK(s == "^1");
+}
 
 TEST_CASE("Planes use the winding of the map format", "[core][math]") {
     // The top side of a box as q3map2 and Radiant write it.

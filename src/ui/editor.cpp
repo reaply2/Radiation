@@ -276,7 +276,11 @@ bool Editor::open_practice() {
         return true;
     }
     new_map();
-    if (!edit("Practice map", [&](MapEdit& e) { return add_practice_map(*document_, e, *catalogue, {settings.texture, settings.floor_texture, settings.ceiling_texture}); })) return false;
+    // The usual textures, whatever was chosen for the own map last.
+    const Settings usual;
+    std::string things = "egypt_walls_sd/roughbrick01";
+    if (assets && assets->shaders.picture(*assets->vfs, "textures/" + things).empty()) things = solid_texture();
+    if (!edit("Practice map", [&](MapEdit& e) { return add_practice_map(*document_, e, *catalogue, {usual.texture, usual.floor_texture, usual.ceiling_texture}, things); })) return false;
     practice_version_ = document_version;
     practice_state_ = document_->history().state();
     return true;
@@ -738,11 +742,18 @@ void Editor::update() {
         for (ShaderId id = 0; id < map.shaders.size(); ++id) {
             if (on_surface[id]) found->used.insert(normalize_asset_name("textures/" + map.shaders.name(id)));
         }
+        if (files) {
+            for (const MapProblem& p : find_unseen(map, files->shaders)) found->problems.push_back({p.severity, p.message, "", p.object, p.fix});
+        }
         if (files) found->missing = find_missing_assets(map, *files->vfs, files->shaders);
         system.post_to_main([this, found, version] {
             check_job_.reset();
             if (version != document_version) return;
             problems_ = std::move(found->problems);
+            // These two surprise people only in the game, so they are told at once.
+            const auto unseen = std::find_if(problems_.begin(), problems_.end(), [](const Problem& p) { return p.fix == Fix::make_visible || p.fix == Fix::free_ground; });
+            if (unseen == problems_.end()) told_unseen_ = 0;
+            else if (told_unseen_ != unseen->object) told_unseen_ = unseen->object, report(Severity::warning, unseen->text + " Press Fix in the Problems window.");
             missing_ = std::move(found->missing);
             used = std::make_shared<std::unordered_set<std::string>>(std::move(found->used));
         });

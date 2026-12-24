@@ -520,6 +520,7 @@ void Workbench::draw_objective() {
     const std::vector<TemplateInfo>& all = script_templates();
     if (ask_objective_) {
         ask_objective_ = false;
+        objective_shapes_ = 0; // what was drawn last is still selected, and it is often not meant
         if (objective_.id.empty()) objective_.id = all[1].id, objective_.name = all[1].subject;
         ImGui::OpenPopup("Add objective");
     }
@@ -534,9 +535,15 @@ void Workbench::draw_objective() {
     ImGui::Separator();
     ImGui::PushTextWrapPos(unit * 28);
     ImGui::TextUnformatted(chosen->text.c_str());
-    const bool brushes = chosen->brushes && editor_.has_brushes();
-    if (chosen->brushes) ImGui::TextDisabled("%s", brushes ? "It is made from the selected brushes." : "Select brushes first to use them for it. Without any it gets a simple shape.");
+    const bool can_use = chosen->brushes && editor_.has_brushes();
+    if (chosen->brushes && !can_use) ImGui::TextDisabled("It gets a simple block, which you can change afterwards. To use shapes of your own, select them first.");
     ImGui::PopTextWrapPos();
+    if (can_use) {
+        ImGui::RadioButton("Make a new block for it", &objective_shapes_, 0);
+        ImGui::RadioButton("Use the shapes that are selected now", &objective_shapes_, 1);
+        tooltip("They become this objective, so they go away when it is destroyed.");
+    }
+    const bool brushes = can_use && objective_shapes_ == 1;
     if (!chosen->subject.empty()) {
         ImGui::SetNextItemWidth(unit * 18);
         ImGui::InputText("Name for players", &objective_.name);
@@ -561,7 +568,7 @@ void Workbench::draw_objective() {
         for (int i = 0; i < 3; ++i) place[i] = std::round(place[i] / 8) * 8;
         objective_.place = place;
         objective_.heading = std::abs(forward.x) >= std::abs(forward.y) ? (forward.x >= 0 ? Heading::east : Heading::west) : forward.y >= 0 ? Heading::north : Heading::south;
-        objective_.texture = editor_.settings.texture;
+        objective_.texture = editor_.solid_texture();
         TemplateOptions options = objective_;
         if (brushes) options.brushes = editor_.selection();
         if (editor_.add_objective(options)) {
@@ -729,7 +736,7 @@ void Workbench::draw_problems() {
             ImGui::PushID(number);
             if (ImGui::SmallButton("Fix")) editor_.fix(p);
             ImGui::PopID();
-            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::make_solid ? "Adds invisible shapes when the map is compiled, so that players and bullets stop at it. Undo takes it back." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
+            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::make_visible ? "Puts a texture on it that can be seen. Undo takes it back." : p.fix == Fix::free_ground ? "Makes the ground normal again, and puts a new block on it for this. Undo takes it back." : p.fix == Fix::make_solid ? "Adds invisible shapes when the map is compiled, so that players and bullets stop at it. Undo takes it back." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
             ImGui::SameLine();
         }
         line(number++, p.severity, p.text, p.object);

@@ -1,5 +1,7 @@
 #include "ui/script_panel.h"
 
+#include "ui/message_text.h"
+
 #include "core/platform.h"
 #include "ui/theme.h"
 
@@ -793,7 +795,8 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
     const auto put = [&](ImVec2 at, float size, ImU32 color, const std::string& s, float room) {
         if (!readable || room <= 0) return;
         const ImVec4 clip{at.x, at.y, at.x + room, at.y + size * 1.4f};
-        list->AddText(font, size, at, color, s.c_str(), s.c_str() + s.size(), 0, &clip);
+        if (s.find('^') == std::string::npos) list->AddText(font, size, at, color, s.c_str(), s.c_str() + s.size(), 0, &clip);
+        else draw_message(list, size, at, color, s, &clip);
     };
     // The node that the test run is at.
     std::set<NodeId> running;
@@ -1403,11 +1406,11 @@ bool ScriptPanel::field(const char* id, const ScriptArg& arg, std::string& value
         all.emplace_back("cvar g_gametype", "setting of the server");
         return number_field(all);
     }
-    case ArgType::message:
-    case ArgType::rest: {
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputText(id, &value);
-        return ImGui::IsItemDeactivatedAfterEdit();
+    case ArgType::message: {
+        ImGui::BeginGroup();
+        const bool changed = message_field(id, value);
+        ImGui::EndGroup();
+        return changed;
     }
     default: {
         ImGui::SetNextItemWidth(-FLT_MIN);
@@ -2339,7 +2342,12 @@ void ScriptPanel::draw_test() {
                 const std::string who = s.entity < tested_->compiled.script.blocks.size() ? tested_->compiled.script.blocks[s.entity].name + ": " : "";
                 const std::string plain = plain_step(s);
                 const std::string dull = s.text.empty() ? s.kind == SimStep::Kind::waiting ? "waits" : s.kind == SimStep::Kind::finished ? "done" : s.kind == SimStep::Kind::stopped ? "stops here" : "goes on" : s.text;
-                if (ImGui::Selectable((time + (plain.empty() ? who + dull : plain)).c_str(), i == step_)) {
+                const std::string whole = time + (plain.empty() ? who + dull : plain);
+                const bool colored = whole.find('^') != std::string::npos;
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const bool clicked = ImGui::Selectable(colored ? "##colored" : whole.c_str(), i == step_);
+                if (colored) draw_message(ImGui::GetWindowDrawList(), unit, at, ImGui::GetColorU32(ImGuiCol_Text), whole);
+                if (clicked) {
                     step_ = i;
                     if (const NodeId id = tested_->compiled.node_at(s.place)) show_node(id);
                 }

@@ -45,6 +45,8 @@ Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> id
 
 // Turns brushes into an entity such as a door, or back into world geometry with "worldspawn".
 Result<ObjectId> make_entity(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, std::string_view classname);
+// Puts the texture on all sides that are not drawn. Tool brushes stay as they are.
+Status make_visible(MapEdit& edit, ObjectId object, std::string_view texture);
 Status set_detail(MapEdit& edit, std::span<const ObjectId> ids, bool detail);
 
 // Gives the second entity a name when it has none, and points the first one at it.

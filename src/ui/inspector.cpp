@@ -1,5 +1,7 @@
 #include "ui/inspector.h"
 
+#include "ui/message_text.h"
+
 #include "map/solid.h"
 #include "core/platform.h"
 #include "ui/theme.h"
@@ -295,6 +297,8 @@ void Inspector::draw_key(const EntityClass* known, const std::string& key, const
         if (ImGui::Button("x", {height, height})) editor_.set_key(key, "");
         tooltip("Remove this value");
     }
+    // Texts that players read, with their colours.
+    if ((lower == "message" || lower == "description" || lower == "track" || lower == "shortname") && value.find('^') != std::string::npos) message_preview(value);
     ImGui::PopID();
 }
 

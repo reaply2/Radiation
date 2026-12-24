@@ -78,7 +78,8 @@ NodeId add_graph(Graph& to, const Graph& part);
 bool lesson_worked(const Lesson& lesson, const SimResult& result);
 
 // The things that the lessons use, in a room: a gate, a mat, a truck and more.
-Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& catalogue, const Surfaces& surfaces);
+// The things in the room get a texture of their own, so that they stand out.
+Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& catalogue, const Surfaces& surfaces, const std::string& things);
 struct PracticeThing {
     const char *name, *text;
 };

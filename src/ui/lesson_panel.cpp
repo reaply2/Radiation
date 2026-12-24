@@ -1,5 +1,7 @@
 #include "ui/lesson_panel.h"
 
+#include "ui/message_text.h"
+
 #include "core/platform.h"
 #include "script/node_list.h"
 #include "ui/theme.h"
@@ -271,7 +273,7 @@ void LessonPanel::draw_lesson() {
         }
         ImGui::SeparatorText("What happened");
         const std::vector<std::string> lines = script_.plain_result();
-        for (std::size_t i = 0; i < std::min<std::size_t>(lines.size(), 14); ++i) ImGui::TextUnformatted(lines[i].c_str());
+        for (std::size_t i = 0; i < std::min<std::size_t>(lines.size(), 14); ++i) message_text(lines[i]);
         if (lines.size() > 14) ImGui::TextDisabled("%zu more lines are in the Script window, below Test run.", lines.size() - 14);
     }
     ImGui::Spacing();

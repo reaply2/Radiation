@@ -27,6 +27,9 @@ constexpr std::size_t max_terrain_points = 40000;
 Result<std::vector<ObjectId>> add_terrain(MapDocument& document, MapEdit& edit, const TerrainSpec& spec);
 
 bool is_terrain(const Entity& entity);
+// For a map where the ground became part of something else, such as a wall to
+// blow up: it is ground again, and the entity gets a block of its own on top.
+Status free_ground(MapEdit& edit, ObjectId entity, std::string_view texture);
 
 enum class SculptMode { raise, lower, smooth, flatten };
 struct SculptBrush {

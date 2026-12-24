@@ -1,6 +1,6 @@
 # core, vfs, map: no UI and no OpenGL. They must build without a display.
 add_library(spline_core STATIC
-    core/build_info.cpp core/crash.cpp core/file_io.cpp core/jobs.cpp core/local_socket.cpp core/log.cpp core/platform.cpp core/process.cpp core/undo.cpp)
+    core/build_info.cpp core/color_text.cpp core/crash.cpp core/file_io.cpp core/jobs.cpp core/local_socket.cpp core/log.cpp core/platform.cpp core/process.cpp core/undo.cpp)
 target_link_libraries(spline_core PUBLIC spline_options Threads::Threads)
 add_dependencies(spline_core spline_version)
 
@@ -46,7 +46,7 @@ if(SPLINE_EDITOR)
     target_link_libraries(spline_render PUBLIC spline_map)
 
     add_library(spline_ui STATIC
-        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/bot_panel.cpp ui/bot_session.cpp ui/bot_tools.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/play.cpp ui/prefabs.cpp ui/release_panel.cpp ui/script_panel.cpp ui/script_session.cpp ui/compiled_view.cpp ui/guide.cpp ui/lesson_panel.cpp ui/settings.cpp ui/sky_panel.cpp ui/terrain_tool.cpp ui/theme.cpp ui/tools.cpp
+        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/bot_panel.cpp ui/bot_session.cpp ui/bot_tools.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/play.cpp ui/prefabs.cpp ui/release_panel.cpp ui/script_panel.cpp ui/script_session.cpp ui/compiled_view.cpp ui/guide.cpp ui/lesson_panel.cpp ui/message_text.cpp ui/settings.cpp ui/sky_panel.cpp ui/terrain_tool.cpp ui/theme.cpp ui/tools.cpp
         ui/viewport.cpp ui/workbench.cpp)
     target_include_directories(spline_ui SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${MINIAUDIO_INCLUDE_DIR})
     target_link_libraries(spline_ui PUBLIC spline_build spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})

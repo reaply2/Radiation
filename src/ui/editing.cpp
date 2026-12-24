@@ -454,8 +454,27 @@ void Editor::set_key(const std::string& key, const std::string& value) {
 
 // ---- Textures
 
+bool Editor::is_sky(const std::string& name) const {
+    const auto* entry = assets ? assets->shaders.find("textures/" + name) : nullptr;
+    return entry ? entry->def.sky : ascii_lower(name).starts_with("skies/");
+}
+
+bool Editor::can_be_seen(const std::string& name) const {
+    if (name.empty() || is_sky(name) || ascii_lower(name).starts_with("common/")) return false;
+    const auto* entry = assets ? assets->shaders.find("textures/" + name) : nullptr;
+    return !entry || !(entry->def.nodraw || entry->def.fog);
+}
+
+std::string Editor::solid_texture() const {
+    for (const std::string& name : {settings.texture, settings.solid_texture}) {
+        if (can_be_seen(name)) return name;
+    }
+    return Settings().solid_texture;
+}
+
 void Editor::use_texture(const std::string& name) {
     settings.texture = name;
+    if (can_be_seen(name)) settings.solid_texture = name;
     save_settings_soon();
 }
 
@@ -576,7 +595,11 @@ void Editor::set_object_locked(ObjectId id, bool lock) {
 // ---- Problems
 
 void Editor::fix(const Problem& problem) {
-    edit("Fix problem", [&](MapEdit& e) { return apply_fix(e, problem.object, problem.fix); });
+    edit("Fix problem", [&](MapEdit& e) { return apply_fix(e, problem.object, problem.fix, solid_texture()); });
+    if (problem.fix == Fix::free_ground && document_->locate(problem.object).found()) {
+        select({problem.object});
+        report(Severity::info, "The ground is ground again, and a new block stands in the middle of it. Move it to where you want it, together with the area around it.");
+    }
 }
 
 void Editor::fix_all() {
@@ -585,7 +608,7 @@ void Editor::fix_all() {
     edit("Fix problems", [&](MapEdit& e) -> Status {
         for (const Problem& p : all) {
             if (p.fix == Fix::none || !document_->locate(p.object).found()) continue;
-            if (auto s = apply_fix(e, p.object, p.fix); !s) return s;
+            if (auto s = apply_fix(e, p.object, p.fix, solid_texture()); !s) return s;
             ++fixed;
         }
         return {};

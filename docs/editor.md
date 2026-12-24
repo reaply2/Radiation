@@ -158,12 +158,14 @@ NetRadiant and the game see ordinary brushes and entities.
 | Objective | What happens |
 |---|---|
 | Rules of the match | Time limit, how often the teams come back, and who wins when the time is over. A map needs this once, and the others add it when it is missing |
-| Blow up a wall | The attackers plant dynamite to destroy it. Select brushes first to use them as the wall |
+| Blow up a wall | The attackers plant dynamite to destroy it |
 | Steal documents | The attackers carry them to the place with the goal |
-| Build a bridge | Engineers build it, and the others can blow it up. Select brushes first to use them |
-| Command post | Either team can build it |
+| Build a bridge | Engineers build it, and the others can blow it up. Until it is built, the game shows only crates beside it |
+| Command post | Either team can build it. Until then the game shows crates in its place |
 | Capture a flag | Who touches it gets the spawn points around it |
 | Escort a vehicle | It drives while an attacker is beside it, and stops in two places on its way. It has no health and needs no repairs |
+
+Each one gets a new block, which you can change afterwards. When you have shapes of your own selected, the window asks whether to use those instead. They then go away when the objective is destroyed. The ground cannot be used, because the whole ground would go away.
 
 The attackers win when the wall, the documents and the vehicle that you added are all done. The rest helps them, but does not count. Move everything where you want it afterwards. One Undo takes back the map and the script together. Bots do not know these objectives yet.
 
@@ -214,6 +216,8 @@ Three buttons below the nodes open these pages, and **Hide** closes them:
   - It warns when the list of objectives would come only after a countdown, and moves it to the top of the event.
   - It checks for the game that you chose, because the original game and ET: Legacy differ.
   - An empty list means that no known mistake is in the script. It cannot tell whether the script does what you had in mind, so try it with **Test run** and in the game.
+
+**Colours in messages.** Texts for players can have the colours of the game. Type them as codes, such as `^1` for red and `^6` for pink, or mark some words and click a colour below the text. Without marked words, everything after the cursor gets the colour. The preview shows how it looks in the game, and the node, the test run and the lessons show the colours too. **No colours** takes them out. Omni-bot listens for the exact text with its codes, so when you change the colours of a message that bots react to, the Bots window offers to take over the new text.
 
 **One rule surprises everybody:** a thing runs only one event at a time. If a second one comes while the first waits, and the second waits too, the rest of the first never runs. Problems tells you where this can happen, and the test run shows it.
 
@@ -326,6 +330,15 @@ A click on a texture makes it the current one for building and painting. A doubl
 The editor notices when files in the game folders change, and loads them again.
 
 ## Problems
+
+**Something is in the editor, but not in the game?** These are the usual reasons, and Problems finds the first two and repairs them with **Fix**:
+
+- Its texture is a sky, or all its sides are `common/caulk`. The game does not draw those on doors, walls to blow up and other things that are not part of the world.
+- The ground became part of a wall to blow up. This could happen in earlier versions. **Fix** makes it ground again, and puts a new wall in the middle of it.
+- It is built only later, such as a bridge. The crates beside it show the place.
+- It is dark there. Add a light, or look at it with **Lit** in the list above the map.
+
+When the chosen texture is a sky, new blocks and stairs get the last texture that can be seen. Rooms still get it, for a sky all around. To put a sky on a block on purpose, use **Paint**.
 
 The **Problems** panel lists what is wrong with the map, and textures and models that are missing. A click goes to the place. **Fix** solves simple problems for you, such as two brushes in the same place, and Undo takes it back. In the 3D view a missing texture is a pink checkerboard. A tool surface without a picture has a plain colour.
 

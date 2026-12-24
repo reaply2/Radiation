@@ -1,9 +1,11 @@
+#include "map/asset_check.h"
 #include "map/building.h"
 #include "map/catalogue.h"
 #include "map/check.h"
 #include "map/io.h"
 #include "map/links.h"
 #include "map/scene.h"
+#include "map/terrain.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -179,6 +181,77 @@ TEST_CASE("Brushes become entities and go back to the world", "[map][building]")
     MapEdit wrong(s.map, "Test");
     CHECK_FALSE(add_point_entity(wrong, s.catalogue, "func_door", {}));
     CHECK_FALSE(make_entity(s.map, wrong, std::vector{light}, "func_door"));
+}
+
+TEST_CASE("The ground does not become a wall, and comes back when it did", "[map][building][ground]") {
+    Site s;
+    TerrainSpec spec;
+    spec.texture = "stone/ground";
+    spec.sky = "";
+    const auto made = s.run([&](MapEdit& e) { return add_terrain(s.map, e, spec); });
+    REQUIRE(made);
+    const ObjectId ground = (*made)[0];
+    {
+        MapEdit refused(s.map, "refused"); // taken back at the end
+        CHECK_FALSE(make_entity(s.map, refused, std::vector{ground}, "func_explosive"));
+    }
+    // As earlier versions left it.
+    const std::size_t parts = s.map.content().entities[s.map.locate(ground).entity].primitives.size();
+    ObjectId area = 0;
+    s.act([&](MapEdit& e) -> Status {
+        static_cast<void>(e.set_key(ground, "classname", "func_explosive"));
+        static_cast<void>(e.set_key(ground, "targetname", "wall"));
+        ShapeSpec box;
+        box.box = {{-64, -64, -300}, {1100, 1100, 100}};
+        const auto shape = add_shape(s.map, e, box, {"common/trigger", "", ""});
+        const auto trigger = make_entity(s.map, e, *shape, "trigger_objective_info");
+        area = *trigger;
+        return e.set_key(area, "target", "wall");
+    });
+    const auto asked = [&] {
+        for (const auto& p : check_map(s.map.content(), {}, &s.catalogue)) if (p.fix == Fix::free_ground) return p.object;
+        return ObjectId{0};
+    };
+    REQUIRE(asked() == ground);
+    s.act([&](MapEdit& e) { return apply_fix(e, ground, Fix::free_ground, "stone/wall"); });
+    CHECK(asked() == 0);
+    const auto& all = s.map.content().entities;
+    const Entity& wall = all[s.map.locate(ground).entity];
+    CHECK(*wall.find("targetname") == "wall");
+    REQUIRE(wall.primitives.size() == 1);
+    const std::vector one{ground}, two{area};
+    CHECK(bounds_of(s.map, one).min.z == 0);
+    CHECK(bounds_of(s.map, one).size() == Vec3{16, 128, 128});
+    CHECK(bounds_of(s.map, two).size() == Vec3{144, 256, 160});
+    const auto back = std::find_if(all.begin(), all.end(), [](const Entity& e) { return is_terrain(e); });
+    REQUIRE(back != all.end());
+    CHECK(back->classname() == "func_group");
+    CHECK(back->primitives.size() == parts);
+}
+
+TEST_CASE("Things made of sky or hidden sides are found and get a texture", "[map][building]") {
+    Site s;
+    ShaderIndex shaders; // without scripts, only names count
+    const auto thing = [&](const char* classname, const char* texture) {
+        ObjectId id = 0;
+        s.act([&](MapEdit& e) -> Status {
+            ShapeSpec spec;
+            spec.box = {{0, 0, 0}, {64, 64, 64}};
+            const auto shape = add_shape(s.map, e, spec, {texture, texture, texture});
+            id = *make_entity(s.map, e, *shape, classname);
+            return {};
+        });
+        return id;
+    };
+    const ObjectId bad = thing("func_explosive", "common/caulk");
+    thing("func_static", "common/clip");
+    thing("trigger_multiple", "common/trigger");
+    thing("func_static", "stone/wall");
+    const auto found = find_unseen(s.map.content(), shaders);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].object == bad);
+    s.act([&](MapEdit& e) { return apply_fix(e, bad, found[0].fix, "stone/wall"); });
+    CHECK(find_unseen(s.map.content(), shaders).empty());
 }
 
 TEST_CASE("A map needs a view for spectators and for the end", "[map][building]") {

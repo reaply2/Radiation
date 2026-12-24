@@ -193,6 +193,22 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         body = box;
         return solid(classname, box, options.texture, keys);
     };
+    // Without it nobody sees that there is something to build. As in the maps of
+    // the game: crates to see, and a marker around them that stops players and
+    // that bots look for (SP_misc_constructiblemarker in g_misc.c). The model of
+    // the marker itself would be drawn without its skin, see CG_Mover in cg_ents.c.
+    // Both have one name, and setstate changes everything with that name.
+    const auto materials = [&](Vec3 place, const char* whose) -> Status {
+        const std::string id = base + "_materials";
+        if (!catalogue.find("misc_constructiblemarker") || !catalogue.find("misc_gamemodel")) return {};
+        if (auto s = point("misc_gamemodel", place + Vec3{0, 0, 4}, {{"targetname", id}, {"model", "models/mapobjects/cmarker/cmarker_crates.md3"}, {"skin", std::string("models/mapobjects/cmarker/") + whose + "_crates.skin"}}); !s) return s;
+        if (auto s = solid("misc_constructiblemarker", {{place.x - 32, place.y - 32, place.z}, {place.x + 32, place.y + 32, place.z + 48}}, "common/clip", {{"targetname", id}, {"scriptname", id}, {"target", base + "_area"}, {"description", name}}); !s) return s;
+        const ObjectId marker = out.objects.back();
+        ShapeSpec spec;
+        spec.box = {{place.x - 4, place.y - 4, place.z}, {place.x + 4, place.y + 4, place.z + 8}};
+        const auto origin = add_shape(document, edit, spec, {"common/origin", "common/origin", "common/origin"});
+        return origin ? edit.move_to_entity(*origin, marker) : Status(origin.error());
+    };
     const auto around = [&](const Aabb& b, double margin) { return Aabb{{b.min.x - margin, b.min.y - margin, b.min.z}, {b.max.x + margin, b.max.y + margin, b.max.z + 32}}; };
 
     // ---- The match itself
@@ -322,11 +338,17 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         // AXIS_CONSTRUCTIBLE 4, ALLIED_CONSTRUCTIBLE 8, see SP_func_constructible in g_mover.c.
         if (auto s = main_part("func_constructible", box_of(at(-128, -48, 0), at(128, 48, 8)), {{"targetname", base}, {"scriptname", base}, {"spawnflags", attackers ? "8" : "4"}, {"constructible_class", "2"}, {"track", base}}); !s) return s.error();
         if (auto s = solid("trigger_objective_info", around(body, 64), "common/trigger", {{"target", base}, {"targetname", base + "_area"}, {"scriptname", base + "_area"}, {"track", "the " + name}, {"shortname", name}, {"spawnflags", attack_flag}, {"score", "10"}}); !s) return s.error();
+        // Beside the end where one arrives.
+        const Vec3 middle = body.center(), size = body.size();
+        Vec3 spot = middle - forward * (std::abs(dot(size, forward)) / 2 + 24) + side * (std::abs(dot(size, side)) / 2 + 24);
+        spot.z = body.min.z;
+        if (auto s = materials(spot, attackers ? "allied" : "axis"); !s) return s.error();
         if (auto s = numbered(false); !s) return s.error();
         script(R"(@x@
 {
 	built final
 	{
+		setstate @x@_materials invisible
 		wm_announce "@Attackers@ built the @name@!"
 		wm_objective_status @n@ @attack@ 1
 		wm_objective_status @n@ @defend@ 2
@@ -334,13 +356,14 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
 
 	destroyed final
 	{
+		setstate @x@_materials default
 		wm_announce "@Defenders@ destroyed the @name@!"
 		wm_objective_status @n@ @attack@ 0
 		wm_objective_status @n@ @defend@ 0
 	}
 }
 )");
-        out.next += "It is not there until somebody builds it. The area around it is where engineers can work.";
+        out.next += "In the game only the crates are there at first, until somebody builds it. The area around it is where engineers can work.";
     } else if (options.id == "command_post") {
         // Two constructions with one name, one for each team, see
         // Think_SetupObjectiveInfo in g_trigger.c.
@@ -349,25 +372,28 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
             if (auto s = solid("func_constructible", box, options.texture, {{"targetname", base}, {"scriptname", base + (team ? "_allies" : "_axis")}, {"spawnflags", team ? "8" : "4"}, {"constructible_class", "2"}}); !s) return s.error();
         }
         if (auto s = solid("trigger_objective_info", around(box, 64), "common/trigger", {{"target", base}, {"targetname", base + "_area"}, {"scriptname", base + "_area"}, {"track", "the " + name}, {"shortname", name}, {"spawnflags", "67"}, {"score", "5"}}); !s) return s.error();
+        if (auto s = materials(at(0, 0, 0), "neutral"); !s) return s.error();
         for (const int team : {0, 1}) {
             words["own"] = std::to_string(team), words["Own"] = teams[team], words["part"] = team ? "allies" : "axis";
             script(R"(@x@_@part@
 {
 	built final
 	{
+		setstate @x@_materials invisible
 		sethqstatus @own@ 1
 		wm_announce "@Own@ @name@ is ready. Charge speed is up!"
 	}
 
 	destroyed final
 	{
+		setstate @x@_materials default
 		sethqstatus @own@ 0
 		wm_announce "@Own@ @name@ is destroyed!"
 	}
 }
 )");
         }
-        out.next += "It is not there until an engineer builds it. Both teams have a brush of their own in the same place.";
+        out.next += "In the game only the crates are there until an engineer builds it. Both teams have a brush of their own in the same place.";
     } else if (options.id == "flag") {
         // SPAWNPOINT 1 switches the spawn points that it targets, see checkpoint_spawntouch in g_team.c.
         if (auto s = point("team_WOLF_checkpoint", at(0, 0, 0), {{"targetname", base}, {"scriptname", base}, {"spawnflags", "1"}, {"target", base + "_spawns"}}); !s) return s.error();

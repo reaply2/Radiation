@@ -3,6 +3,7 @@
 
 #include "core/platform.h"
 #include "map/scene.h"
+#include "map/terrain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -150,6 +151,10 @@ Result<std::vector<ObjectId>> add_ready_room(MapDocument& document, MapEdit& edi
     for (const double x : {-192.0, 192.0}) {
         if (auto e = add("light", {x, 0, 152}, 0); !e) return e.error();
         else if (auto s = edit.set_key(*e, "light", "400"); !s) return s.error();
+    }
+    // A little light everywhere. Corners that no lamp reaches would be black.
+    if (const Entity& world = document.content().entities[0]; !world.find("_ambient") && !world.find("ambient")) {
+        if (auto s = edit.set_key(world.id, "_ambient", "15"); !s) return s.error();
     }
     return room;
 }
@@ -371,6 +376,12 @@ Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> id
 Result<ObjectId> make_entity(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, std::string_view classname) {
     const std::vector<ObjectId> primitives = primitives_of(document.content(), document, ids);
     if (primitives.empty()) return nothing("this needs brushes.", "Select one or more brushes first.");
+    if (classname != "worldspawn" && classname != "func_group") {
+        for (const ObjectId id : primitives) {
+            const Entity& owner = document.content().entities[document.locate(id).entity];
+            if (is_terrain(owner)) return nothing("the ground of the map is selected.", "It cannot become something else, because it would no longer be the ground. Select or draw a block for this.");
+        }
+    }
     // A whole entity keeps its other values when only its class changes.
     if (ids.size() == 1 && classname != "worldspawn") {
         if (const auto at = document.locate(ids[0]); !at.is_primitive() && at.entity != 0) {
@@ -397,6 +408,24 @@ Result<ObjectId> make_entity(MapDocument& document, MapEdit& edit, std::span<con
         if (auto s = edit.remove_entity(owner); !s) return s.error();
     }
     return target;
+}
+
+Status make_visible(MapEdit& edit, ObjectId object, std::string_view texture) {
+    if (texture.empty()) return Error{ErrorCode::invalid_argument, "this needs a texture.", "", "Choose one in Assets first."};
+    const auto tool = [&](ShaderId id) { return ascii_lower(edit.document().content().shaders.name(id)).starts_with("common/"); };
+    const auto hidden = [&](ShaderId id) { return is_hidden_surface(edit.document().content().shaders.name(id)); };
+    const ShaderId shader = edit.shader(texture);
+    return edit.change(std::span(&object, 1), [&](Primitive& p) -> Status {
+        if (auto* patch = std::get_if<Patch>(&p.data)) patch->shader = shader;
+        if (auto* brush = std::get_if<Brush>(&p.data)) {
+            // Origin and clip brushes have a meaning of their own.
+            if (std::all_of(brush->faces.begin(), brush->faces.end(), [&](const Face& f) { return tool(f.shader) && !hidden(f.shader); })) return {};
+            for (Face& face : brush->faces) {
+                if (!tool(face.shader) || hidden(face.shader)) face.shader = shader;
+            }
+        }
+        return {};
+    });
 }
 
 Status set_detail(MapEdit& edit, std::span<const ObjectId> ids, bool detail) {

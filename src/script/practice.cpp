@@ -14,17 +14,26 @@ std::vector<PracticeThing> practice_things() {
     };
 }
 
-Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& catalogue, const Surfaces& surfaces) {
+Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& catalogue, const Surfaces& surfaces, const std::string& things) {
     const auto room = add_ready_room(document, edit, catalogue, surfaces);
     if (!room) return room.error();
     for (const auto& [axis, upper, offset] : {std::tuple(0, true, 1100.0), std::tuple(1, true, 900.0), std::tuple(1, false, -500.0)}) {
         if (auto s = resize(document, edit, *room, axis, upper, offset, false); !s) return s;
     }
+    // Light everywhere, so that nothing stands in the dark.
+    for (const double x : {-192.0, 192.0, 576.0, 960.0, 1300.0}) {
+        for (const double y : {-560.0, -280.0, 0.0, 320.0, 640.0, 960.0}) {
+            if (y == 0 && x < 400) continue; // the room has these
+            const auto light = add_point_entity(edit, catalogue, "light", {x, y, 152});
+            if (!light) return light.error();
+            if (auto s = edit.set_key(*light, "light", "400"); !s) return s;
+        }
+    }
     // The ready-made objectives give the things that need several parts. Their script stays out.
     Graph none;
     for (const auto& [id, name, x, y] : {std::tuple("dynamite", "Wall", 700.0, -500.0), std::tuple("bridge", "Bridge", 200.0, 550.0), std::tuple("flag", "Flag", 1100.0, 300.0), std::tuple("vehicle", "Truck", 100.0, 900.0), std::tuple("documents", "Documents", 900.0, 800.0)}) {
         TemplateOptions options;
-        options.id = id, options.name = name, options.place = {x, y, 0}, options.texture = surfaces.wall;
+        options.id = id, options.name = name, options.place = {x, y, 0}, options.texture = things;
         if (const auto made = add_template(options, document, edit, catalogue, none); !made) return made.error();
         // "wall" is easier to read than "wall_1". Each is there only once.
         const std::string plain = ascii_lower(name), numbered = plain + "_1";
@@ -69,7 +78,7 @@ Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& c
         }
         return set(*id, name, keys);
     };
-    const std::string& wall = surfaces.wall;
+    const std::string& wall = things;
     Status s;
     if (s = solid("script_mover", "gate", {{0, -300, 0}, {16, -172, 112}}, wall, {}, true); !s) return s;
     if (s = point("path_corner", "gate_closed", {8, -236, 56}); !s) return s;

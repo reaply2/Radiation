@@ -1,6 +1,7 @@
 #include "map/terrain.h"
 
 #include "core/platform.h"
+#include "map/mesh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -88,6 +89,82 @@ Result<std::vector<ObjectId>> add_terrain(MapDocument& document, MapEdit& edit, 
         if (const auto made = edit.add_primitives(*box, std::move(walls)); !made) return made.error();
     }
     return out;
+}
+
+Status free_ground(MapEdit& edit, ObjectId object, std::string_view texture) {
+    const MapDocument& document = edit.document();
+    const auto at = document.locate(object);
+    if (!at.found() || at.is_primitive() || at.entity == 0) return Error{ErrorCode::invalid_argument, "this is no longer there.", "", ""};
+    const Entity entity = document.content().entities[at.entity];
+    std::vector<ObjectId> parts;
+    Aabb area;
+    Mesh mesh;
+    std::vector<std::array<Vec3, 3>> triangles;
+    ShaderId look = 0;
+    for (const PrimitivePtr& p : entity.primitives) {
+        parts.push_back(p->id);
+        if (!p->patch()) continue;
+        look = p->patch()->shader;
+        build_mesh(*p, mesh);
+        area.add(mesh.bounds);
+        const auto corner = [&](std::size_t i) {
+            const MeshVertex& v = mesh.vertices[mesh.indices[i]];
+            return Vec3{v.position[0], v.position[1], v.position[2]};
+        };
+        for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) triangles.push_back({corner(i), corner(i + 1), corner(i + 2)});
+    }
+    if (area.empty()) return Error{ErrorCode::invalid_argument, "there is no ground in this.", "", ""};
+    const auto ground = edit.add_entity("func_group");
+    if (!ground) return ground.error();
+    if (auto s = edit.set_key(*ground, terrain_key, "1"); !s) return s;
+    if (auto s = edit.move_to_entity(parts, *ground); !s) return s;
+    if (auto s = edit.remove_key(object, terrain_key); !s) return s;
+
+    // The block stands in the middle, as deep as the lowest ground below it.
+    const auto height = [&](double x, double y) {
+        double best = -1e30;
+        for (const auto& [a, b, c] : triangles) {
+            const double d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+            if (std::abs(d) < 1e-9) continue;
+            const double u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / d, v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / d;
+            if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) best = std::max(best, a.z + (b.z - a.z) * u + (c.z - a.z) * v);
+        }
+        return best < -1e29 ? area.min.z : best;
+    };
+    const double x = std::round(area.center().x / 8) * 8, y = std::round(area.center().y / 8) * 8;
+    double low = 1e30, high = -1e30;
+    for (const double dx : {-8.0, 8.0}) {
+        for (const double dy : {-64.0, -32.0, 0.0, 32.0, 64.0}) {
+            const double z = height(x + dx, y + dy);
+            low = std::min(low, z), high = std::max(high, z);
+        }
+    }
+    const Aabb block{{x - 8, y - 64, std::floor(low / 8) * 8}, {x + 8, y + 64, std::ceil(high / 8) * 8 + 128}};
+    const FaceFormat format = document.content().brush_format;
+    const auto put = [&](ObjectId owner, const Aabb& box, ShaderId shader) -> Status {
+        std::vector<std::variant<Brush, Patch, RawBlock>> made;
+        made.emplace_back(box_of(box, shader, format));
+        const auto done = edit.add_primitives(owner, std::move(made));
+        return done ? Status() : Status(done.error());
+    };
+    if (auto s = put(object, block, texture.empty() ? look : edit.shader(texture)); !s) return s;
+
+    // The area for engineers was around the whole ground.
+    const std::string* name = entity.find("targetname");
+    std::vector<std::pair<ObjectId, std::vector<ObjectId>>> around;
+    for (const Entity& e : document.content().entities) {
+        const std::string* target = e.find("target");
+        if (!name || !target || !iequals(*target, *name) || !iequals(e.classname(), "trigger_objective_info")) continue;
+        around.emplace_back(e.id, std::vector<ObjectId>{});
+        for (const PrimitivePtr& p : e.primitives) around.back().second.push_back(p->id);
+    }
+    for (const auto& [id, old] : around) {
+        if (auto s = put(id, {block.min - Vec3{64, 64, 0}, block.max + Vec3{64, 64, 32}}, edit.shader("common/trigger")); !s) return s;
+        if (!old.empty()) {
+            if (auto s = edit.remove(old); !s) return s;
+        }
+    }
+    return {};
 }
 
 void sculpt(std::map<ObjectId, Patch>& patches, const SculptBrush& b) {

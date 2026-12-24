@@ -737,7 +737,9 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
     const Vec3 way = b - a;
     Heading heading = std::abs(way.x) >= std::abs(way.y) ? (way.x < 0 ? Heading::west : Heading::east) : (way.y < 0 ? Heading::south : Heading::north);
     if (tool_ == Tool::arch) heading = box.size().x >= box.size().y ? Heading::north : Heading::east; // one walks through the long side
-    const Surfaces surfaces{s.texture, tool_ == Tool::room ? s.floor_texture : "", tool_ == Tool::room ? s.ceiling_texture : ""};
+    // Outside one can build with sky walls, but a block or stairs of sky cannot be seen in the game.
+    const std::string main = tool_ != Tool::room && editor_.is_sky(s.texture) ? editor_.solid_texture() : s.texture;
+    const Surfaces surfaces{main, tool_ == Tool::room ? s.floor_texture : "", tool_ == Tool::room ? s.ceiling_texture : ""};
     now_ = b;
     const std::string label_text = std::string("Add ") + ascii_lower(info(tool_).name);
     editor_.live(label_text.c_str(), [&](MapEdit& e) -> Status {
@@ -748,13 +750,19 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
         spec.sides = s.sides;
         spec.wall = s.wall;
         spec.step = s.step;
-        auto made = tool_ == Tool::curve ? add_curve(editor_.document(), e, curve_, box, heading, s.texture, caps_) : add_shape(editor_.document(), e, spec, surfaces);
+        auto made = tool_ == Tool::curve ? add_curve(editor_.document(), e, curve_, box, heading, main, caps_) : add_shape(editor_.document(), e, spec, surfaces);
         if (!made) return made.error();
         made_ = *made;
         if (editor_.active_layer > 0) return e.set_layer(made_, editor_.active_layer);
         return {};
     });
     box_ = box;
+}
+
+void Tools::tell_about_sky() {
+    const std::string& chosen = editor_.settings.texture;
+    if (tool_ == Tool::room || !editor_.is_sky(chosen)) return;
+    editor_.report(Severity::info, "The chosen texture is a sky, and nobody can see a block of sky in the game. So this one got " + editor_.solid_texture() + ". To make a sky on purpose, use Paint.");
 }
 
 void Tools::update(const PaneInput& pane) {
@@ -953,6 +961,7 @@ void Tools::finish(const PaneInput& pane) {
         level_ = pane.flat() ? level_ : start_.z;
         if (editor_.finish_live()) {
             editor_.select(made_);
+            tell_about_sky();
             drag_ = Drag::none;
             done_with_tool();
         } else if (!error_.empty()) {
@@ -1050,6 +1059,7 @@ void Tools::click(const PaneInput& pane) {
         level_ = pane.flat() ? level_ : start_.z;
         if (editor_.finish_live()) {
             editor_.select(made_);
+            tell_about_sky();
             done_with_tool();
         }
         return;

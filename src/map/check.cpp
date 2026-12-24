@@ -4,6 +4,7 @@
 #include "core/platform.h"
 #include "map/brush_geometry.h"
 #include "map/scene.h"
+#include "map/terrain.h"
 #include "map/shapes.h"
 
 #include <algorithm>
@@ -44,6 +45,8 @@ const char* to_string(Fix fix) {
     case Fix::add_spawn_area:
     case Fix::add_view: return "Add it";
     case Fix::make_solid: return "Make it solid";
+    case Fix::make_visible: return "Give it a texture";
+    case Fix::free_ground: return "Take the ground out";
     }
     return "";
 }
@@ -99,6 +102,10 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
         // A brush entity without brushes has no model, and func_group is only for editors.
         if (e > 0 && entity.primitives.empty() && (name == "func_group" || (known && known->brush && !entity.find("model") && !entity.find("origin")))) {
             add(Severity::warning, entity.id, "This " + name + " has no brushes.", Fix::remove_object);
+        }
+        if (e > 0 && is_terrain(entity) && name != "func_group" && !entity.primitives.empty()) {
+            const std::string* called = entity.find("targetname");
+            add(Severity::warning, entity.id, "The ground of the map is part of " + (called ? *called : "a " + name) + ", so nothing of its own can be seen there, and the ground goes away together with it.", Fix::free_ground);
         }
         if (const std::string* target = entity.find("target"); target && !target->empty() && !names.contains(ascii_lower(*target))) {
             add(Severity::warning, entity.id, "The target \"" + *target + "\" does not exist.", Fix::remove_target);
@@ -158,9 +165,11 @@ bool has_view(const MapContent& map) {
     return (teams & 3) == 3;
 }
 
-Status apply_fix(MapEdit& edit, ObjectId object, Fix fix) {
+Status apply_fix(MapEdit& edit, ObjectId object, Fix fix, std::string_view texture) {
     switch (fix) {
     case Fix::none: return {};
+    case Fix::make_visible: return make_visible(edit, object, texture);
+    case Fix::free_ground: return free_ground(edit, object, texture);
     case Fix::make_solid: return edit.set_key(object, model_solid_key, "shape");
     case Fix::remove_object: return edit.remove(std::span(&object, 1));
     case Fix::add_spawn_area: {

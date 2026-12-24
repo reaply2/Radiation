@@ -13,7 +13,7 @@ struct MapLimits {
 };
 
 // What one click can do about a problem, without a decision that is the user's.
-enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area, add_view, make_solid };
+enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area, add_view, make_solid, make_visible, free_ground };
 
 // Whether spectators and the end of a round have a place to look from. Without
 // one the server stops with "Couldn't find a spawn point".
@@ -26,6 +26,7 @@ struct MapProblem : Diagnostic {
 // Problems that a mapper should know about. Without a catalogue and a game the
 // classes of entities are not checked.
 std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits = {}, const Catalogue* catalogue = nullptr, GameKind game = GameKind::etlegacy);
-Status apply_fix(MapEdit& edit, ObjectId object, Fix fix);
+// Some fixes need a texture that can be seen.
+Status apply_fix(MapEdit& edit, ObjectId object, Fix fix, std::string_view texture = {});
 
 } // namespace spline

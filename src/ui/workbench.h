@@ -88,6 +88,7 @@ private:
     BotPanel bots_;
     ReleasePanel release_;
     SkyPanel sky_;
+    int objective_shapes_ = 0;  // 1 to use what is selected
     TemplateOptions objective_; // what the window for a new one shows
     bool ask_objective_ = false, ask_prefab_ = false;
     std::string prefab_text_, prefab_picture_;

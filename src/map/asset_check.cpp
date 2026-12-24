@@ -1,7 +1,11 @@
 #include "map/asset_check.h"
 
+#include "core/platform.h"
+#include "map/building.h"
+
 #include <algorithm>
 #include <map>
+#include <optional>
 
 namespace spline {
 
@@ -47,6 +51,45 @@ std::vector<MissingAsset> find_missing_assets(const MapContent& map, const Vfs& 
         missing.push_back(std::move(asset));
     }
     return missing;
+}
+
+std::vector<MapProblem> find_unseen(const MapContent& map, const ShaderIndex& shaders) {
+    enum class Look { drawn, sky, hidden, tool };
+    std::vector<std::optional<Look>> looks(map.shaders.size());
+    const auto look = [&](ShaderId id) {
+        if (looks[id]) return *looks[id];
+        const std::string& name = map.shaders.name(id);
+        const auto* entry = shaders.find("textures/" + name);
+        Look l = Look::drawn;
+        if (is_hidden_surface(name)) l = Look::hidden;
+        else if (ascii_lower(name).starts_with("common/")) l = Look::tool;
+        else if (entry && entry->def.sky) l = Look::sky;
+        else if (entry && entry->def.nodraw) l = Look::tool;
+        looks[id] = l;
+        return l;
+    };
+    std::vector<MapProblem> out;
+    for (std::size_t e = 1; e < map.entities.size(); ++e) {
+        const Entity& entity = map.entities[e];
+        const std::string name = ascii_lower(entity.classname());
+        // The model stands in for the brushes when there is one.
+        if (!(name.starts_with("func_") || name == "script_mover") || name == "func_group" || name == "func_invisible_user" || name == "func_areaportal" || entity.find("model2")) continue;
+        bool drawn = false, sky = false, hidden = false;
+        for (const PrimitivePtr& p : entity.primitives) {
+            const auto add = [&](ShaderId id) {
+                const Look l = look(id);
+                drawn |= l == Look::drawn, sky |= l == Look::sky, hidden |= l == Look::hidden;
+            };
+            if (p->patch()) add(p->patch()->shader);
+            else if (p->brush()) for (const Face& face : p->brush()->faces) add(face.shader);
+            else drawn = true; // unknown, so nothing is said about it
+        }
+        if (drawn || !(sky || hidden)) continue;
+        const std::string* called = entity.find("targetname");
+        const std::string who = called ? *called : "This " + std::string(entity.classname());
+        out.push_back({{Severity::warning, who + (sky ? " has a sky as its texture. In the game nobody can see it." : " has only hidden sides (common/caulk). In the game nobody can see it."), 0, entity.id}, Fix::make_visible});
+    }
+    return out;
 }
 
 } // namespace spline

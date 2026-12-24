@@ -1711,6 +1711,57 @@ TEST_CASE("The real game runs the script of every lesson", "[.][reallessons]") {
     std::printf("%d of %zu\n", good, jobs.size());
 }
 
+TEST_CASE("The practice map is compiled for a look in the game", "[.][practicelook]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    editor.settings.profiles[0].home_path = path_from_utf8(folder) / "home";
+    if (const char* texture = std::getenv("SPLINE_TEXTURE")) editor.use_texture(texture);
+    if (const char* map = std::getenv("SPLINE_MAP")) editor.open(path_from_utf8(map));
+    else REQUIRE(editor.open_practice());
+    REQUIRE(w.app->settle(60));
+    for (int i = 0; i < 100 && !editor.assets; ++i) w.app->settle(1);
+    w.app->settle(5);
+    for (const Problem& p : editor.problems()) std::printf("PROBLEM %s%s\n", p.text.c_str(), p.fix != Fix::none ? " (fix)" : "");
+    if (std::getenv("SPLINE_FIX")) editor.fix_all();
+    REQUIRE(w.app->settle(60));
+    w.app->workbench().views().frame_all();
+    w.app->settle(2);
+    w.keep((std::string(folder) + "/editor.png").c_str());
+    if (const char* save = std::getenv("SPLINE_SAVE")) editor.save(path_from_utf8(save), true);
+    w.app->settle(5);
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    REQUIRE(play.good());
+}
+
+TEST_CASE("Pictures of coloured messages", "[.][tour13]") {
+    Window w(std::getenv("SPLINE_GAME"));
+    const std::string folder = std::getenv("SPLINE_KEEP_PICTURES") ? std::getenv("SPLINE_KEEP_PICTURES") : "out";
+    Editor& editor = w.app->editor();
+    ScriptPanel& panel = w.app->workbench().script();
+    editor.new_map();
+    editor.ready_room();
+    NodeId message = 0;
+    REQUIRE(editor.script.edit("Script", [&](Graph& g) {
+        add_script_text(g, "game_manager\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\twm_announce \"^1Allies ^7have the ^6secret ^4documents^7!\"\n\t\twait 1000\n\t\twm_announce \"No colour here\"\n\t}\n}\n");
+        for (const auto& n : g.nodes) if (n->name == "wm_announce" && !message) message = n->id;
+        return Status{};
+    }));
+    w.app->workbench().show_script();
+    script_settle(w);
+    panel.show_node(message);
+    panel.test_run({});
+    script_settle(w);
+    w.keep((folder + "/colors.png").c_str());
+    editor.select({editor.document().content().entities[1].id});
+    w.app->workbench().actions().run("script.objective");
+    script_settle(w);
+    w.keep((folder + "/objective.png").c_str());
+}
+
 TEST_CASE("Pictures of the easier script window", "[.][tour12]") {
     Window w(std::getenv("SPLINE_GAME"));
     const std::string folder = std::getenv("SPLINE_KEEP_PICTURES") ? std::getenv("SPLINE_KEEP_PICTURES") : "out";

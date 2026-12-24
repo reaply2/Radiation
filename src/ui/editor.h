@@ -185,6 +185,10 @@ public:
     // How a brush calls this texture, shader or picture. Empty when it cannot have it.
     std::string brush_name(const std::string& asset) const;
     void use_texture(const std::string& name); // the one to paint with
+    bool is_sky(const std::string& name) const;
+    bool can_be_seen(const std::string& name) const; // on a block in the game
+    // The chosen texture, or the last one that can be seen when it is a sky or a tool.
+    std::string solid_texture() const;
     void apply_texture(const std::string& name); // to the selected sides or objects
     using FaceChange = std::function<void(Face&, FaceFormat, const std::vector<Vec3>&, TextureSize)>;
     using PatchChange = std::function<void(Patch&, TextureSize)>;
@@ -308,6 +312,7 @@ private:
     std::vector<std::filesystem::path> replaced_copies_; // of an older editor, until ours is written
 
     JobPtr sets_job_, mount_job_, load_job_, save_job_, check_job_;
+    ObjectId told_unseen_ = 0; // the thing that the last warning about invisible things was for
     bool mount_again_ = false, check_due_ = false;
     std::unique_ptr<FolderWatcher> watcher_;
     std::vector<std::filesystem::path> watched_;

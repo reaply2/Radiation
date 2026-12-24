@@ -33,7 +33,7 @@ const MapDocument& practice() {
         const auto things = Catalogue::load(std::filesystem::path(SPLINE_DATA) / "catalogue" / "entities.json");
         REQUIRE(things);
         MapEdit edit(document, "Practice");
-        const auto s = add_practice_map(document, edit, *things, {"stone/wall", "stone/floor", "stone/ceiling"});
+        const auto s = add_practice_map(document, edit, *things, {"stone/wall", "stone/floor", "stone/ceiling"}, "stone/brick");
         if (!s) FAIL(s.error().text());
         edit.commit();
         return true;
