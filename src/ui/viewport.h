@@ -47,6 +47,7 @@ public:
     ImVec2 size() const { return size_; }     // of the 3D view
     DrawOptions options(double seconds) const;
     Image picture(const View& view, DrawOptions options); // without selection, grid and lines. Slow
+    bool pictures_ready() const { return compiled.loaded() && !compiled.loading() && !materials_.busy() && !materials_.waiting(); }
 
 private:
     struct Pane {
@@ -56,6 +57,7 @@ private:
         std::optional<Aabb> frame; // to look at as soon as the size is known
         std::vector<double> drawn; // everything the last picture depended on
     };
+    void place_props(); // when something changed since the last time
     void frame_flat(const Aabb& box);
     void draw_pane(Pane& pane, float width, float height, double seconds, float seconds_passed);
     void fly(float seconds_passed);
@@ -67,7 +69,7 @@ private:
     Materials& materials_;
     Camera camera_;
     std::array<Pane, 4> panes_;
-    std::uint64_t scene_version_ = 0, materials_version_ = 0, overlay_version_ = 0, drawn_selection_ = UINT64_MAX;
+    std::uint64_t scene_version_ = 0, materials_version_ = 0, overlay_version_ = 0, drawn_selection_ = UINT64_MAX, props_scene_ = UINT64_MAX, props_compiled_ = 0;
     Tools tools_;
     bool flying_ = false, orbiting_ = false, flat_used_ = false; // the last click was in a flat view
     double turned_ = 0;       // while the right button is down, in pixels

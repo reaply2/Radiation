@@ -327,7 +327,7 @@ bool App::settle(double seconds) {
         update_tools();
         draw_frame(static_cast<double>(SDL_GetTicksNS()) * 1e-9, 0.016f);
         workbench_->play().update();
-        const bool busy = editor_->busy() || workbench_->play().busy() || materials_->busy() || workbench_->browser().searching() || workbench_->browser().thumbnails().busy();
+        const bool busy = editor_->busy() || workbench_->play().busy() || workbench_->release().busy() || materials_->busy() || workbench_->browser().searching() || workbench_->browser().thumbnails().busy();
         quiet = busy ? 0 : quiet + 1;
         if (quiet > 5) return true;
         if (busy) SDL_Delay(5);

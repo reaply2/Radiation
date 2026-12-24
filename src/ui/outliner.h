@@ -13,6 +13,7 @@ public:
 private:
     void draw_objects();
     void draw_layers();
+    void draw_groups();
     void draw_sets();
 
     Editor& editor_;

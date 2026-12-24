@@ -903,6 +903,92 @@ TEST_CASE("A tour of spawn arrows and pictures from the pak files", "[.][tour8]"
     keep("wall");
 }
 
+TEST_CASE("A tour of the game view, the pictures, groups and the sky", "[.][tour9]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Workbench& bench = w.app->workbench();
+    const std::filesystem::path place = path_from_utf8(folder) / "tour9";
+    editor.settings.profiles[0].home_path = place / "home";
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    const auto keep = [&](const char* name) {
+        w.app->settle(60);
+        w.keep((std::string(folder) + "/tour9_" + name + ".png").c_str());
+    };
+    // A sky instead of the ceiling.
+    REQUIRE(editor.edit("Sky", [&](MapEdit& e) -> Status {
+        for (const Entity& entity : std::vector<Entity>(editor.document().content().entities)) {
+            for (const PrimitivePtr& p : entity.primitives) {
+                if (!p->brush()) continue;
+                const Aabb box = editor.scene().objects()[*editor.scene().find(p->id)].bounds;
+                if (box.min.z < 100) continue;
+                for (std::uint32_t f = 0; f < p->brush()->faces.size(); ++f) {
+                    if (auto s = e.set_face_shader(p->id, f, "skies/sd_batterysky"); !s) return s;
+                }
+            }
+        }
+        return {};
+    }));
+    std::filesystem::create_directories(place);
+    editor.save(place / "tour9.map", true);
+    REQUIRE(w.app->settle(60));
+    Camera& camera = bench.views().camera();
+    bench.views().frame_all();
+    camera.position = {-150, -150, 90};
+    camera.yaw = 40, camera.pitch = 5;
+    bench.sky().shown = true;
+    keep("sky_window");
+    REQUIRE(bench.sky().skies().size() == 1);
+    bench.release().make_loading_picture();
+    REQUIRE(w.app->settle(200));
+    for (const std::string& line : bench.play().log()) if (line.find("Couldn't") != std::string::npos) std::printf("%s\n", line.c_str());
+    editor.settings.view_mode = "game";
+    keep("game");
+    SkyLight light = read_sky("skies/sd_batterysky", editor.assets->shaders.find("textures/skies/sd_batterysky")->def.text).light;
+    std::printf("sun %d %g at %g %g, sky %g, glow %g\n", light.sun, light.sun_amount, light.direction, light.height, light.sky, light.glow);
+    light.sun = true, light.sun_color = {1, 0.45, 0.2}, light.sun_amount = 200, light.direction = 210, light.height = 35, light.sky = 40, light.glow = 0, light.own_color = true, light.sky_color = {0.3, 0.4, 1};
+    REQUIRE(editor.edit("Sun", [&](MapEdit& e) { return set_sky_light(e, light); }));
+    bench.release().make_loading_picture();
+    REQUIRE(w.app->settle(200));
+    const auto photo = [&](const char* from, const char* to) {
+        const auto data = read_file(place / "home/etmain/levelshots" / from, 1 << 26);
+        REQUIRE(data);
+        const auto image = decode_image(*data);
+        REQUIRE(image);
+        static_cast<void>(save_file(path_from_utf8(std::string(folder) + "/tour9_" + to + ".png"), encode_png(*image), {.backups = 0}));
+    };
+    photo("tour9.tga", "loading");
+    keep("evening");
+    bench.release().make_command_map();
+    REQUIRE(w.app->settle(200));
+    photo("tour9_cc.tga", "map");
+    CHECK(bench.play().good());
+    bench.sky().shown = false;
+    editor.settings.view_mode = "textured";
+    std::vector<ObjectId> some;
+    for (std::size_t i = 1; i < editor.document().content().entities.size() && some.size() < 3; ++i) some.push_back(editor.document().content().entities[i].id);
+    editor.select(some);
+    editor.group();
+    CHECK(find_groups(editor.document().content()).size() == 1);
+    keep("group");
+    if (const char* map = std::getenv("SPLINE_MAP")) {
+        std::filesystem::copy_file(path_from_utf8(map), place / "real.map", std::filesystem::copy_options::overwrite_existing);
+        editor.open(place / "real.map");
+        REQUIRE(w.app->settle(60));
+        bench.views().frame_all();
+        bench.release().make_loading_picture();
+        const bool ready = w.app->settle(60);
+        std::printf("ready %d, %s, %s, view %d\n", ready, bench.play().verdict().c_str(), bench.views().compiled.text().c_str(), bench.views().pictures_ready());
+        REQUIRE(ready);
+        photo("real.tga", "real");
+        editor.settings.view_mode = "game";
+        keep("real_view");
+    }
+}
+
 TEST_CASE("The real game loads a room from the editor", "[.][realgame]") {
     const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
     if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");

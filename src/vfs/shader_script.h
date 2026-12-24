@@ -27,6 +27,7 @@ struct ShaderStage {
     bool alpha_below = false; // the other way round
     bool clamp = false;
     bool environment = false;
+    bool vertex_light = false; // coloured by the light in the corners
     TexMotion motion;
 };
 
@@ -37,6 +38,7 @@ struct ShaderDef {
     bool two_sided = false;
     bool nodraw = false, sky = false, fog = false;
     std::string sky_box; // the six pictures are this name with _rt, _lf, _bk, _ft, _up and _dn
+    double cloud_height = 512;
     std::array<double, 3> fog_color{0.5, 0.5, 0.5};
     std::vector<ShaderStage> stages;
     std::uint32_t line = 0;
@@ -44,6 +46,8 @@ struct ShaderDef {
 
     // The stage that shows best what the surface looks like, or null.
     const ShaderStage* main_stage() const;
+    // The game draws it as bright as its picture, whatever light there is.
+    bool self_lit() const;
     // How the whole surface mixes with what is behind it. The first stage decides.
     BlendMode blend() const { return stages.empty() ? BlendMode::none : stages.front().blend; }
 };

@@ -139,11 +139,11 @@ Result<MapContent> make_prefab(const MapContent& map, std::span<const ObjectId> 
     }
     std::vector<Entity> kept;
     for (Entity& e : out.entities) {
-        if (!kept.empty() && e.find("_prefab_world")) {
+        if (!kept.empty() && (e.find("_prefab_world") || e.find("_group_world"))) {
             kept[0].primitives.insert(kept[0].primitives.end(), e.primitives.begin(), e.primitives.end());
             continue;
         }
-        std::erase_if(e.keys, [](const KeyValue& kv) { return kv.key.starts_with("_prefab"); });
+        std::erase_if(e.keys, [](const KeyValue& kv) { return kv.key.starts_with("_prefab") || kv.key.starts_with("_group"); });
         for (KeyValue& kv : e.keys) {
             if (kv.key != "targetname" && !is_link_key(kv.key)) continue;
             if (const auto it = names.find(kv.value); it != names.end()) kv.value = it->second;
@@ -220,11 +220,13 @@ Result<int> update_prefabs(MapEdit& edit, const PrefabFile& prefab) {
         // Something outside, such as the script, may use the names of this copy.
         std::unordered_map<std::string, std::string> names;
         int layer = 0;
+        std::string group;
         for (const ObjectId id : copy.parts) {
             const Entity& e = edit.document().content().entities[edit.document().locate(id).entity];
             const std::string *now = e.find("targetname"), *file = e.find("_prefab_name");
             if (now && file) names[*file] = *now;
             layer = e.layer;
+            if (const std::string* its = e.find("_group")) group = *its;
         }
         if (auto s = edit.remove(copy.parts); !s) return s.error();
         PrefabFile own = prefab;
@@ -246,6 +248,10 @@ Result<int> update_prefabs(MapEdit& edit, const PrefabFile& prefab) {
             if (const auto it = back.find(*seen); it != back.end()) {
                 if (auto s = edit.set_key(id, "_prefab_name", it->second); !s) return s.error();
             }
+        }
+        for (const ObjectId id : *parts) {
+            if (group.empty()) break;
+            if (auto s = edit.set_key(id, "_group", group); !s) return s.error();
         }
         if (layer != 0) {
             if (auto s = edit.set_layer(*parts, layer); !s) return s.error();

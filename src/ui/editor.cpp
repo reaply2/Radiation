@@ -551,8 +551,10 @@ bool Editor::selected(ObjectId object) const {
 }
 
 void Editor::toggle(ObjectId object) {
-    if (const auto it = std::find(selection_.begin(), selection_.end(), object); it != selection_.end()) selection_.erase(it);
-    else selection_.push_back(object);
+    const std::vector<ObjectId> all = with_parts(document_->content(), object);
+    const bool had = selected(object);
+    std::erase_if(selection_, [&](ObjectId id) { return std::find(all.begin(), all.end(), id) != all.end(); });
+    if (!had) selection_.insert(selection_.end(), all.begin(), all.end());
     faces_.clear();
     ++selection_version;
 }

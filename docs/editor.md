@@ -54,10 +54,23 @@ The finished map goes to `etmain/maps` in the home folder of your game, such as 
 
 Choose **Compiled light** in the list of view modes, or press 6. The 3D view then shows the light that the compiler made, without textures. It is that of the last compile, so later changes are missing.
 
+Choose **As in the game**, or press 7, for the textures with that light. Markers, tool surfaces and everything else that only the editor has are gone, and the sky is there. Both pictures of the Release window look like this. Fog, flares and shaders with several layers are not shown as in the game.
+
 - **Play > Show portals** draws the openings between the parts into which the compiler cut the map. Those of the part where the camera is are brighter. Many small ones slow everything down. Then make small things detail.
 - **Play > Only what the game draws from here** leaves out what the game would. The line at the top says how much that is.
 
 The light is only in the picture when the compiler puts it into the map, as the three presets do. With `-external` or a larger `-lightmapsize` in your own preset the view shows the colours of the corners instead.
+
+### The light of the sky
+
+Many skies shine: they have a sun with shadows, and light from all sides. **Sky** in **Tools**, or **Change > Sky and sun...**, shows this for each sky in the map.
+
+- **Sun:** brightness, colour, direction, height and how soft the shadows are. **Put the sun where I look** takes the direction of the 3D view.
+- **Light from the whole sky** makes shadows less dark. **Glow** is an older way, which many skies of the game use.
+- **Compile and look** shows the result in the view **As in the game**.
+- **Back to how the texture is** removes your changes.
+
+The sky of the game stays as it is. The numbers are saved in your map, and compiling makes a copy of the sky for it, which also goes into a release. Other editors keep the numbers but do not use them.
 
 ### The compiler
 
@@ -105,6 +118,17 @@ The first spawn point brings two more things that the game needs: a spawn area f
 3. For a path or rocks, click another texture in **Assets**, choose **Paint**, and draw. **Erase paint** brings the first one back.
 
 One stroke is one step of undo. Each piece of the ground (8 by 8 cells) can have one second texture. In the editor the border between the two looks grainy, in the game it is smooth. The paint is kept as a comment in the `.map` file, so it is lost when NetRadiant saves the map. The hills stay.
+
+### Groups
+
+A group is anything that you want to select and move together: brushes, doors, lights, models, spawn points.
+
+- Select the parts, with Ctrl+click or a box, and press **Group** above the map, or Ctrl+G. A door in a group is still a door.
+- One click selects all of it. A second click selects one part.
+- **Ungroup**, or Ctrl+Shift+G, takes it apart. Everything stays where it is.
+- **Outliner > Groups** lists all groups. There you can rename them, look at them and take them apart.
+
+A copy of a group is a group of its own. Groups are saved in the map in keys that the game ignores.
 
 ### Prefabs
 
@@ -191,7 +215,7 @@ All are saved with the map. Play uses a copy of Omni-bot in the folder of the ed
 **File > Make a release...** puts everything that players need into one pk3 file.
 
 1. Write the names and texts that players see, the game modes, and the time limit.
-2. Take the picture for the loading screen from where the camera is, and the command map from above.
+2. Take the picture for the loading screen from where the camera is, and the command map from above. Both show the compiled map with its light, so the editor compiles it first when something changed.
 3. Press **Compile and make the pk3**. Choose the preset Final first.
 
 The file goes into the folder `release` beside your map. The window lists what is in it. It also says what the map asks for but nobody has, and what comes from other people's archives. Files of the game itself are left out. Play it once with a game that has only this file before you give it away.
@@ -235,7 +259,7 @@ The bar at the bottom always shows what the mouse can do at that place.
 | Ctrl+A, Ctrl+I | Select all, Invert selection |
 | Ctrl+G, Ctrl+Shift+G | Group, Ungroup |
 | Ctrl+H, Ctrl+Shift+H, Shift+H | Hide, Hide everything else, Show everything |
-| 1 to 6 | Textured, Lit preview, Wireframe, Flat colours, Overdraw, Compiled light |
+| 1 to 7 | Textured, Lit preview, Wireframe, Flat colours, Overdraw, Compiled light, As in the game |
 | V | One view or four |
 | G, [ and ] | Grid on or off, smaller, larger |
 | T, I | Show or hide tool surfaces such as caulk and clip, look into rooms |

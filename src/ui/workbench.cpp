@@ -25,8 +25,14 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_) {
     release_.compile = [this] { start_play(Play::Mode::compile); };
+    sky_.compile = [this] { start_play(Play::Mode::compile); };
+    sky_.find_skies = [this] {
+        show_assets_ = true;
+        browser_.set_folder("textures/skies");
+        ImGui::SetWindowFocus("Assets");
+    };
     add_actions();
     if (editor_.settings.key_preset == "NetRadiant") actions_.use_preset(netradiant_keys());
     // The layout of an older version has no place for the tools.
@@ -114,8 +120,8 @@ void Workbench::add_actions() {
     change("edit.hollow", "Hollow", "Turns a solid brush into a room with walls.", 0, [this] { editor_.hollow(); }, brushes);
     change("edit.carve", "Cut out", "Removes the shape of the selected brushes from everything that they touch.", 0, [this] { editor_.carve(); }, brushes);
     change("edit.join", "Join", "Makes one brush of several, if the result has no dents.", 0, [this] { editor_.join(); }, brushes);
-    change("edit.group", "Group", "One click then selects all of it.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
-    change("edit.ungroup", "Ungroup", "", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G, [this] { editor_.ungroup(); }, some);
+    change("edit.group", "Group", "Ties everything that is selected together. One click then selects all of it, and a second click one part.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
+    change("edit.ungroup", "Ungroup", "Takes the group apart. Everything in it stays where it is.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G, [this] { editor_.ungroup(); }, some);
     change("edit.detail", "Make detail", "For small things that do not close a room.", 0, [this] { editor_.set_detail(true); }, brushes);
     change("edit.structural", "Make structural", "For the walls that close the map.", 0, [this] { editor_.set_detail(false); }, brushes);
     change("edit.connect", "Connect", "The first of two selected entities will trigger the second.", ImGuiMod_Ctrl | ImGuiKey_K, [this] { editor_.connect_selection(); }, some);
@@ -156,7 +162,8 @@ void Workbench::add_actions() {
 
     const std::pair<DrawMode, const char*> modes[] = {{DrawMode::textured, "As the game shows the surfaces, with an even light."}, {DrawMode::lit, "Textures with the light of the 32 nearest light entities. Compiled lighting will differ."},
                                                       {DrawMode::wireframe, "Edges only."}, {DrawMode::flat, "One colour for each texture."}, {DrawMode::overdraw, "Brighter where more surfaces lie behind each other."},
-                                                      {DrawMode::lightmap, "The real light of the compiled map, without textures. Changes show after the next compile."}};
+                                                      {DrawMode::lightmap, "The real light of the compiled map, without textures. Changes show after the next compile."},
+                                                      {DrawMode::game, "Textures with the light of the compiled map, and only what a player sees. Changes show after the next compile."}};
     const auto prefab = [this] { return editor_.selected_prefab().has_value(); };
     change("prefab.make", "Make prefab...", "Keeps the selection in a file, to place it many times. When you change one copy, you can update all.", 0, [this] { ask_prefab_ = true; }, some);
     change("prefab.update", "Update prefab", "The file and all other copies become like the selected one.", 0, [this] { editor_.update_prefab(); }, prefab);
@@ -171,6 +178,7 @@ void Workbench::add_actions() {
     };
     editor_.on_prefabs = [this] { browser_.assets_changed(); };
     editor_.on_prefab_saved = [this](const std::string& name) { prefab_picture_ = name; }; // pictures can only be made while a frame is drawn
+    actions_.add({"window.sky", "Sky and sun...", "The light that comes from the sky: how bright, which colour, and where the sun stands.", 0, 0, [this] { sky_.shown = !sky_.shown; }, {}, [this] { return sky_.shown; }});
     actions_.add({"file.release", "Release...", "One pk3 for players: texts, pictures, and only the files that the map needs.", 0, 0, [this] { release_.open(); }, {}, {}});
     ImGuiKey key = ImGuiKey_1;
     for (const auto& [mode, help] : modes) {
@@ -272,11 +280,11 @@ void Workbench::draw_menus() {
     }
     if (ImGui::BeginMenu("Change")) {
         items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "",
-               "edit.apply_texture", "edit.fit", "", "prefab.make", "prefab.update", "prefab.unlink", "prefab.refresh"});
+               "edit.apply_texture", "edit.fit", "", "prefab.make", "prefab.update", "prefab.unlink", "prefab.refresh", "", "window.sky"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
-        items({"view.textured", "view.lit", "view.lightmap", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.inside", "view.edges", "view.tools", "view.entities", "view.animate", "",
+        items({"view.textured", "view.lit", "view.lightmap", "view.game", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.inside", "view.edges", "view.tools", "view.entities", "view.animate", "",
                "view.frame", "view.frame_all"});
         ImGui::EndMenu();
     }
@@ -312,7 +320,7 @@ void Workbench::draw_toolbar() {
     ImGui::SetNextItemWidth(unit * 9);
     const DrawMode mode = draw_mode_from(editor_.settings.view_mode);
     if (ImGui::BeginCombo("##mode", to_string(mode))) {
-        for (const DrawMode m : {DrawMode::textured, DrawMode::lit, DrawMode::lightmap, DrawMode::wireframe, DrawMode::flat, DrawMode::overdraw}) {
+        for (const DrawMode m : {DrawMode::textured, DrawMode::lit, DrawMode::lightmap, DrawMode::game, DrawMode::wireframe, DrawMode::flat, DrawMode::overdraw}) {
             if (ImGui::Selectable(to_string(m), m == mode)) actions_.run(std::string("view.") + draw_mode_id(m));
             tooltip(actions_.find(std::string("view.") + draw_mode_id(m))->help.c_str());
         }
@@ -432,6 +440,7 @@ void Workbench::draw_tools() {
     place("place.sound", "Sound", "1 4 3 4 6 1 6 9 3 6 1 6 1 4,7 3 8 5 7 7,8 2 9 5 8 8", "target_speaker");
     tool(Tool::path, "Path");
     tool(Tool::bots, "Waypoints");
+    button("window.sky", "Sky", "5 3 7 5 5 7 3 5 5 3,5 0 5 2,5 8 5 10,0 5 2 5,8 5 10 5,2 2 3 3,7 7 8 8,8 2 7 3,3 7 2 8", sky_.shown);
     if (ImGui::Button("Objective...", {room, 0})) actions_.run("script.objective");
     tooltip("Blow up a wall, steal documents, build a bridge, capture a flag and more. The script comes with it.");
     if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
@@ -1156,6 +1165,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
     if (!prefab_picture_.empty()) picture_of_prefab(std::exchange(prefab_picture_, {}));
     release_.update();
     release_.draw();
+    sky_.draw();
     setup_.draw();
     guide_.draw();
     if (std::exchange(look_changed_, false)) {

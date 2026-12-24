@@ -2,6 +2,19 @@
 // The GLSL programs of the map renderer.
 namespace spline::glsl {
 
+// The faces of tr_sky.c, MakeSkyVec.
+#define SPLINE_GLSL_SKY R"(
+vec3 sky(vec3 d) {
+    vec3 a = abs(d);
+    vec3 at;
+    if (a.x >= a.y && a.x >= a.z) at = d.x > 0 ? vec3(-d.y, d.z, 0) / a.x : vec3(d.y, d.z, 0) / a.x;
+    else if (a.y >= a.z) at = d.y > 0 ? vec3(d.x, d.z, 0) / a.y : vec3(-d.x, d.z, 0) / a.y;
+    else at = d.z > 0 ? vec3(-d.y, -d.x, 0) / a.z : vec3(-d.y, d.x, 0) / a.z;
+    float face = a.x >= a.y && a.x >= a.z ? (d.x > 0 ? 0 : 1) : a.y >= a.z ? (d.y > 0 ? 2 : 3) : (d.z > 0 ? 4 : 5);
+    return texture(sky_box, vec3(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5, face)).rgb;
+}
+)"
+
 inline constexpr const char* surface_vertex = R"(#version 450 core
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec4 normal; // w is 1 when uv counts pixels
@@ -59,18 +72,7 @@ uniform vec3 eye;
 uniform float sky_time;
 uniform float brightness;
 out vec4 result;
-
-vec3 sky(vec3 d) {
-    // The faces of tr_sky.c, MakeSkyVec.
-    vec3 a = abs(d);
-    vec3 at;
-    if (a.x >= a.y && a.x >= a.z) at = d.x > 0 ? vec3(-d.y, d.z, 0) / a.x : vec3(d.y, d.z, 0) / a.x;
-    else if (a.y >= a.z) at = d.y > 0 ? vec3(d.x, d.z, 0) / a.y : vec3(-d.x, d.z, 0) / a.y;
-    else at = d.z > 0 ? vec3(-d.y, -d.x, 0) / a.z : vec3(-d.y, d.x, 0) / a.z;
-    float face = a.x >= a.y && a.x >= a.z ? (d.x > 0 ? 0 : 1) : a.y >= a.z ? (d.y > 0 ? 2 : 3) : (d.z > 0 ? 4 : 5);
-    return texture(sky_box, vec3(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5, face)).rgb;
-}
-
+)" SPLINE_GLSL_SKY R"(
 void main() {
     if (cover < 0.999) {
         // A fine pattern instead of real mixing, so that no order is needed.
@@ -149,6 +151,75 @@ void main() {
     // As bright as in the game, see R_ColorShiftLightingBytes in tr_bsp.c.
     c *= 4;
     result = vec4(c / max(max(c.r, max(c.g, c.b)), 1), 1);
+})";
+
+// The compiled map as the game shows it: textures with the light of the compiler.
+inline constexpr const char* game_vertex = R"(#version 450 core
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 light;
+layout(location = 2) in vec4 color;
+layout(location = 3) in vec2 uv;
+uniform mat4 to_clip;
+uniform vec4 motion; // scale, shift
+uniform float turn;
+out vec3 world;
+out vec3 place;
+out vec4 tint;
+out vec2 st;
+void main() {
+    world = position;
+    place = light;
+    tint = color;
+    st = uv;
+    if (turn != 0) {
+        vec2 d = st - 0.5;
+        st = vec2(d.x * cos(turn) - d.y * sin(turn), d.x * sin(turn) + d.y * cos(turn)) + 0.5;
+    }
+    st = st * motion.xy + motion.zw;
+    gl_Position = to_clip * vec4(position, 1);
+})";
+
+inline constexpr const char* game_fragment = R"(#version 450 core
+in vec3 world;
+in vec3 place;
+in vec4 tint;
+in vec2 st;
+layout(binding = 0) uniform sampler2D picture;
+layout(binding = 1) uniform sampler2DArray sky_box;
+layout(binding = 2) uniform sampler2DArray lights;
+uniform int kind; // 0 picture, 1 sky clouds, 2 sky box, 5 as bright as its picture
+uniform int over; // the alpha of the corners counts
+uniform float opacity;
+uniform vec2 alpha_test;
+uniform vec3 eye;
+uniform float clouds; // their height
+uniform vec4 motion;
+out vec4 result;
+)" SPLINE_GLSL_SKY R"(
+void main() {
+    vec3 d = world - eye;
+    if (kind == 2) {
+        result = vec4(sky(d), 1);
+        return;
+    }
+    if (kind == 1) {
+        // The clouds are a shell around a planet, R_InitSkyTexCoords in tr_sky.c.
+        d = normalize(d);
+        const float radius = 4096;
+        float p = -d.z * radius + sqrt(d.z * d.z * radius * radius + 2 * radius * clouds + clouds * clouds);
+        vec3 v = normalize(d * p + vec3(0, 0, radius));
+        result = vec4(texture(picture, acos(clamp(v.xy, -1, 1)) * motion.xy + motion.zw).rgb, 1);
+        return;
+    }
+    vec4 c = texture(picture, st);
+    c.a *= opacity;
+    if (alpha_test.y != 0 && (c.a - alpha_test.x) * alpha_test.y <= 0) discard;
+    if (over == 1) c.a = tint.a;
+    if (kind == 0) {
+        vec3 l = (place.z < 0 ? tint.rgb : texture(lights, place).rgb) * 4;
+        c.rgb *= l / max(max(l.r, max(l.g, l.b)), 1);
+    }
+    result = c;
 })";
 
 // Thin lines, one pixel wide, for the wireframe and the edges of everything.

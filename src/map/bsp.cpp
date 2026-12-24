@@ -13,7 +13,7 @@ namespace spline {
 namespace {
 
 // Numbers of the lumps in qfiles.h.
-enum Lump { entities = 0, shaders = 1, planes = 2, nodes = 3, leafs = 4, leaf_surfaces = 5, models = 7, draw_verts = 10, draw_indexes = 11, surfaces = 13, lightmaps = 14, visibility = 16 };
+enum Lump { entities = 0, shaders = 1, planes = 2, nodes = 3, leafs = 4, leaf_surfaces = 5, models = 7, draw_verts = 10, draw_indexes = 11, surfaces = 13, lightmaps = 14, light_grid = 15, visibility = 16 };
 constexpr std::size_t max_vertices = 8'000'000, max_indices = 24'000'000;
 
 class Reader {
@@ -39,6 +39,7 @@ BspVertex blend(const BspVertex& a, const BspVertex& b, const BspVertex& c, floa
     const float u = (1 - t) * (1 - t), v = 2 * t * (1 - t), w = t * t;
     BspVertex out{};
     for (int i = 0; i < 3; ++i) out.position[i] = a.position[i] * u + b.position[i] * v + c.position[i] * w, out.light[i] = a.light[i] * u + b.light[i] * v + c.light[i] * w;
+    for (int i = 0; i < 2; ++i) out.st[i] = a.st[i] * u + b.st[i] * v + c.st[i] * w;
     out.light[2] = a.light[2];
     for (unsigned s = 0; s < 32; s += 8) out.color |= static_cast<std::uint32_t>(static_cast<float>(a.color >> s & 255) * u + static_cast<float>(b.color >> s & 255) * v + static_cast<float>(c.color >> s & 255) * w) << s;
     return out;
@@ -63,10 +64,20 @@ Result<BspMap> parse_bsp(std::string_view data) {
         }
         return {static_cast<std::size_t>(from), static_cast<std::size_t>(size) / record, record};
     };
-    const Part shader = lump(shaders, 72), plane = lump(planes, 16), node = lump(nodes, 36), leaf = lump(leafs, 48), leaf_surface = lump(leaf_surfaces, 4), model = lump(models, 40), vertex = lump(draw_verts, 44), index = lump(draw_indexes, 4), surface = lump(surfaces, 104), light = lump(lightmaps, 128 * 128 * 3), text = lump(entities, 1), vis = lump(visibility, 1);
+    const Part shader = lump(shaders, 72), plane = lump(planes, 16), node = lump(nodes, 36), leaf = lump(leafs, 48), leaf_surface = lump(leaf_surfaces, 4), model = lump(models, 40), vertex = lump(draw_verts, 44), index = lump(draw_indexes, 4), surface = lump(surfaces, 104), light = lump(lightmaps, 128 * 128 * 3), text = lump(entities, 1), vis = lump(visibility, 1), grid = lump(light_grid, 1);
     if (!ok) return broken("a part lies outside the file.");
 
     BspMap out;
+    const auto read_three = [](const std::string& from, float (&to)[3]) {
+        const char *at = from.data(), *const end = at + from.size();
+        for (float& v : to) {
+            while (at < end && *at == ' ') ++at;
+            float n = 0;
+            const auto read = std::from_chars(at, end, n);
+            if (read.ec == std::errc() && n >= 8 && n < 65536) v = n;
+            at = read.ptr;
+        }
+    };
     // Doors are kept around their own origin.
     std::map<std::size_t, Vec3> moved;
     {
@@ -84,6 +95,7 @@ Result<BspMap> parse_bsp(std::string_view data) {
             else {
                 has_key = false;
                 const std::string value(t.text);
+                if (key == "gridsize" && out.shaders.empty()) read_three(value, out.grid_size);
                 if (key == "model" && value.size() > 1 && value[0] == '*') std::from_chars(value.data() + 1, value.data() + value.size(), number);
                 if (key == "origin") {
                     const char* at = value.data();
@@ -107,6 +119,10 @@ Result<BspMap> parse_bsp(std::string_view data) {
             if (it != moved.end()) shift[static_cast<std::size_t>(s)] = it->second;
         }
     }
+    for (std::size_t i = 0; i < shader.count; ++i) {
+        const std::string_view name = data.substr(shader.at(i), 64);
+        out.shaders.emplace_back(name.substr(0, name.find('\0')));
+    }
     out.light_count = static_cast<int>(std::min<std::size_t>(light.count, 2048));
     out.lights.resize(static_cast<std::size_t>(out.light_count) * light.record);
     if (!out.lights.empty()) std::memcpy(out.lights.data(), data.data() + light.from, out.lights.size());
@@ -118,7 +134,9 @@ Result<BspMap> parse_bsp(std::string_view data) {
         made.first = static_cast<std::uint32_t>(out.indices.size());
         if (shader_number < 0 || shader_number >= static_cast<std::int64_t>(shader.count)) continue;
         constexpr std::int32_t sky = 0x4, no_draw = 0x80; // surfaceflags.h
-        if (in.number(shader.at(static_cast<std::size_t>(shader_number)) + 64) & (sky | no_draw)) continue;
+        const std::int32_t kind = in.number(shader.at(static_cast<std::size_t>(shader_number)) + 64);
+        made.sky = (kind & sky) != 0, made.shader = static_cast<std::uint32_t>(shader_number);
+        if ((kind & no_draw) && !made.sky) continue;
         if (first_vertex < 0 || vertices <= 0 || first_vertex + vertices > static_cast<std::int64_t>(vertex.count)) continue;
         const auto read = [&](std::int64_t i) {
             const std::size_t v = vertex.at(static_cast<std::size_t>(first_vertex + i));
@@ -128,6 +146,7 @@ Result<BspMap> parse_bsp(std::string_view data) {
             b.light[0] = in.real(v + 20), b.light[1] = in.real(v + 24);
             b.light[2] = lightmap >= 0 && lightmap < out.light_count ? static_cast<float>(lightmap) : -1.0f;
             b.color = in.bits(v + 40);
+            b.st[0] = in.real(v + 12), b.st[1] = in.real(v + 16);
             return b;
         };
         const std::size_t base = out.vertices.size();
@@ -183,6 +202,19 @@ Result<BspMap> parse_bsp(std::string_view data) {
         const bool fits = first >= 0 && count >= 0 && first + count <= static_cast<std::int64_t>(out.leaf_surfaces.size());
         out.leaves.push_back({in.number(leaf.at(i)), fits ? static_cast<std::uint32_t>(first) : 0, fits ? static_cast<std::uint32_t>(count) : 0});
     }
+    if (model.count > 0 && grid.count > 0) {
+        std::size_t points = 1;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float low = in.real(model.at(0) + k * 4), high = in.real(model.at(0) + 12 + k * 4), size = out.grid_size[k];
+            out.grid_origin[k] = size * std::ceil(low / size);
+            out.grid_count[k] = static_cast<int>((size * std::floor(high / size) - out.grid_origin[k]) / size) + 1;
+            points = out.grid_count[k] > 0 && points < 100'000'000 ? points * static_cast<std::size_t>(out.grid_count[k]) : 0;
+        }
+        if (points > 0 && points * 8 == grid.count) {
+            out.grid.resize(grid.count);
+            std::memcpy(out.grid.data(), data.data() + grid.from, grid.count);
+        }
+    }
     // R_LoadVisibility in tr_bsp.c: two numbers, then a row of bits for each cluster.
     if (vis.count > 8) {
         const std::int64_t clusters = in.number(vis.from), bytes = in.number(vis.from + 4);
@@ -212,19 +244,47 @@ bool BspMap::sees(int from, int to) const {
     return vis[static_cast<std::size_t>(from) * static_cast<std::size_t>(cluster_bytes) + static_cast<std::size_t>(to / 8)] >> (to % 8) & 1;
 }
 
+// R_SetupEntityLightingGrid in tr_light.c, without the direction.
+float BspMap::light_at(Vec3 place) const {
+    if (grid.empty()) return 0.7f;
+    std::size_t at[3];
+    double part[3];
+    for (int k = 0; k < 3; ++k) {
+        const double v = std::clamp((place[k] - static_cast<double>(grid_origin[k])) / static_cast<double>(grid_size[k]), 0.0, static_cast<double>(grid_count[k] - 1));
+        at[k] = static_cast<std::size_t>(v);
+        part[k] = v - static_cast<double>(at[k]);
+    }
+    double sum = 0, total = 0;
+    for (std::size_t corner = 0; corner < 8; ++corner) {
+        double factor = 1;
+        std::size_t to[3];
+        for (std::size_t k = 0; k < 3; ++k) {
+            const bool next = (corner >> k & 1) != 0;
+            factor *= next ? part[k] : 1 - part[k];
+            to[k] = std::min(at[k] + (next ? 1u : 0u), static_cast<std::size_t>(grid_count[k] - 1));
+        }
+        const std::uint8_t* light = grid.data() + ((to[2] * static_cast<std::size_t>(grid_count[1]) + to[1]) * static_cast<std::size_t>(grid_count[0]) + to[0]) * 8;
+        const double ambient = light[0] + light[1] + light[2], directed = light[3] + light[4] + light[5];
+        if (ambient <= 0) continue; // in a wall
+        sum += factor * (std::min(ambient * 4 / 765, 1.0) + std::min(directed * 4 / 765, 1.0) * 0.5);
+        total += factor;
+    }
+    return total > 0.01 ? static_cast<float>(std::min(sum / total, 1.0)) : 0.3f;
+}
+
 std::vector<std::uint32_t> BspMap::visible_indices(int cluster) const {
-    if (cluster < 0 || clusters == 0) return indices;
+    const bool all = cluster < 0 || clusters == 0;
     std::vector<bool> shown(surfaces.size());
-    for (std::size_t s = 0; s < surfaces.size(); ++s) shown[s] = surfaces[s].moves;
+    for (std::size_t s = 0; s < surfaces.size(); ++s) shown[s] = all || surfaces[s].moves;
     for (const Leaf& leaf : leaves) {
-        if (leaf.cluster < 0 || !sees(cluster, leaf.cluster)) continue;
+        if (all || leaf.cluster < 0 || !sees(cluster, leaf.cluster)) continue;
         for (std::uint32_t i = leaf.first; i < leaf.first + leaf.count; ++i) {
             if (leaf_surfaces[i] < shown.size()) shown[leaf_surfaces[i]] = true;
         }
     }
     std::vector<std::uint32_t> out;
     for (std::size_t s = 0; s < surfaces.size(); ++s) {
-        if (shown[s]) out.insert(out.end(), indices.begin() + surfaces[s].first, indices.begin() + surfaces[s].first + surfaces[s].count);
+        if (shown[s] && !surfaces[s].sky) out.insert(out.end(), indices.begin() + surfaces[s].first, indices.begin() + surfaces[s].first + surfaces[s].count);
     }
     return out;
 }

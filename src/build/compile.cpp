@@ -7,6 +7,7 @@
 #include "core/platform.h"
 #include "core/profile.h"
 #include "map/io.h"
+#include "map/sky.h"
 
 #include <nlohmann/json.hpp>
 
@@ -245,7 +246,8 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
         if (const Brush* b = p->brush()) return std::any_of(b->faces.begin(), b->faces.end(), [&](const Face& f) { return uses_pak(f.shader); });
         return p->patch() && (uses_pak(p->patch()->shader) || blend_of(*p->patch()));
     };
-    const bool any = std::any_of(r.map.entities.begin(), r.map.entities.end(), [&](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), needs); });
+    const bool skies = !sky_lights(r.map).empty();
+    const bool any = skies || std::any_of(r.map.entities.begin(), r.map.entities.end(), [&](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), needs); });
     std::optional<ShaderIndex> own;
     if (any && (!vfs || !shaders)) {
         if (auto mounted = Vfs::mount(r.profile)) {
@@ -255,6 +257,7 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
         }
     }
     BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
+    if (skies) files.shader += prepare_skies(r.map, shaders, files.notes);
     const fs::path game = r.work_folder / "etmain", script = game / "scripts" / ("spline_" + r.name + ".shader");
     // The compiler reads only the shader files that some shaderlist.txt names, or
     // all when there is none (LoadShaderInfo in shaders.cpp). Ours adds to the

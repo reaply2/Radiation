@@ -113,6 +113,8 @@ bool read_stage(Words& words, ShaderStage& stage) {
                 else if (iequals(value, "LT128")) stage.alpha_above = 0.5, stage.alpha_below = true;
                 else if (iequals(value, "GE128")) stage.alpha_above = 0.5;
             }
+        } else if (iequals(word, "rgbgen")) {
+            if (argument(value)) stage.vertex_light = iequals(value, "vertex") || iequals(value, "exactvertex") || iequals(value, "lightingdiffuse") || iequals(value, "oneminusvertex");
         } else if (iequals(word, "tcgen")) {
             if (argument(value)) stage.environment = iequals(value, "environment");
         } else if (iequals(word, "tcmod")) {
@@ -140,6 +142,10 @@ const ShaderStage* ShaderDef::main_stage() const {
     const auto usable = [](const ShaderStage& s) { return !s.map.empty() && (s.map == "-" || (s.map[0] != '$' && s.map[0] != '*')) && !s.environment; };
     const auto it = std::find_if(stages.begin(), stages.end(), usable);
     return it == stages.end() ? nullptr : &*it;
+}
+
+bool ShaderDef::self_lit() const {
+    return !stages.empty() && std::none_of(stages.begin(), stages.end(), [](const ShaderStage& s) { return s.vertex_light || iequals(s.map, "$lightmap"); });
 }
 
 Result<ShaderScript> parse_shader_script(std::string contents) {
@@ -184,6 +190,7 @@ Result<ShaderScript> parse_shader_script(std::string contents) {
                     // The outer box, the height of the clouds, the inner box.
                     def.sky = true;
                     if (words.next(value, true) && value != "-") def.sky_box = value;
+                    if (const double height = words.next(value, true) ? to_number(value) : 0; height > 0) def.cloud_height = std::min(height, 1e5);
                 } else if (iequals(word, "fogparms")) {
                     // "( r g b ) distance", also without spaces at the brackets
                     def.fog = true;
@@ -195,6 +202,7 @@ Result<ShaderScript> parse_shader_script(std::string contents) {
                     // ParseShader in tr_shader.c. "-" means the name of the shader.
                     ShaderStage stage;
                     stage.map = words.next(value, true) ? std::string(value) : "-";
+                    stage.vertex_light = true; // the game adds the light itself
                     if (iequals(word, "implicitmask")) stage.alpha_above = 0.5;
                     if (iequals(word, "implicitblend")) stage.blend = BlendMode::alpha;
                     if (!iequals(word, "implicitmap")) def.two_sided = true;

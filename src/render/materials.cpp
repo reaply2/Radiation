@@ -30,6 +30,8 @@ Surface resolve_surface(const Assets& assets, std::string_view name) {
     out.tool = def.nodraw && !def.sky && !def.fog;
     out.sky = def.sky;
     out.fog = def.fog;
+    out.self_lit = def.self_lit();
+    out.cloud_height = def.cloud_height;
     out.fog_color = def.fog_color;
     const ShaderStage* stage = def.main_stage();
     const std::string from_stage = stage ? image(stage->map == "-" ? name : std::string_view(stage->map)) : std::string();

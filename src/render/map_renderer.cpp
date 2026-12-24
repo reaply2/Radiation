@@ -206,7 +206,7 @@ MapRenderer::~MapRenderer() {
         if (buffer) gl::DeleteBuffers(1, &buffer);
     }
     for (const GLuint array : {surfaces_array_, lines_array_, empty_array_}) gl::DeleteVertexArrays(1, &array);
-    for (const Program* program : {&surface_, &line_, &outline_, &grid_, &overlay_, &compiled_}) gl::DeleteProgram(program->id);
+    for (const Program* program : {&surface_, &line_, &outline_, &grid_, &overlay_, &compiled_, &game_}) gl::DeleteProgram(program->id);
     set_compiled(nullptr);
 }
 
@@ -224,6 +224,7 @@ Status MapRenderer::make_programs() {
         {&grid_, "grid", glsl::grid_vertex, glsl::grid_fragment, {"eye", "ahead", "across", "above", "axis", "flat_view", "spacing", "line_color"}},
         {&overlay_, "overlay", glsl::overlay_vertex, glsl::overlay_fragment, {"to_clip", "screen", "strength"}},
         {&compiled_, "compiled", glsl::compiled_vertex, glsl::compiled_fragment, {"to_clip"}},
+        {&game_, "game", glsl::game_vertex, glsl::game_fragment, {"to_clip", "motion", "turn", "kind", "over", "opacity", "alpha_test", "eye", "clouds"}},
     };
     for (const Source& s : sources) {
         const auto made = make_program(s.name, s.vertex, s.fragment);
@@ -663,13 +664,15 @@ void MapRenderer::set_overlay(std::span<const OverlayLine> lines) {
 
 void MapRenderer::set_compiled(const BspMap* map) {
     if (compiled_array_) gl::DeleteVertexArrays(1, &compiled_array_);
-    for (GLuint* buffer : {&compiled_vertices_, &compiled_indices_}) {
+    for (GLuint* buffer : {&compiled_vertices_, &compiled_indices_, &compiled_sorted_}) {
         if (*buffer) gl::DeleteBuffers(1, buffer);
         *buffer = 0;
     }
     if (compiled_lights_) gl::DeleteTextures(1, &compiled_lights_);
     compiled_array_ = compiled_lights_ = 0;
     compiled_count_ = 0;
+    compiled_parts_.clear();
+    props_.clear();
     if (!map || map->vertices.empty()) return;
     gl::CreateBuffers(1, &compiled_vertices_);
     gl::NamedBufferData(compiled_vertices_, static_cast<GLsizeiptr>(map->vertices.size() * sizeof(BspVertex)), map->vertices.data(), GL_STATIC_DRAW);
@@ -685,6 +688,7 @@ void MapRenderer::set_compiled(const BspMap* map) {
     attribute(0, 3, GL_FLOAT, false, offsetof(BspVertex, position));
     attribute(1, 3, GL_FLOAT, false, offsetof(BspVertex, light));
     attribute(2, 4, GL_UNSIGNED_BYTE, true, offsetof(BspVertex, color));
+    attribute(3, 2, GL_FLOAT, false, offsetof(BspVertex, st));
     if (map->light_count > 0) {
         constexpr int side = BspMap::light_size;
         gl::CreateTextures(GL_TEXTURE_2D_ARRAY, 1, &compiled_lights_);
@@ -700,7 +704,15 @@ void MapRenderer::set_compiled(const BspMap* map) {
         gl::TextureParameteri(compiled_lights_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         gl::TextureParameteri(compiled_lights_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    show_compiled(map->indices);
+    show_compiled(map->visible_indices(-1));
+}
+
+void MapRenderer::set_compiled_parts(std::span<const std::uint32_t> indices, std::vector<CompiledPart> parts) {
+    compiled_parts_.clear();
+    if (!compiled_array_ || indices.empty()) return;
+    if (!compiled_sorted_) gl::CreateBuffers(1, &compiled_sorted_);
+    gl::NamedBufferData(compiled_sorted_, static_cast<GLsizeiptr>(indices.size_bytes()), indices.data(), GL_STATIC_DRAW);
+    compiled_parts_ = std::move(parts);
 }
 
 void MapRenderer::show_compiled(std::span<const std::uint32_t> indices) {
@@ -794,6 +806,98 @@ void MapRenderer::collect_lights(const Scene& scene, const View& view) {
     gl::ProgramUniform1i(surface_.id, surface_.at("light_count"), static_cast<GLint>(count));
 }
 
+void MapRenderer::set_blend(BlendMode mode) {
+    switch (mode) {
+    case BlendMode::add: gl::BlendFunc(GL_ONE, GL_ONE); break;
+    case BlendMode::filter: gl::BlendFunc(GL_ZERO, GL_SRC_COLOR); break;
+    default: gl::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); break;
+    }
+}
+
+// Nothing here that only the editor has: no markers, no tool surfaces.
+void MapRenderer::draw_game(const Scene& scene, const View& view, const DrawOptions& options, const Materials& materials) {
+    if (!compiled_array_) return;
+    const GLuint id = game_.id;
+    const auto place = [&](const char* name) { return game_.at(name); };
+    const auto wrap = [](double v) { return static_cast<float>(v - std::floor(v)); };
+    gl::ProgramUniformMatrix4fv(id, place("to_clip"), 1, GL_FALSE, view.matrix.data());
+    gl::ProgramUniform3f(id, place("eye"), static_cast<float>(view.eye.x), static_cast<float>(view.eye.y), static_cast<float>(view.eye.z));
+    enum Kind { whole, second, clear };
+    const auto pass = [&](Kind wanted) {
+        gl::UseProgram(id);
+        gl::BindVertexArray(compiled_array_);
+        gl::VertexArrayElementBuffer(compiled_array_, compiled_sorted_);
+        gl::CullFace(GL_FRONT); // the game winds its triangles the other way
+        if (compiled_lights_) gl::BindTextureUnit(2, compiled_lights_);
+        for (const CompiledPart& part : compiled_parts_) {
+            const Materials::Material& m = materials[part.material];
+            const Surface& s = m.surface;
+            const bool blended = !s.sky && (s.blend != BlendMode::none || s.opacity < 1);
+            if (s.tool || s.fog || (s.sky && !options.sky) || wanted != (part.over ? second : blended ? clear : whole)) continue;
+            const double t = options.seconds;
+            gl::ProgramUniform1i(id, place("kind"), s.sky ? (m.sky_box ? 2 : 1) : s.self_lit ? 5 : 0);
+            gl::ProgramUniform1i(id, place("over"), part.over);
+            gl::ProgramUniform1f(id, place("opacity"), static_cast<float>(s.opacity));
+            gl::ProgramUniform4f(id, place("motion"), static_cast<float>(s.motion.scale[0]), static_cast<float>(s.motion.scale[1]), wrap(s.motion.scroll[0] * t), wrap(s.motion.scroll[1] * t));
+            gl::ProgramUniform1f(id, place("turn"), static_cast<float>(std::fmod(-s.motion.rotate * t, 360) * std::numbers::pi / 180));
+            gl::ProgramUniform1f(id, place("clouds"), static_cast<float>(s.cloud_height));
+            gl::ProgramUniform2f(id, place("alpha_test"), static_cast<float>(s.alpha_above), s.alpha_above < 0 ? 0.0f : s.alpha_below ? -1.0f : 1.0f);
+            gl::BindTextureUnit(0, m.texture);
+            if (m.sky_box) gl::BindTextureUnit(1, m.sky_box);
+            if (s.two_sided || blended) gl::Disable(GL_CULL_FACE);
+            else gl::Enable(GL_CULL_FACE);
+            if (wanted == clear) set_blend(s.blend);
+            gl::DrawElements(GL_TRIANGLES, static_cast<GLsizei>(part.count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(static_cast<std::size_t>(part.first) * sizeof(std::uint32_t)));
+            stats_.triangles += part.count / 3;
+            ++stats_.draws, ++stats_.batches;
+        }
+        gl::VertexArrayElementBuffer(compiled_array_, compiled_indices_);
+        gl::CullFace(GL_BACK);
+    };
+    pass(whole);
+    gl::Enable(GL_BLEND);
+    gl::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl::DepthMask(GL_FALSE);
+    pass(second);
+    gl::DepthMask(GL_TRUE);
+    gl::Disable(GL_BLEND);
+
+    // Models that are not part of the compiled map.
+    std::size_t count = 0;
+    const auto geometry_of = [&](const Prop& p) { return p.object < geometry_.size() && geometry_[p.object] != box_ ? geometry_[p.object].get() : nullptr; };
+    for (const Prop& p : props_) count += geometry_of(p) ? geometry_of(p)->parts.size() : 0;
+    if (count > 0) {
+        std::size_t offset = 0, n = 0;
+        auto* commands = reinterpret_cast<DrawCommand*>(take_commands(count * sizeof(DrawCommand), offset));
+        gl::BindBuffer(GL_DRAW_INDIRECT_BUFFER, command_buffer_);
+        gl::BindVertexArray(surfaces_array_);
+        gl::UseProgram(surface_.id);
+        gl::ProgramUniformMatrix4fv(surface_.id, surface_.at("to_clip"), 1, GL_FALSE, view.matrix.data());
+        gl::ProgramUniform3f(surface_.id, surface_.at("eye"), static_cast<float>(view.eye.x), static_cast<float>(view.eye.y), static_cast<float>(view.eye.z));
+        gl::ProgramUniform1i(surface_.id, surface_.at("mode"), 0);
+        for (const Prop& p : props_) {
+            const Geometry* g = geometry_of(p);
+            if (!g || outside(view.frustum, scene.objects()[p.object].bounds)) continue;
+            gl::ProgramUniform1f(surface_.id, surface_.at("brightness"), p.light);
+            for (const Part& part : g->parts) {
+                const Surface& s = materials[part.material].surface;
+                if (s.tool || s.sky || s.fog) continue;
+                commands[n] = {part.count, 1, part.first, static_cast<std::int32_t>(g->vertex), instance_of(p.object)};
+                use_material(materials[part.material], options);
+                if (s.blend != BlendMode::none) gl::Enable(GL_BLEND), set_blend(s.blend);
+                gl::MultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, reinterpret_cast<const void*>(offset + n++ * sizeof(DrawCommand)), 1, sizeof(DrawCommand));
+                gl::Disable(GL_BLEND);
+            }
+        }
+    }
+    gl::Enable(GL_BLEND);
+    gl::DepthMask(GL_FALSE);
+    pass(clear);
+    gl::DepthMask(GL_TRUE);
+    gl::Disable(GL_BLEND);
+    gl::Disable(GL_CULL_FACE);
+}
+
 void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& options, const Materials& materials, ViewTarget& target) {
     SPLINE_ZONE("MapRenderer::draw");
     // The numbers stay when a frame needs no new picture.
@@ -809,7 +913,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
     gl::Disable(0x0C11); // GL_SCISSOR_TEST, which the user interface leaves on
     const bool flat = view.kind != ViewKind::perspective;
     const bool lines_only = options.mode == DrawMode::wireframe;
-    const bool no_surfaces = lines_only || options.mode == DrawMode::lightmap;
+    const bool no_surfaces = lines_only || options.mode == DrawMode::lightmap || options.mode == DrawMode::game;
 
     const auto draw_grid = [&] {
         gl::UseProgram(grid_.id);
@@ -897,6 +1001,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
 
     const auto matrix = [&](const Program& program) { gl::ProgramUniformMatrix4fv(program.id, program.at("to_clip"), 1, GL_FALSE, view.matrix.data()); };
     std::size_t offset = 0;
+    if (options.mode == DrawMode::game) draw_game(scene, view, options, materials);
     if (options.mode == DrawMode::lightmap && compiled_count_ > 0) {
         gl::Enable(GL_CULL_FACE);
         gl::CullFace(GL_FRONT); // the game winds its triangles the other way
@@ -967,11 +1072,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
                 while (end < see_through_.size() && see_through_[end].material == see_through_[i].material) ++end;
                 const Materials::Material& m = materials[see_through_[i].material];
                 use_material(m, options);
-                switch (options.mode == DrawMode::flat ? BlendMode::alpha : m.surface.blend) {
-                case BlendMode::add: gl::BlendFunc(GL_ONE, GL_ONE); break;
-                case BlendMode::filter: gl::BlendFunc(GL_ZERO, GL_SRC_COLOR); break;
-                default: gl::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); break;
-                }
+                set_blend(options.mode == DrawMode::flat ? BlendMode::alpha : m.surface.blend);
                 run(total + i, end - i);
                 i = end;
             }

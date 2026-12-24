@@ -4,6 +4,7 @@
 
 #include "core/log.h"
 #include "core/platform.h"
+#include "map/terrain.h"
 
 #include <nlohmann/json.hpp>
 
@@ -91,6 +92,15 @@ std::vector<ObjectId> Editor::inside(const std::function<bool(const Aabb&)>& tes
         const bool in = test(object.bounds);
         const auto [it, fresh] = found.emplace(whole(object.id), in);
         if (!fresh) it->second = it->second && in;
+    }
+    for (const Group& group : find_groups(document_->content())) {
+        bool all = true;
+        for (const ObjectId part : group.parts) {
+            if (const auto it = found.find(part); it != found.end()) all = all && it->second;
+        }
+        for (const ObjectId part : group.parts) {
+            if (const auto it = found.find(part); it != found.end()) it->second = all;
+        }
     }
     std::vector<ObjectId> out;
     for (const auto& [id, in] : found) {
@@ -286,8 +296,54 @@ void Editor::make_entity(std::string_view classname) {
         })) select(classname == "worldspawn" ? primitives : std::vector<ObjectId>{made});
 }
 
-void Editor::group() { make_entity("func_group"); }
-void Editor::ungroup() { make_entity("worldspawn"); }
+void Editor::group() {
+    const auto ids = targets("group");
+    if (ids.empty()) return;
+    std::vector<ObjectId> made;
+    if (edit("Group", [&](MapEdit& e) {
+            auto parts = make_group(*document_, e, ids);
+            if (parts) made = *parts;
+            return done(parts);
+        })) {
+        select(std::move(made));
+        report(Severity::info, "Made a group. One click selects all of it, and a second click one part. Its name is in the Outliner under Groups.");
+    }
+}
+
+void Editor::ungroup() {
+    const std::vector<ObjectId> entities = selected_entities();
+    std::vector<std::string> names;
+    std::vector<ObjectId> plain; // made by another editor or an earlier version
+    for (const ObjectId id : entities) {
+        const Entity& e = document_->content().entities[document_->locate(id).entity];
+        if (const std::string* name = e.find("_group"); name && !name->empty()) {
+            if (std::find(names.begin(), names.end(), *name) == names.end()) names.push_back(*name);
+        } else if (e.classname() == "func_group" && !e.find("_prefab") && !is_terrain(e)) plain.push_back(id);
+    }
+    if (names.empty() && plain.empty()) return report(Severity::info, "Select a group first. What is selected now is in none.");
+    std::vector<ObjectId> freed;
+    if (edit("Ungroup", [&](MapEdit& e) -> Status {
+            for (const std::string& name : names) {
+                const auto parts = remove_group(*document_, e, name);
+                if (!parts) return parts.error();
+                freed.insert(freed.end(), parts->begin(), parts->end());
+            }
+            if (plain.empty()) return {};
+            const auto brushes = primitives_of(document_->content(), *document_, plain);
+            const auto world = spline::make_entity(*document_, e, plain, "worldspawn");
+            freed.insert(freed.end(), brushes.begin(), brushes.end());
+            return world ? Status() : Status(world.error());
+        })) select(std::move(freed));
+}
+
+void Editor::ungroup(const std::string& name) {
+    std::vector<ObjectId> freed;
+    if (edit("Ungroup", [&](MapEdit& e) {
+            auto parts = remove_group(*document_, e, name);
+            if (parts) freed = *parts;
+            return done(parts);
+        })) select(std::move(freed));
+}
 
 void Editor::set_detail(bool detail) {
     if (const auto ids = targets("change"); !ids.empty()) edit(detail ? "Make detail" : "Make structural", [&](MapEdit& e) { return spline::set_detail(e, ids, detail); });

@@ -1,6 +1,7 @@
 #include "build/blend.h"
 
 #include "core/platform.h"
+#include "map/sky.h"
 #include "map/tokenizer.h"
 #include "vfs/image.h"
 
@@ -38,6 +39,48 @@ std::function<BlendSource(const std::string&)> look_up_in(std::shared_ptr<const 
         }
         return out;
     };
+}
+
+std::string prepare_skies(MapContent& map, const ShaderIndex* shaders, std::vector<std::string>& notes) {
+    std::string out;
+    std::map<ShaderId, ShaderId> copies;
+    for (const SkyLight& light : sky_lights(map)) {
+        const std::string name = "textures/" + light.texture;
+        std::vector<ShaderId> used;
+        for (ShaderId i = 0; i < map.shaders.size(); ++i) {
+            if (iequals(map.shaders.name(i), light.texture)) used.push_back(i);
+        }
+        if (used.empty()) continue;
+        const ShaderIndex::Entry* entry = shaders ? shaders->find(name) : nullptr;
+        if (!entry) {
+            notes.push_back("The shader of the sky " + light.texture + " was not found, so its light stays as it is.");
+            continue;
+        }
+        const std::string body = change_sky(entry->def.text, light);
+        char mark[20];
+        std::snprintf(mark, sizeof mark, "%08x", static_cast<unsigned>(hash64(body)));
+        const std::string copy = std::string("spline/sky_") + mark;
+        out += std::string(copy_mark) + name + "\ntextures/" + copy + "\n" + body;
+        for (const ShaderId i : used) copies[i] = map.shaders.intern(copy);
+    }
+    if (copies.empty()) return out;
+    for (Entity& entity : map.entities) {
+        for (PrimitivePtr& p : entity.primitives) {
+            const auto wanted = [&](ShaderId id) { return copies.contains(id); };
+            const Brush* brush = p ? p->brush() : nullptr;
+            const Patch* patch = p ? p->patch() : nullptr;
+            if (!(brush && std::any_of(brush->faces.begin(), brush->faces.end(), [&](const Face& f) { return wanted(f.shader); })) && !(patch && wanted(patch->shader))) continue;
+            auto changed = std::make_shared<Primitive>(*p);
+            changed->raw = {};
+            if (auto* b = std::get_if<Brush>(&changed->data)) {
+                for (Face& f : b->faces) {
+                    if (wanted(f.shader)) f.shader = copies[f.shader];
+                }
+            } else if (auto* q = std::get_if<Patch>(&changed->data)) q->shader = copies[q->shader];
+            p = std::move(changed);
+        }
+    }
+    return out;
 }
 
 BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const std::string&)>& look_up) {

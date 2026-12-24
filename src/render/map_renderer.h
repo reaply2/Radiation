@@ -14,7 +14,7 @@
 
 namespace spline {
 
-enum class DrawMode { textured, lit, wireframe, flat, overdraw, lightmap };
+enum class DrawMode { textured, lit, wireframe, flat, overdraw, lightmap, game };
 
 struct DrawOptions {
     DrawMode mode = DrawMode::textured;
@@ -78,6 +78,18 @@ public:
 
     void set_overlay(std::span<const OverlayLine> lines);
     void set_compiled(const BspMap* map); // what DrawMode::lightmap shows, copied to the card
+    // For DrawMode::game: which triangles of it have which material, and which models of the scene stand in it.
+    struct CompiledPart {
+        MaterialId material = 0;
+        std::uint32_t first = 0, count = 0;
+        bool over = false; // a second picture, as strong as the alpha of the corners
+    };
+    struct Prop {
+        std::uint32_t object = 0;
+        float light = 1;
+    };
+    void set_compiled_parts(std::span<const std::uint32_t> indices, std::vector<CompiledPart> parts);
+    void set_props(std::vector<Prop> props) { props_ = std::move(props); }
     void show_compiled(std::span<const std::uint32_t> indices); // only these of it
     void begin_frame(); // once, before the pictures of a frame
     void draw(const Scene& scene, const View& view, const DrawOptions& options, const Materials& materials, ViewTarget& target);
@@ -157,16 +169,21 @@ private:
     void send_instances(std::uint32_t first, std::uint32_t count);
     std::byte* take_commands(std::size_t bytes, std::size_t& offset);
     void use_material(const Materials::Material& material, const DrawOptions& options);
+    void draw_game(const Scene& scene, const View& view, const DrawOptions& options, const Materials& materials);
+    static void set_blend(BlendMode mode);
     void collect_lights(const Scene& scene, const View& view);
 
     Pool vertices_, indices_, edges_;
     GLuint surfaces_array_ = 0, lines_array_ = 0, empty_array_ = 0;
     GLuint instance_buffer_ = 0, light_buffer_ = 0;
     std::size_t instance_capacity_ = 0;
-    Program surface_, line_, outline_, grid_, overlay_, compiled_;
+    Program surface_, line_, outline_, grid_, overlay_, compiled_, game_;
     GLuint overlay_buffer_ = 0;
     std::size_t overlay_room_ = 0, overlay_lines_ = 0;
     GLuint compiled_array_ = 0, compiled_vertices_ = 0, compiled_indices_ = 0, compiled_lights_ = 0;
+    GLuint compiled_sorted_ = 0; // the indices by material
+    std::vector<CompiledPart> compiled_parts_;
+    std::vector<Prop> props_;
     std::size_t compiled_count_ = 0;
 
     // One entry per scene object. Brushes own their geometry, models share it.

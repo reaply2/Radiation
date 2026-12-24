@@ -3,6 +3,7 @@
 #include "build/launch.h"
 #include "build/package.h"
 #include "map/bsp.h"
+#include "map/sky.h"
 #include "script/script.h"
 #include "script/trace.h"
 
@@ -31,8 +32,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     static_cast<void>(game_errors(text));
     if (const auto map = parse_bsp(text)) {
         static_cast<void>(map->cluster_at({1, 2, 3}));
+        static_cast<void>(map->light_at({1, 2, 3}));
         for (const int cluster : {-1, 0, 1}) static_cast<void>(map->visible_indices(cluster));
     }
+    static_cast<void>(change_sky(text, read_sky("a", text).light));
     static_cast<void>(parse_portals(text));
     static_cast<void>(parse_arena(text));
     static_cast<void>(playable_arena(text));

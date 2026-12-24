@@ -9,7 +9,7 @@ namespace spline {
 
 class CompiledView {
 public:
-    CompiledView(Editor& editor, MapRenderer& renderer) : editor_(editor), renderer_(renderer) {}
+    CompiledView(Editor& editor, MapRenderer& renderer, Materials& materials) : editor_(editor), renderer_(renderer), materials_(materials) {}
 
     // Reads a .bsp and the .prt beside it in a job. An empty path forgets them.
     void load(const std::filesystem::path& bsp);
@@ -18,6 +18,8 @@ public:
 
     void look_from(Vec3 eye); // before drawing: which part of the map this is
     std::string text() const; // one line about it
+    void place_props(); // before drawing DrawMode::game: the models that the game puts into the map
+    bool has_light() const { return map_ && map_->light_count > 0; }
     // Adds the portals. Those of the camera's part are brighter.
     void add_portals(std::vector<OverlayLine>& lines) const;
 
@@ -27,6 +29,7 @@ public:
 private:
     Editor& editor_;
     MapRenderer& renderer_;
+    Materials& materials_;
     std::shared_ptr<const BspMap> map_;
     std::vector<BspPortal> portals_;
     JobPtr job_;

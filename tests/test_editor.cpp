@@ -591,3 +591,55 @@ TEST_CASE("The NetRadiant shortcuts have no doubles", "[actions]") {
         for (const auto& [other, keys] : netradiant_keys()) CHECK((other == id || keys != text));
     }
 }
+
+TEST_CASE("Things of any kind can be in a group", "[editor][group]") {
+    Bench b;
+    Editor& e = b.editor;
+    const ObjectId wall = b.block({{0, 0, 0}, {64, 64, 64}}), other = b.block({{128, 0, 0}, {192, 64, 64}}), third = b.block({{256, 0, 0}, {320, 64, 64}});
+    e.select({other});
+    e.make_entity("func_door");
+    const ObjectId door = b.map().entities[1].id;
+    e.select({wall, door});
+    e.group();
+    REQUIRE(find_groups(b.map()).size() == 1);
+    CHECK(find_groups(b.map())[0].name == "Group 1");
+    CHECK(find_groups(b.map())[0].parts.size() == 2);
+    CHECK(b.map().entities[1].classname() == "func_door"); // still a door
+    CHECK(e.selection().size() == 2);
+    // Ctrl+click takes and leaves all of it.
+    e.select({});
+    e.toggle(door);
+    CHECK(e.selection().size() == 2);
+    e.toggle(door);
+    CHECK(e.selection().empty());
+    // A copy is a group of its own.
+    e.toggle(door);
+    e.duplicate({16, 0, 0});
+    REQUIRE(find_groups(b.map()).size() == 2);
+    CHECK(find_groups(b.map())[0].parts.size() == 2);
+    CHECK(find_groups(b.map())[1].parts.size() == 2);
+    e.undo();
+    REQUIRE(find_groups(b.map()).size() == 1);
+    // It survives the file.
+    const auto again = parse_map(write_map(b.map()));
+    REQUIRE(again);
+    CHECK(find_groups(again->map).size() == 1);
+    CHECK(e.edit("Rename", [&](MapEdit& edit) { return rename_group(edit, "Group 1", "Gate \"A\""); }));
+    CHECK(find_groups(b.map())[0].name == "Gate A");
+    // Adding to it makes one group of all.
+    e.select({door, third});
+    e.group();
+    REQUIRE(find_groups(b.map()).size() == 1);
+    e.ungroup();
+    CHECK(find_groups(b.map()).empty());
+    CHECK(b.map().entities.size() == 2);
+    CHECK(b.map().entities[0].primitives.size() == 2);
+    CHECK_FALSE(b.map().entities[1].find("_group"));
+    e.undo();
+    CHECK(find_groups(b.map()).size() == 1);
+    // One thing alone is no group.
+    e.ungroup();
+    e.select({door});
+    e.group();
+    CHECK(find_groups(b.map()).empty());
+}

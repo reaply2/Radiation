@@ -13,15 +13,20 @@ public:
     void open() { open_ = true, loaded_ = UINT64_MAX; }
     void draw();
     void update(); // once per frame, also while the window is closed
+    // Both show the compiled map, so they compile first when something changed.
     void make_loading_picture(); // from the 3D view
     void make_command_map();     // from above, and it tells the map which area it shows
+    bool waits_for_view() const { return shooting_ && !play_.busy(); }
     void make_package();         // compiles first
-    bool busy() const { return waiting_ || job_ != nullptr; }
+    bool busy() const { return waiting_ || shooting_ || pictures_ > 0 || job_ != nullptr; }
     const PackageResult* result() const { return result_ ? &*result_ : nullptr; }
     std::function<void()> compile; // saves and compiles the map
 
 private:
     void load();
+    void shoot(); // compiles, and takes the wanted pictures when the view is ready
+    void take_loading_picture();
+    void take_command_map();
     void save_arena();
     void save_picture(const std::string& file, Image image, std::string shader);
     std::string name() const { return map_name(editor_.path()); }
@@ -31,6 +36,11 @@ private:
     Viewports& views_;
     bool open_ = false, waiting_ = false, compiled_ = false, has_loading_ = false, has_map_ = false;
     std::uint64_t loaded_ = UINT64_MAX;
+    bool shooting_ = false, started_ = false, want_loading_ = false, want_map_ = false;
+    std::uint64_t runs_ = 0;
+    int pictures_ = 0; // being written
+    int calm_ = 0; // frames without anything left to load
+    std::optional<View> from_;
     ArenaInfo arena_;
     JobPtr job_;
     std::optional<PackageResult> result_;

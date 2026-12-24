@@ -7,6 +7,7 @@
 #include "map/io.h"
 #include "map/prefab.h"
 #include "map/scene.h"
+#include "map/sky.h"
 #include "map/terrain.h"
 #include "script/trace.h"
 #include "temp_dir.h"
@@ -153,6 +154,11 @@ TEST_CASE("The compiled ground can be read with its light, portals and visibilit
     REQUIRE(bsp);
     CHECK(bsp->indices.size() > 1000);
     CHECK(bsp->light_count > 0);
+    CHECK(std::any_of(bsp->surfaces.begin(), bsp->surfaces.end(), [](const BspSurface& s) { return s.sky; }));
+    CHECK(bsp->visible_indices(-1).size() < bsp->indices.size());
+    CHECK(std::any_of(bsp->shaders.begin(), bsp->shaders.end(), [](const std::string& s) { return s.ends_with("_0to1"); }));
+    CHECK_FALSE(bsp->grid.empty());
+    CHECK(bsp->light_at({512, 512, 200}) > 0.05f);
     CHECK(bsp->cluster_at({512, 512, 100}) >= 0);
     CHECK(bsp->cluster_at({5000, 0, 0}) == -1);
     if (bsp->clusters > 0) {
@@ -174,6 +180,7 @@ TEST_CASE("The compiled ground can be read with its light, portals and visibilit
         if (random() % 4 == 0) bad.resize(random() % bad.size());
         if (const auto read = parse_bsp(bad)) {
             static_cast<void>(read->cluster_at({1, 2, 3}));
+            static_cast<void>(read->light_at({1, 2, 3}));
             for (const int c : {-1, 0, 1, 100000}) static_cast<void>(read->visible_indices(c));
         }
     }
@@ -318,4 +325,72 @@ TEST_CASE("Pictures from outside of the texture folder work on a brush", "[build
     CHECK(files.shader.find("map models/crate/side.tga") != std::string::npos);
     CHECK(files.shader.find("caulk") == std::string::npos);
     CHECK_FALSE(files.smooth);
+}
+
+TEST_CASE("The light of a sky can be changed", "[sky]") {
+    const std::string shader = "{\n\tqer_editorimage textures/skies/a.tga // { q3map_sun 1 1 1 5 5 5\n\tsurfaceparm sky\n\tq3map_sun 1 .9 .5 60 30 40\n\tq3map_sunExt 0.5 0.5 1 200 +90 50 2 16\n\tq3map_skylight 80 3\n\tq3map_surfacelight 45\n\tskyparms env/x 512 -\n\t{\n\t\tmap textures/skies/a.tga\n\t}\n}\n";
+    const SkyShader read = read_sky("skies/a", shader);
+    CHECK(read.suns == 2);
+    CHECK(read.light.sun_amount == 200); // the strongest
+    CHECK(read.light.direction == 90);
+    CHECK(read.light.softness == 2);
+    CHECK(read.light.sky == 80);
+    CHECK(read.light.glow == 45);
+    SkyLight light = read.light;
+    light.sun_color = {1, 0.5, 0.25}, light.sun_amount = 120, light.direction = 200, light.height = 12, light.softness = 0;
+    light.own_color = true, light.sky_color = {0.2, 0.3, 1}, light.sky = 33, light.glow = 0;
+    const std::string changed = change_sky(shader, light);
+    CHECK(changed.find("q3map_sun 1 0.5 0.25 120 200 12\n") != std::string::npos);
+    CHECK(changed.find("q3map_sun 1 .9 .5 60 30 40") != std::string::npos); // the weaker one stays
+    CHECK(changed.find("+90") == std::string::npos);
+    CHECK(changed.find("surfacelight") == std::string::npos);
+    CHECK(changed.find("skyparms env/x 512 -") != std::string::npos);
+    CHECK(read_sky("skies/a", changed).light == light);
+    CHECK(parse_shader_script("textures/skies/a\n" + changed));
+    light.other_suns = false, light.sun = false;
+    CHECK(read_sky("skies/a", change_sky(shader, light)).suns == 0);
+    // On one line, and damaged.
+    CHECK(read_sky("x", change_sky("{ surfaceparm sky }", read.light)).light.sun_amount == 200);
+    for (std::size_t i = 0; i < shader.size(); ++i) static_cast<void>(change_sky(std::string_view(shader).substr(i), light));
+
+    // In the map it is a key of the world, and the compiler gets a copy of the shader.
+    Ground g({0, 0, 512, 512, 0, 64, "test/grass", 256, true, "test/sky", 512});
+    light = read.light;
+    light.texture = "test/sky", light.direction = 270;
+    {
+        MapEdit edit(g.document, "Sky");
+        REQUIRE(set_sky_light(edit, light));
+        light.height = 33;
+        REQUIRE(set_sky_light(edit, light));
+        edit.commit();
+    }
+    REQUIRE(sky_lights(g.document.content()).size() == 1);
+    CHECK(sky_lights(g.document.content())[0] == light);
+    TempDir dir;
+    dir.write("etmain/scripts/sky.shader", "textures/test/sky\n" + shader);
+    GameProfile profile;
+    profile.base_path = dir.path();
+    const auto vfs = Vfs::mount(profile);
+    REQUIRE(vfs);
+    const ShaderIndex shaders = ShaderIndex::build(**vfs, GameKind::et260b);
+    MapContent copy = g.document.content();
+    std::vector<std::string> notes;
+    const std::string text = prepare_skies(copy, &shaders, notes);
+    CHECK(notes.empty());
+    CHECK(text.starts_with("// copy of textures/test/sky\ntextures/spline/sky_"));
+    CHECK(text.find("q3map_sunExt 0.5 0.5 1 200 270 33 2 16") != std::string::npos);
+    int used = 0;
+    for (const Entity& e : copy.entities) {
+        for (const PrimitivePtr& p : e.primitives) {
+            if (!p->brush()) continue;
+            for (const Face& f : p->brush()->faces) {
+                CHECK(copy.shaders.name(f.shader) != "test/sky");
+                used += copy.shaders.name(f.shader).starts_with("spline/sky_");
+            }
+        }
+    }
+    CHECK(used > 0);
+    MapEdit edit(g.document, "Reset");
+    REQUIRE(reset_sky_light(edit, "test/sky"));
+    CHECK(sky_lights(g.document.content()).empty());
 }

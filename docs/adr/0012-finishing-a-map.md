@@ -11,5 +11,7 @@ Date: 2026-12-23. State: accepted.
 - **The preview uses a pattern of dots** instead of transparency, so it needs no sorting and stays in the fast path.
 - **Prefabs are ordinary brushes and entities** with a few `_prefab` keys. The game ignores keys that begin with `_`. One file per prefab, in the `.map` format.
 - **The compiled map is read by our own reader,** which checks every number. It draws the light without textures. Portals come from the `.prt` file, which `-saveprt` keeps.
+- **Groups and the light of the sky are keys as well** (2026-12-24): `_group` on every part of a group, `_group_world` on the `func_group` that holds brushes of the world, and `_sky_light_1` and so on in the world for changed skies. Compiling puts a copy of the sky shader with the new lines beside the shaders for painted ground, under a name made from its contents. The skies of the game are never changed.
+- **The view "As in the game" draws the compiled map,** not the open one, with its own small shader, so that the normal view does not get slower. The pictures for loading and command map come from it.
 - **Watching the script reads the console log** that the game writes with `logfile 2` and `g_scriptDebug 1`. The game itself is not changed. It is off by default, because the messages also fill the console of the player.
 - **Our own small installer for Windows.** NSIS or WiX would be another tool to install and trust. `tools/setup/setup.cpp` uses only what Windows has, installs for one person without an administrator, and removes only the files on its own list.

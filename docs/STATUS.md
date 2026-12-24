@@ -1,14 +1,17 @@
 # Status
 
-Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map), 4 (Play a map), 5 (Script a map), 6 (Bots) and 7 (Polish and release) are built and tested on Windows. Milestone 7 was tested less than the others, because the user asked for speed. A room from the editor, and a map with all ready-made objectives and their script, run in ET: Legacy 2.83.2. **Linux and the original game 2.60b have never been tried.** The project is local only, without a remote repository.
+Last update: 2026-12-24. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map), 4 (Play a map), 5 (Script a map), 6 (Bots) and 7 (Polish and release) are built and tested on Windows. Milestone 7 was tested less than the others, because the user asked for speed. A room from the editor, and a map with all ready-made objectives and their script, run in ET: Legacy 2.83.2. **Linux and the original game 2.60b have never been tried.** The project is local only, without a remote repository.
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
-- **Build:** debug, release and address sanitizer presets build without warnings, and the 186 tests pass in debug (184 of them, before the last two were added) and release, except two that need real files. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
+- **Build:** debug, release and address sanitizer presets build without warnings, and the 188 tests pass in release, except two that need real files. The debug build last ran 184 of them, on 2026-12-23. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
 - **Building** (see [editor.md](editor.md)): room, block, ramp, stairs, cylinder, cone, arch, curves, doors and windows, cut, hollow, cut out, join, corners and edges, rotate, mirror, painting, texture fit and shift with texture lock, typed sizes, copy and paste, groups. All of it is on visible buttons, in menus and in the command palette.
 - **Entities:** spawn points, lights, models, sounds and all 234 classes from the source of both games, with their settings explained. Links and paths are drawn, and a path can be played.
 - **Ground** (see [editor.md](editor.md) and [ADR 12](adr/0012-finishing-a-map.md)): made, raised, smoothed, flattened and painted with a second texture in the hidden window, with textures of the installed game. The real q3map2 compiled it without a hole, and the compiled map holds the blended surfaces.
 - **Compiled map in the view:** light, portals and what can be seen from a place, read from the map that q3map2 made. The pictures were looked at.
+- **As in the game:** the compiled map with textures, light and sky, without markers. The loading picture and the command map come from it, and compile first when needed. Looked at with a room under a sky of the game and with a real map of the user with ground.
+- **Groups** of any things: made, copied, renamed, taken apart and undone in unit tests.
+- **Sun and light of a sky:** a sky of the installed game got an evening sun, the real q3map2 compiled it, and the picture shows the new light.
 - **Prefabs:** saving, placing, changing the file and updating the copies, in unit tests.
 - **Release:** a pk3 with the needed files, with a list of missing ones, in a unit test with a made-up map, and also with the shader and pictures of painted ground.
 - **Watching a script:** a unit test reads the lines that the game writes with `g_scriptDebug 1`.
@@ -43,6 +46,7 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 ## Not verified
 
 - **Milestone 7 in the real game:** painted ground, a release pk3 and watching a script were never tried in a running game. Nobody has loaded a released map from a server.
+- **Changed skies and the new pictures** were not looked at in the running game. "As in the game" leaves out fog, flares and all but one layer of a shader.
 - **Installer:** the start menu entry, the desktop link and the entry in the Windows list of apps were not tried, because that would have changed the user's account. The program is not signed, so Windows may warn about it. The Linux package was never built.
 - **Accessibility:** no screen reader support, because Dear ImGui has none. Nobody who needs large text or other colours has tried it.
 - **AI assistants** have no tools for ground, prefabs or releases yet.

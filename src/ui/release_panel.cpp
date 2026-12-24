@@ -61,6 +61,7 @@ void ReleasePanel::save_arena() {
 }
 
 void ReleasePanel::save_picture(const std::string& file, Image image, std::string shader) {
+    ++pictures_;
     editor_.jobs.submit("Save picture", [this, folder = play_.output() / "etmain", file, image = std::move(image), shader = std::move(shader), map = name(), &back = editor_.jobs](Job&) {
         std::error_code ec;
         fs::create_directories(folder / "levelshots", ec);
@@ -68,6 +69,7 @@ void ReleasePanel::save_picture(const std::string& file, Image image, std::strin
         Status s = save_file(folder / "levelshots" / (file + ".tga"), encode_tga(image), {.backups = 2});
         if (s && !shader.empty()) s = save_file(folder / "scripts" / ("levelshots_" + map + ".shader"), shader, {.backups = 1});
         back.post_to_main([this, s, shown = path_to_utf8(folder / "levelshots" / (file + ".tga"))] {
+            --pictures_;
             if (s) editor_.report(Severity::info, "Saved the picture as " + shown + ".");
             else editor_.report(s.error());
         });
@@ -75,13 +77,37 @@ void ReleasePanel::save_picture(const std::string& file, Image image, std::strin
 }
 
 void ReleasePanel::make_loading_picture() {
+    if (busy() || play_.busy()) return;
     // The game shows it with 4 to 3 (cg_loadpanel.c), and likes square files.
-    const Image seen = views_.picture(views_.camera().view(1024, 768), views_.options(0));
+    from_ = views_.camera().view(1024, 768);
+    want_loading_ = true;
+    shoot();
+}
+
+void ReleasePanel::make_command_map() {
+    if (busy() || play_.busy()) return;
+    want_map_ = true;
+    shoot();
+}
+
+void ReleasePanel::shoot() {
+    if (editor_.path().empty()) {
+        want_loading_ = want_map_ = false;
+        return editor_.report(Severity::error, "Save the map first. Its file name becomes its name in the game.");
+    }
+    shooting_ = true, started_ = false, calm_ = 0, runs_ = play_.runs;
+    compile();
+}
+
+void ReleasePanel::take_loading_picture() {
+    DrawOptions o = views_.options(0);
+    o.mode = DrawMode::game;
+    const Image seen = views_.picture(*from_, o);
     save_picture(name(), stretch(seen, 512, 512), {});
     has_loading_ = true;
 }
 
-void ReleasePanel::make_command_map() {
+void ReleasePanel::take_command_map() {
     const Aabb box = editor_.scene().bounds();
     if (box.empty()) return editor_.report(Severity::error, "The map is empty.");
     const Vec3 middle = box.center();
@@ -91,9 +117,8 @@ void ReleasePanel::make_command_map() {
     constexpr int size = 1024;
     above.units_per_pixel = side * 2 / size;
     DrawOptions o = views_.options(0);
-    o.mode = DrawMode::textured;
+    o.mode = DrawMode::game;
     o.sky = false;
-    o.entities = true;
     save_picture(name() + "_cc", views_.picture(above.view(size, size), o), command_map_shader(name()));
     has_map_ = true;
     // The upper left and the lower right corner. CG_ParseServerinfo and friends turn places into dots with them.
@@ -118,6 +143,26 @@ void ReleasePanel::make_package() {
 }
 
 void ReleasePanel::update() {
+    if (shooting_) {
+        started_ = started_ || play_.busy() || play_.runs != runs_;
+        if (play_.busy()) return;
+        if (!started_) {
+            if (!editor_.saving()) shooting_ = want_loading_ = want_map_ = false; // it did not even begin
+            return;
+        }
+        if (!play_.result() || play_.result()->bsp.empty()) {
+            shooting_ = want_loading_ = want_map_ = false;
+            return editor_.report(Severity::error, "There is no picture, because the map could not be compiled. The Compile window says why.");
+        }
+        // The view reads the new map in a job, and then its textures.
+        calm_ = views_.pictures_ready() ? calm_ + 1 : 0;
+        if (calm_ < 5) return;
+        if (!views_.compiled.has_light()) editor_.report(Severity::warning, "This map was compiled without light, so the picture is evenly bright. Add lights or a sky, and choose a quality with light.");
+        shooting_ = false;
+        if (std::exchange(want_loading_, false)) take_loading_picture();
+        if (std::exchange(want_map_, false)) take_command_map();
+        return;
+    }
     if (!waiting_ || job_) return;
     if (play_.busy()) {
         compiled_ = true;
@@ -183,14 +228,17 @@ void ReleasePanel::draw() {
         if (changed) save_arena();
 
         ImGui::SeparatorText("2. Pictures");
+        ImGui::BeginDisabled(busy() || play_.busy());
         if (ImGui::Button("Take the loading picture")) make_loading_picture();
-        tooltip("Exactly what the 3D view shows now. Move the camera to a good place first.");
+        tooltip("What the 3D view shows now, as it looks in the game: with the compiled light, and without markers. Move the camera to a good place first. It compiles the map when something changed.");
         ImGui::SameLine();
         ImGui::TextColored(has_loading_ ? colors::good : colors::warning, has_loading_ ? "There is one." : "There is none yet.");
         if (ImGui::Button("Make the command map")) make_command_map();
         tooltip("The whole map from above. It also writes into the map which area the picture shows, so that players and objectives appear in the right place.");
         ImGui::SameLine();
         ImGui::TextColored(has_map_ ? colors::good : colors::warning, has_map_ ? "There is one." : "There is none yet.");
+        ImGui::EndDisabled();
+        if (shooting_) ImGui::TextDisabled("Compiling the map for the picture...");
 
         ImGui::SeparatorText("3. The file for players");
         ImGui::BeginDisabled(busy() || play_.busy());

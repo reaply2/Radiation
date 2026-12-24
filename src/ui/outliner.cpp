@@ -135,6 +135,39 @@ void Outliner::draw_layers() {
     }
 }
 
+void Outliner::draw_groups() {
+    ImGui::BeginDisabled(editor_.selection().empty());
+    if (ImGui::Button("Group the selection")) editor_.group();
+    ImGui::EndDisabled();
+    tooltip("Ctrl+click adds things to the selection. Groups are saved with the map.");
+    const std::vector<Group> groups = find_groups(editor_.document().content());
+    if (groups.empty()) {
+        ImGui::TextDisabled("This map has no groups yet.");
+        return;
+    }
+    for (const Group& group : groups) {
+        ImGui::PushID(group.name.c_str());
+        const bool chosen = !group.parts.empty() && std::all_of(group.parts.begin(), group.parts.end(), [&](ObjectId id) { return editor_.selected(id); });
+        if (ImGui::RadioButton("##select", chosen)) editor_.select(group.parts);
+        tooltip("Selects it");
+        ImGui::SameLine();
+        char name[128];
+        std::snprintf(name, sizeof name, "%s", group.name.c_str());
+        ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 7);
+        ImGui::InputText("##name", name, sizeof name);
+        if (ImGui::IsItemDeactivatedAfterEdit() && name[0]) editor_.edit("Rename group", [&](MapEdit& e) { return rename_group(e, group.name, name); });
+        ImGui::SameLine();
+        if (ImGui::SmallButton("look") && editor_.on_show) {
+            editor_.on_show(group.parts.front());
+            editor_.select(group.parts);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("ungroup")) editor_.ungroup(group.name);
+        tooltip("Takes the group apart. Everything in it stays where it is.");
+        ImGui::PopID();
+    }
+}
+
 void Outliner::draw_sets() {
     ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 9);
     ImGui::InputTextWithHint("##name", "Name of a set", set_name_, sizeof set_name_);
@@ -163,6 +196,10 @@ void Outliner::draw() {
     if (ImGui::BeginTabItem("Objects")) {
         if (editor_.anything_hidden() && ImGui::SmallButton("Show everything that is hidden")) editor_.show_all();
         draw_objects();
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Groups")) {
+        draw_groups();
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Layers")) {

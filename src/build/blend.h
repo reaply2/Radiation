@@ -27,4 +27,9 @@ struct BlendSource {
 BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const std::string& texture)>& look_up);
 std::function<BlendSource(const std::string&)> look_up_in(std::shared_ptr<const Vfs> vfs, const ShaderIndex* shaders);
 
+// Skies whose light the user changed (map/sky.h) get a copy of their shader. Each copy
+// says in a comment what it is a copy of. Gives the text for scripts/.
+constexpr std::string_view copy_mark = "// copy of ";
+std::string prepare_skies(MapContent& map, const ShaderIndex* shaders, std::vector<std::string>& notes);
+
 } // namespace spline

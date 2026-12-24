@@ -1089,8 +1089,8 @@ void Tools::click(const PaneInput& pane) {
     } else if (io.KeyCtrl) {
         editor_.toggle(*id);
     } else {
-        // A prefab counts as one thing, until a second click on the same place.
-        const std::vector<ObjectId> all = with_prefab(editor_.document().content(), *id);
+        // A group or a prefab counts as one thing, until a second click on the same place.
+        const std::vector<ObjectId> all = with_parts(editor_.document().content(), *id);
         const bool had = all.size() > 1 && editor_.selection().size() == all.size() && editor_.selected(*id);
         editor_.select(had ? std::vector<ObjectId>{*id} : all);
     }
@@ -1404,6 +1404,7 @@ ImU32 facing_color(std::string_view kind) {
 }
 
 void Tools::draw_facings(const PaneInput& pane, ImDrawList* list) const {
+    if (editor_.settings.view_mode == "game") return; // only what a player sees
     const auto& entities = editor_.document().content().entities;
     int checked = 0;
     for (const Facing& f : facings_) {
@@ -1714,6 +1715,12 @@ void Tools::draw_options() {
         tooltip("Makes a second one beside it. Shift+drag does the same.");
         ImGui::SameLine();
         if (ImGui::Button("Delete")) editor_.delete_selection();
+        ImGui::SameLine(0, unit);
+        if (ImGui::Button("Group")) editor_.group();
+        tooltip("Ties everything that is selected together. One click then selects all of it, and a second click one part. Ctrl+click adds things to the selection.");
+        ImGui::SameLine();
+        if (ImGui::Button("Ungroup")) editor_.ungroup();
+        tooltip("Takes the group apart. Everything in it stays where it is.");
         ImGui::EndDisabled();
         if (tool_ == Tool::rotate) number("Steps of", turn_step_, 1, 90, "Degrees. Hold Ctrl to turn freely.");
         ImGui::SameLine(0, unit);

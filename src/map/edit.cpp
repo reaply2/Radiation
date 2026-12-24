@@ -1,6 +1,7 @@
 #include "map/edit.h"
 
 #include "core/profile.h"
+#include "map/group.h"
 #include "map/scene.h"
 #include "map/shapes.h"
 
@@ -763,6 +764,10 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
         prefabs.insert(fresh_id);
         new_prefabs[*id] = fresh_id;
     }
+    // And so is that of a group.
+    std::unordered_map<std::string, std::string> new_groups;
+    std::set<std::string> new_names;
+    for (const Group& g : find_groups(other)) new_names.insert(new_groups[g.name] = free_group_name(map, g.name, new_names));
     std::vector<ShaderId> shaders(other.shaders.size());
     for (ShaderId i = 0; i < shaders.size(); ++i) shaders[i] = shader(other.shaders.name(i));
     for (std::size_t e = 0; e < other.entities.size(); ++e) {
@@ -793,6 +798,10 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
             for (const KeyValue& kv : entity.keys) {
                 const auto it = renamed.find(kv.value);
                 const bool rename = it != renamed.end() && (kv.key == "targetname" || is_link(kv.key));
+                if (const auto group = kv.key == "_group" ? new_groups.find(kv.value) : new_groups.end(); group != new_groups.end()) {
+                    if (auto s = set_key(owner, kv.key, group->second); !s) return s.error();
+                    continue;
+                }
                 if (kv.key == "_prefab_id") {
                     if (auto s = set_key(owner, kv.key, new_prefabs[kv.value]); !s) return s.error();
                     continue;

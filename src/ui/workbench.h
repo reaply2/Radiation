@@ -9,6 +9,7 @@
 #include "ui/guide.h"
 #include "ui/play.h"
 #include "ui/release_panel.h"
+#include "ui/sky_panel.h"
 #include "ui/script_panel.h"
 #include "ui/viewport.h"
 
@@ -22,7 +23,7 @@ public:
     void open_map(const std::filesystem::path& path); // asks about unsaved work first
     void request_quit();
     bool quitting() const { return quit_; }
-    bool needs_frames() const { return views_.moving() || (show_script_ && script_.needs_frames()); }
+    bool needs_frames() const { return views_.moving() || release_.waits_for_view() || (show_script_ && script_.needs_frames()); }
 
     Viewports& views() { return views_; }
     AssetBrowser& browser() { return browser_; }
@@ -31,6 +32,7 @@ public:
     ScriptPanel& script() { return script_; }
     BotPanel& bots() { return bots_; }
     ReleasePanel& release() { return release_; }
+    SkyPanel& sky() { return sky_; }
     void show_bots() { show_bots_ = focus_bots_ = true; }
     void show_script() { show_script_ = focus_script_ = true; }
     std::string tools_note; // about the connection for AI assistants, shown in the preferences
@@ -81,6 +83,7 @@ private:
     bool look_changed_ = false;
     BotPanel bots_;
     ReleasePanel release_;
+    SkyPanel sky_;
     TemplateOptions objective_; // what the window for a new one shows
     bool ask_objective_ = false, ask_prefab_ = false;
     std::string prefab_text_, prefab_picture_;

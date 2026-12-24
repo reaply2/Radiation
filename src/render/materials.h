@@ -32,6 +32,8 @@ struct Surface {
     bool alpha_below = false, clamp = false, two_sided = false;
     bool tool = false; // not drawn in the game, such as caulk and clip
     bool sky = false, fog = false;
+    bool self_lit = false; // no light falls on it
+    double cloud_height = 512;
     std::array<double, 3> fog_color{};
     std::vector<std::string> sky_images; // rt, lf, bk, ft, up, dn or nothing
     TexMotion motion;

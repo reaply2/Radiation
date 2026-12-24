@@ -7,6 +7,7 @@
 #include "map/check.h"
 #include "map/edit.h"
 #include "map/io.h"
+#include "map/group.h"
 #include "map/prefab.h"
 #include "map/scene.h"
 #include "render/materials.h"
@@ -127,7 +128,7 @@ public:
     const std::vector<ObjectId>& selection() const { return selection_; }
     std::uint64_t selection_version = 0;
     void select(std::vector<ObjectId> objects);
-    void toggle(ObjectId object);
+    void toggle(ObjectId object); // with all that belongs to it
     bool selected(ObjectId object) const;
     // Single sides of brushes, for textures. Selecting objects forgets them.
     const std::vector<FaceRef>& faces() const { return faces_; }
@@ -164,6 +165,7 @@ public:
     void join();
     void group();
     void ungroup();
+    void ungroup(const std::string& name);
     void make_entity(std::string_view classname);
     void set_detail(bool detail);
     void connect_selection();
