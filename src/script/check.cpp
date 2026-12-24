@@ -263,7 +263,7 @@ private:
                 check_sender(handler, *info);
                 // func_explosive_explode compares the bonus with 5, and no key of a func_explosive sets it.
                 const auto is_five = [](const ScriptAction& a) { return iequals(a.name, "constructible_constructxpbonus") && !a.args.empty() && to_int(a.args[0]) == 5; };
-                if (info->name == "exploded" && std::none_of(block.handlers.begin(), block.handlers.end(), [&](const ScriptHandler& h) { return std::any_of(h.actions.begin(), h.actions.end(), is_five); }))
+                if (info->name == "exploded" && std::none_of(block.handlers.begin(), block.handlers.end(), [&](const ScriptHandler& other) { return std::any_of(other.actions.begin(), other.actions.end(), is_five); }))
                     add(Severity::warning, "The game sends 'exploded' only after 'constructible_constructxpbonus 5' of the same thing, so this never runs.", "Put 'Set the XP for building' with 5 under 'When the map starts', or use 'When it is destroyed or dies'.");
                 // G_Script_GetEventIndex takes the first one that fits.
                 const bool matches = info->has_param && info->param.type != ArgType::ignored && !iequals(handler.event, "pain");
