@@ -147,10 +147,11 @@ void AssetBrowser::search() {
         std::vector<std::pair<int, std::uint32_t>> hits;
         for (std::uint32_t i = 0; i < list->size(); ++i) {
             const AssetItem& item = (*list)[i];
-            if (item.kind != filter.kind || (open_map && !used->contains(item.name)) || (set != sets->end() && !set->names.contains(asset_stem(item.name))) || (filter.favourites && !marks->favourites.contains(item.name))) continue;
+            const bool in_pak = item.name.starts_with(pak_folder);
+            if (item.kind != filter.kind || (item.picture == AssetItem::Picture::lost && !filter.lost && !open_map) || (open_map && !used->contains(item.name)) || (set != sets->end() && !set->names.contains(asset_stem(in_pak ? item.name.substr(pak_folder.size()) : item.name))) || (filter.favourites && !marks->favourites.contains(item.name))) continue;
             const std::string_view file = short_name(item.name);
             const auto tag = marks->tags.empty() ? marks->tags.end() : marks->tags.find(item.name);
-            int score = 0;
+            int score = in_pak ? 10 : 0; // after the real textures
             bool all = true;
             for (const std::string& word : words) {
                 if (file.starts_with(word)) continue;
@@ -192,9 +193,11 @@ void AssetBrowser::draw_item(std::size_t index, float side) {
     if (ImGui::Selectable("##item", chosen, ImGuiSelectableFlags_AllowDoubleClick, {side, side + line + 4})) {
         chosen_ = item.name;
         chosen_kind_ = item.kind;
-        if (const std::string_view name = item.name; (item.kind == AssetKind::texture || item.kind == AssetKind::shader) && name.starts_with("textures/")) {
-            editor_.use_texture(std::string(name.substr(9)));
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) editor_.apply_texture(std::string(name.substr(9)));
+        if (item.kind == AssetKind::texture || item.kind == AssetKind::shader) {
+            if (const std::string name = editor_.brush_name(item.name); !name.empty()) {
+                editor_.use_texture(name);
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) editor_.apply_texture(name);
+            }
         }
         if (item.kind == AssetKind::prefab && on_place && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) on_place(item.name);
         if (item.kind == AssetKind::sound && editor_.assets) sounds_.play(editor_.assets->vfs, item.name, [this](const Error& e) { editor_.report(e); });
@@ -225,7 +228,7 @@ void AssetBrowser::draw_item(std::size_t index, float side) {
     } else {
         list->AddRectFilled({at.x + 3, at.y + 3}, {end.x - 3, end.y - 3}, ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
         if (picture) {
-            const char* text = "no picture";
+            const char* text = item.picture == AssetItem::Picture::tool ? "tool" : "no picture";
             const ImVec2 size = ImGui::CalcTextSize(text);
             list->AddText({at.x + (side - size.x) / 2, at.y + (side - size.y) / 2}, ImGui::GetColorU32(ImGuiCol_TextDisabled), text);
         }
@@ -268,8 +271,11 @@ void AssetBrowser::draw_details() {
         if (sounds_.playing() && sounds_.name() == chosen_) sounds_.stop();
         else sounds_.play(assets.vfs, chosen_, [this](const Error& e) { editor_.report(e); });
     }
-    if ((chosen_kind_ == AssetKind::texture || chosen_kind_ == AssetKind::shader) && chosen_.starts_with("textures/")) {
-        if (ImGui::Button("Use on selection")) editor_.apply_texture(chosen_.substr(9));
+    if (chosen_kind_ == AssetKind::texture || chosen_kind_ == AssetKind::shader) {
+        const std::string name = editor_.brush_name(chosen_);
+        ImGui::BeginDisabled(name.empty());
+        if (ImGui::Button("Use on selection")) editor_.apply_texture(name);
+        ImGui::EndDisabled();
         tooltip("Puts it on the selected sides or objects.");
     }
     bool favourite = editor_.settings.favourites.contains(chosen_);
@@ -356,7 +362,14 @@ void AssetBrowser::draw_folders() {
         for (const auto& [name, folder] : folders_->inside) {
             // Nearly all names start with the same folder, which tells nothing.
             if (name == "textures" || name == "models" || name == "sound") {
-                for (const auto& [inner, next] : folder.inside) draw_folder(inner, next, name + "/" + inner);
+                for (const auto& [inner, next] : folder.inside) {
+                    if (inner != "pak") draw_folder(inner, next, name + "/" + inner);
+                }
+                // Pictures from the rest of the game files.
+                if (const auto pak = folder.inside.find("pak"); pak != folder.inside.end()) {
+                    ImGui::SeparatorText("Other pictures");
+                    for (const auto& [inner, next] : pak->second.inside) draw_folder(inner, next, name + "/pak/" + inner);
+                }
             } else {
                 draw_folder(name, folder, name);
             }
@@ -379,6 +392,11 @@ void AssetBrowser::draw() {
     ImGui::SameLine();
     ImGui::Checkbox("Favourites", &filter_.favourites);
     ImGui::SameLine();
+    if (filter_.kind == AssetKind::texture || filter_.kind == AssetKind::shader) {
+        ImGui::Checkbox("Without picture", &filter_.lost);
+        tooltip("Also shows what the game names but has no picture for. On a wall it looks broken in the game.");
+        ImGui::SameLine();
+    }
     ImGui::SetNextItemWidth(unit * 6);
     ImGui::SliderFloat("##size", &picture_size_, 48, 192, "");
     tooltip("Size of the pictures");

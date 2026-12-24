@@ -33,6 +33,8 @@ struct AssetItem {
     std::string name; // what the game calls it
     std::string file; // image, script, model or sound
     AssetKind kind = AssetKind::texture;
+    // Some shaders of the game name pictures that it does not have.
+    enum class Picture : std::uint8_t { found, tool, lost } picture = Picture::found;
 };
 using AssetList = std::vector<AssetItem>;
 // What a drag from the asset browser carries.
@@ -172,6 +174,8 @@ public:
     bool has_brushes() const;
 
     // ---- Textures
+    // How a brush calls this texture, shader or picture. Empty when it cannot have it.
+    std::string brush_name(const std::string& asset) const;
     void use_texture(const std::string& name); // the one to paint with
     void apply_texture(const std::string& name); // to the selected sides or objects
     using FaceChange = std::function<void(Face&, FaceFormat, const std::vector<Vec3>&, TextureSize)>;

@@ -15,11 +15,13 @@ struct BlendFiles {
     std::string shader;                         // for scripts/, empty when nothing is blended
     std::map<std::string, std::string> pictures; // by name below the game folder
     std::vector<std::string> notes;
+    bool smooth = false; // some shader asks for smooth light
 };
 struct BlendSource {
     std::string image; // what the game draws, such as "textures/temperate_sd/grass.tga"
     std::vector<std::string> parameters; // its surfaceparm lines, for steps and the like
     bool plain = true; // solid and still, so that a smooth shader can stand in for it
+    bool holes = false; // the picture has see-through parts
 };
 // Changes the map, so give it a copy that only the compiler sees.
 BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const std::string& texture)>& look_up);

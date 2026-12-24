@@ -4,7 +4,7 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
-- **Build:** debug, release and address sanitizer presets build without warnings, and the 184 tests pass in debug and release, except two that need real files. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
+- **Build:** debug, release and address sanitizer presets build without warnings, and the 186 tests pass in debug (184 of them, before the last two were added) and release, except two that need real files. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
 - **Building** (see [editor.md](editor.md)): room, block, ramp, stairs, cylinder, cone, arch, curves, doors and windows, cut, hollow, cut out, join, corners and edges, rotate, mirror, painting, texture fit and shift with texture lock, typed sizes, copy and paste, groups. All of it is on visible buttons, in menus and in the command palette.
 - **Entities:** spawn points, lights, models, sounds and all 234 classes from the source of both games, with their settings explained. Links and paths are drawn, and a path can be played.
 - **Ground** (see [editor.md](editor.md) and [ADR 12](adr/0012-finishing-a-map.md)): made, raised, smoothed, flattened and painted with a second texture in the hidden window, with textures of the installed game. The real q3map2 compiled it without a hole, and the compiled map holds the blended surfaces.
@@ -29,6 +29,8 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 - **Compile** with a q3map2 that `tools/q3map2` builds from the source of netradiant-custom: presets, own presets, skipped stages, live log, cancel, clickable problems, the leak line, and the copy to the home folder of the game.
 - **Play in the real game:** Play and Play here compiled the ready room, started ET: Legacy, and the player joined the team. The game ran on an invisible desktop, with its own test home folder. A picture from inside the game shows the room with textures and light. Bots joined on oasis, with the same arguments that the editor uses.
 - **Assets by folder**, and what each map of the game uses.
+- **Pictures outside of the texture folder** (981 in the installed game) can go on walls. A room with one compiled with the real q3map2. It was not looked at in the game.
+- **Arrows on spawn points** follow `angle`, `angles` and `target` as the game reads them. A unit test checks that.
 - **spline-mcp --attach** works with a running editor: build, undo, compile, play, pictures of the map and the window, frame times. It is off until the user allows it.
 - **Random mixes** of 60 building steps, eight times: all brushes stay valid, undo leads back to the exact start and redo to the exact end.
 - **Assets, pictures of the map, map files:** as in milestones 1 and 2.

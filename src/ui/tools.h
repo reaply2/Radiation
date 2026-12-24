@@ -132,6 +132,8 @@ private:
     void done_with_tool();
     void draw_measure(const PaneInput& pane, ImDrawList* list) const;
     void draw_links(const PaneInput& pane, ImDrawList* list);
+    void draw_facings(const PaneInput& pane, ImDrawList* list) const;
+    double start_yaw() const;
 
     Editor& editor_;
     Tool tool_ = Tool::select;
@@ -176,6 +178,7 @@ private:
 
     // Lines between entities that start each other, and spline paths.
     std::vector<EntityLink> links_;
+    std::vector<Facing> facings_;
     std::uint64_t links_version_ = UINT64_MAX, links_document_ = UINT64_MAX;
 };
 

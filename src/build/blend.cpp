@@ -13,8 +13,16 @@ namespace spline {
 std::function<BlendSource(const std::string&)> look_up_in(std::shared_ptr<const Vfs> vfs, const ShaderIndex* shaders) {
     return [vfs, shaders](const std::string& texture) {
         const std::string name = "textures/" + texture;
-        BlendSource out{name + ".tga", {}, true};
+        BlendSource out{name + ".tga", {}, true, false};
         if (!vfs || !shaders) return out;
+        if (name.starts_with(pak_folder)) {
+            out.image = shaders->picture(*vfs, name);
+            if (const auto data = out.image.empty() ? Result<std::string>(std::string()) : vfs->read(out.image); data && !data->empty()) {
+                if (const auto image = decode_image(*data)) out.holes = cut_out(*image);
+            }
+            out.plain = !out.holes;
+            return out;
+        }
         if (const auto* entry = shaders->find(name)) {
             if (const ShaderStage* stage = entry->def.main_stage(); stage && !stage->map.empty() && stage->map[0] != '$') out.image = stage->map == "-" ? name + ".tga" : stage->map;
             Tokenizer words(entry->def.text);
@@ -38,7 +46,8 @@ BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const
     std::vector<Entity> added;
     const std::string light = "\t{\n\t\tmap $lightmap\n\t\tblendFunc filter\n\t}\n";
     const auto base = [](const std::string& image) { return "\t{\n\t\tmap " + image + "\n\t}\n"; };
-    const auto head_of = [](const BlendSource& a) {
+    const auto head_of = [&out](const BlendSource& a) {
+        out.smooth = true;
         std::string head = "\tq3map_nonplanar\n\tq3map_shadeAngle 120\n\tqer_editorimage " + a.image + "\n";
         for (const std::string& p : a.parameters) head += "\tsurfaceparm " + p + "\n";
         return head;
@@ -59,6 +68,28 @@ BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const
         out.shader += "textures/" + name + "\n{\n" + head_of(a) + base(a.image) + light + "}\n";
         return name;
     };
+    // Pictures from outside of textures/ get a shader, because the game has none for them.
+    std::set<std::string> pictures;
+    const auto add_picture = [&](ShaderId shader) {
+        const std::string name = ascii_lower(map.shaders.name(shader));
+        if (!("textures/" + name).starts_with(pak_folder) || !pictures.insert(name).second) return;
+        const BlendSource a = look_up(name);
+        if (a.image.empty()) {
+            out.notes.push_back("The game files do not have the picture for " + name + ".");
+            return;
+        }
+        out.shader += "textures/" + name + "\n{\n\tqer_editorimage " + a.image + "\n";
+        if (a.holes) out.shader += "\tsurfaceparm trans\n\tcull none\n\t{\n\t\tmap " + a.image + "\n\t\talphaFunc GE128\n\t\tdepthWrite\n\t}\n\t{\n\t\tmap $lightmap\n\t\tblendFunc filter\n\t\tdepthFunc equal\n\t}\n}\n";
+        else out.shader += base(a.image) + light + "}\n";
+    };
+    for (const Entity& entity : map.entities) {
+        for (const PrimitivePtr& p : entity.primitives) {
+            if (!p) continue;
+            if (const Brush* brush = p->brush()) {
+                for (const Face& face : brush->faces) add_picture(face.shader);
+            } else if (const Patch* patch = p->patch()) add_picture(patch->shader);
+        }
+    }
     for (std::size_t e = 0; e < map.entities.size(); ++e) {
         Entity& entity = map.entities[e];
         const bool world = e == 0 || entity.classname() == "func_group";

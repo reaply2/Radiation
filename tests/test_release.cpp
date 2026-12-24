@@ -10,6 +10,7 @@
 #include "map/terrain.h"
 #include "script/trace.h"
 #include "temp_dir.h"
+#include "vfs/image.h"
 #include "vfs/pk3.h"
 
 #include <catch2/catch_approx.hpp>
@@ -292,4 +293,24 @@ TEST_CASE("A release holds what the map needs, and tells what is missing", "[pac
     CHECK(missing.find("sound/beach/gone") != std::string::npos);
     CHECK(missing.find("textures/beach/rock") != std::string::npos);
     CHECK(missing.find("sound/beach/wave") == std::string::npos);
+}
+
+TEST_CASE("Pictures from outside of the texture folder work on a brush", "[build]") {
+    TempDir dir;
+    dir.write("game/etmain/pak0.pk3", "");
+    dir.write("game/etmain/models/crate/side.tga", encode_tga(Image{2, 2, std::vector<std::uint8_t>(16, 255), false}));
+    GameProfile profile;
+    profile.base_path = dir / "game";
+    const auto vfs = Vfs::mount(profile);
+    REQUIRE(vfs);
+    const ShaderIndex shaders = ShaderIndex::build(**vfs, profile.kind);
+    CHECK(shaders.exists(**vfs, "textures/pak/models/crate/side"));
+    CHECK_FALSE(shaders.exists(**vfs, "textures/pak/models/crate/top"));
+    auto parsed = parse_map("{\n\"classname\" \"worldspawn\"\n{\n( 0 0 64 ) ( 0 1 64 ) ( 1 0 64 ) pak/models/crate/side 0 0 0 0.5 0.5 0 0 0\n( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) common/caulk 0 0 0 0.5 0.5 0 0 0\n}\n}\n");
+    REQUIRE(parsed);
+    const BlendFiles files = prepare_blends(parsed->map, look_up_in(*vfs, &shaders));
+    CHECK(files.shader.find("textures/pak/models/crate/side\n{") != std::string::npos);
+    CHECK(files.shader.find("map models/crate/side.tga") != std::string::npos);
+    CHECK(files.shader.find("caulk") == std::string::npos);
+    CHECK_FALSE(files.smooth);
 }

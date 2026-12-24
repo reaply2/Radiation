@@ -10,6 +10,12 @@
 
 namespace spline {
 
+// Only names under textures/ can go on a brush. "textures/pak/models/x/y" is
+// our name for the picture of "models/x/y", so that all pictures of the game can
+// be used. The game knows it from a shader that goes with the compiled map.
+constexpr std::string_view pak_folder = "textures/pak/";
+constexpr std::size_t max_texture_name = 63; // MAX_QPATH in q_shared.h, with its end
+
 class ShaderIndex {
 public:
     struct Entry {

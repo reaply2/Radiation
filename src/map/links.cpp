@@ -4,6 +4,9 @@
 #include "map/scene.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <numbers>
 
 namespace spline {
 namespace {
@@ -21,6 +24,36 @@ int control_number(std::string_view key) { // SP_info_train_spline_main in g_mov
 }
 
 } // namespace
+
+std::vector<Facing> find_facings(const MapContent& map) {
+    std::vector<Facing> out;
+    std::unordered_map<std::string, Vec3> names; // of the entities so far
+    for (std::uint32_t i = 1; i < map.entities.size(); ++i) {
+        const Entity& entity = map.entities[i];
+        const std::string_view kind = entity.classname();
+        Vec3 origin;
+        const bool placed = origin_of(entity, origin);
+        if (placed && (iequals(kind, "team_CTF_bluespawn") || iequals(kind, "team_CTF_redspawn") || iequals(kind, "info_player_start") || iequals(kind, "info_player_deathmatch") || iequals(kind, "info_player_intermission"))) {
+            // "angle" and "angles" go to the same place, so the later one counts (G_ParseField in g_spawn.c).
+            Vec3 angles;
+            for (const KeyValue& k : entity.keys) {
+                Vec3 all;
+                if (iequals(k.key, "angles") && parse_vector(k.value, all)) angles = all;
+                else if (iequals(k.key, "angle")) angles = {0, std::strtod(k.value.c_str(), nullptr), 0};
+            }
+            const double pitch = angles.x * std::numbers::pi / 180, yaw = angles.y * std::numbers::pi / 180;
+            Vec3 direction{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+            // A target turns it, but the game only finds what comes earlier in the
+            // file (SP_team_CTF_redspawn in g_team.c, G_PickTarget in g_utils.c).
+            if (const std::string* target = entity.find("target"); target && !target->empty()) {
+                if (const auto it = names.find(ascii_lower(*target)); it != names.end() && length(it->second - origin) > 0.01) direction = normalized(it->second - origin);
+            }
+            if (std::isfinite(direction.x + direction.y + direction.z)) out.push_back({i, origin, direction});
+        }
+        if (const std::string* name = entity.find("targetname"); name && !name->empty()) names.try_emplace(ascii_lower(*name), origin);
+    }
+    return out;
+}
 
 std::vector<EntityLink> find_links(const MapContent& map) {
     std::unordered_map<std::string, std::vector<std::uint32_t>> names;

@@ -40,7 +40,15 @@ AssetList list_assets(const Assets& assets) {
             list.push_back({name, name, AssetKind::model});
         } else if (extension == ".wav" || extension == ".ogg") {
             list.push_back({name, name, AssetKind::sound});
-        } else if (name.starts_with("textures/") && (extension == ".tga" || extension == ".jpg" || extension == ".jpeg" || extension == ".png")) {
+        } else if (extension == ".tga" || extension == ".jpg" || extension == ".jpeg" || extension == ".png") {
+            if (!name.starts_with("textures/")) {
+                // Lightmaps and letters are of no use on a wall.
+                std::string base = std::string(pak_folder) + name.substr(0, dot);
+                if (name.starts_with("maps/") || name.starts_with("fonts/") || base.size() > max_texture_name || !textures.insert(base).second) continue;
+                std::string file = assets.shaders.image_file(*assets.vfs, base);
+                if (!file.empty()) list.push_back({std::move(base), std::move(file), AssetKind::texture});
+                continue;
+            }
             std::string base = name.substr(0, dot);
             if (!textures.insert(base).second) continue;
             std::string file = assets.shaders.image_file(*assets.vfs, base);
@@ -48,10 +56,14 @@ AssetList list_assets(const Assets& assets) {
         }
     }
     for (const auto& [name, entry] : assets.shaders.entries()) {
+        // These we write ourselves when a map is compiled.
+        if (name.starts_with("textures/spline/") || name.starts_with(pak_folder)) continue;
         const std::string& file = assets.shaders.files()[entry.file];
+        AssetItem::Picture picture = AssetItem::Picture::found;
+        if (assets.shaders.picture(*assets.vfs, name).empty()) picture = entry.def.nodraw || entry.def.sky || entry.def.fog || name.starts_with("textures/common/") ? AssetItem::Picture::tool : AssetItem::Picture::lost;
         // Only shaders under textures/ can go on a brush, so those are textures too.
-        if (name.starts_with("textures/")) list.push_back({name, file, AssetKind::texture});
-        list.push_back({name, file, AssetKind::shader});
+        if (name.starts_with("textures/")) list.push_back({name, file, AssetKind::texture, picture});
+        list.push_back({name, file, AssetKind::shader, picture});
     }
     std::sort(list.begin(), list.end(), [](const AssetItem& a, const AssetItem& b) { return a.name != b.name ? a.name < b.name : a.kind < b.kind; });
     return list;
@@ -613,14 +625,22 @@ std::optional<ObjectId> Editor::pick(const Ray& ray, bool deeper, bool smallest)
     return ids.front();
 }
 
+std::string Editor::brush_name(const std::string& asset) const {
+    if (asset.starts_with("textures/")) return asset.substr(9);
+    std::string name = std::string(pak_folder) + asset;
+    if (!assets || name.size() > max_texture_name || assets->shaders.picture(*assets->vfs, asset).empty()) return {};
+    return name.substr(9);
+}
+
 // ---- Drops
 
 void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) {
     std::vector<Hit> hits = visible_hits(ray);
     if (flat_view) smallest_first(scene_, hits);
     if (asset.kind == AssetKind::texture || asset.kind == AssetKind::shader) {
-        if (!asset.name.starts_with("textures/")) {
-            report(Severity::warning, asset.name + " cannot go on a brush. Only names under textures/ can.");
+        const std::string name = brush_name(asset.name);
+        if (name.empty()) {
+            report(Severity::warning, asset.name + " cannot go on a brush. It has no picture, or its name is too long for the game.");
             return;
         }
         const auto hit = std::find_if(hits.begin(), hits.end(), [&](const Hit& h) { return scene_.objects()[h.object].primitive != nullptr; });
@@ -629,7 +649,6 @@ void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) 
             return;
         }
         const ObjectId id = scene_.objects()[hit->object].id;
-        const std::string name = asset.name.substr(9);
         edit("Set texture", [&](MapEdit& step) -> Status {
             if (selected(id) || selected(whole(id))) return step.set_shader(selection_, name);
             return hit->side >= 0 ? step.set_face_shader(id, static_cast<std::size_t>(hit->side), name) : step.set_shader(std::span(&id, 1), name);

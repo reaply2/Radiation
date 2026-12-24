@@ -1237,12 +1237,15 @@ std::optional<Vec3> Tools::entity_place(const PaneInput& pane, std::string_view 
     return tidy(p + normal * reach);
 }
 
+// Players start looking the way the camera looks.
+bool turns_with_view(std::string_view name) { return name.starts_with("team_CTF_") || name.starts_with("info_player"); }
+double Tools::start_yaw() const { return std::round(view_yaw / 45) * 45; }
+
 void Tools::add_entity(const PaneInput& pane) {
     if (!entity_key_.empty() && entity_value_.empty()) return editor_.report(Severity::warning, entity_key_ == "model" ? "Choose a model in Assets first, then click here again." : "Choose a sound in Assets first, then click here again.");
     const auto at = entity_place(pane, entity_);
     if (!at) return;
-    const bool faces = entity_.starts_with("team_CTF_") || entity_.starts_with("info_player");
-    const double angle = faces ? std::round(view_yaw / 45) * 45 : 0;
+    const double angle = turns_with_view(entity_) ? start_yaw() : 0;
     ObjectId made = 0;
     bool extra = false;
     if (editor_.edit(("Place " + entity_).c_str(), [&](MapEdit& e) -> Status {
@@ -1326,10 +1329,11 @@ void draw_map_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU3
 void Tools::draw_links(const PaneInput& pane, ImDrawList* list) {
     const std::uint64_t state = editor_.document().history().state() * 2 + (editor_.live_active() ? 1 : 0);
     // During a drag the ends of the lines follow by themselves. Only bends need a new look.
-    if (links_version_ != state || links_document_ != editor_.document_version || (editor_.live_active() && links_.size() < 1000)) {
+    if (links_version_ != state || links_document_ != editor_.document_version || (editor_.live_active() && links_.size() + facings_.size() < 1000)) {
         links_version_ = state;
         links_document_ = editor_.document_version;
         links_ = find_links(editor_.document().content());
+        facings_ = find_facings(editor_.document().content());
     }
     const bool many = links_.size() > 400;
     const double seconds = ImGui::GetTime();
@@ -1365,6 +1369,57 @@ void Tools::draw_links(const PaneInput& pane, ImDrawList* list) {
                 list->AddTriangleFilled({at.x + dx, at.y + dy}, {at.x - dx - dy, at.y - dy + dx}, {at.x - dx + dy, at.y - dy - dx}, color);
             }
         }
+    }
+}
+
+// An arrow in the colour of the team, from the marker to where the player will look.
+void draw_facing(const PaneInput& pane, ImDrawList* list, Vec3 origin, Vec3 direction, ImU32 color) {
+    const Vec3 start = origin + direction * 16, end = origin + direction * 72;
+    ImVec2 a, b;
+    if (!pane.flat() && dot(start - pane.view.eye, pane.view.forward) < 1) return;
+    if (!pane.flat() && dot(end - pane.view.eye, pane.view.forward) < 1) return;
+    if (!to_screen(pane.view, start, a) || !to_screen(pane.view, end, b)) return;
+    // The head lies flat on the ground, so that the view from above and from the side both show it.
+    Vec3 side = cross(direction, {0, 0, 1});
+    if (length(side) < 0.01) side = {1, 0, 0};
+    side = normalized(side) * 14;
+    const Vec3 neck = origin + direction * 46;
+    const ImU32 dark = IM_COL32(0, 0, 0, 170);
+    draw_line(pane, list, start, neck, dark, 7);
+    ImVec2 p, q, r;
+    if (to_screen(pane.view, end, p) && to_screen(pane.view, neck + side, q) && to_screen(pane.view, neck - side, r)) {
+        for (ImVec2* at : {&p, &q, &r}) at->x += pane.corner.x, at->y += pane.corner.y;
+        list->AddTriangle(p, q, r, dark, 5);
+        draw_line(pane, list, start, neck, color, 4);
+        // Seen from the side it would be nothing but a line.
+        list->AddTriangle(p, q, r, color, 2.5f);
+        list->AddTriangleFilled(p, q, r, color);
+    }
+}
+
+ImU32 facing_color(std::string_view kind) {
+    if (iequals(kind, "team_CTF_bluespawn")) return IM_COL32(90, 165, 255, 255);
+    if (iequals(kind, "team_CTF_redspawn")) return IM_COL32(255, 95, 80, 255);
+    return IM_COL32(120, 220, 140, 255);
+}
+
+void Tools::draw_facings(const PaneInput& pane, ImDrawList* list) const {
+    const auto& entities = editor_.document().content().entities;
+    int checked = 0;
+    for (const Facing& f : facings_) {
+        if (f.entity >= entities.size()) continue;
+        const Entity& entity = entities[f.entity];
+        const bool mine = editor_.selected(entity.id);
+        if ((!mine && !editor_.settings.entities) || !editor_.scene().find(entity.id)) continue;
+        // Not through walls. In a map with hundreds of them the far ones do without.
+        if (!pane.flat() && !mine) {
+            const Vec3 way = f.origin + f.direction * 40 - pane.view.eye;
+            const double away = length(way);
+            if (dot(way, pane.view.forward) < 1 || away > 6000 || ++checked > 200) continue;
+            const auto hits = editor_.visible_hits({pane.view.eye, way * (1 / away)});
+            if (std::any_of(hits.begin(), hits.end(), [&](const Hit& h) { return h.distance < away - 8 && editor_.scene().objects()[h.object].primitive; })) continue;
+        }
+        draw_facing(pane, list, f.origin, f.direction, mine ? ImGui::GetColorU32(colors::selected) : facing_color(entity.classname()));
     }
 }
 
@@ -1434,6 +1489,7 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     if (tool_ == Tool::bots) return;
     if (tool_ == Tool::terrain) return terrain.draw(pane, list);
     draw_links(pane, list);
+    draw_facings(pane, list);
     const ImVec2 corner = pane.corner;
     const float unit = ImGui::GetFontSize();
     const ImU32 orange = ImGui::GetColorU32(colors::selected);
@@ -1492,6 +1548,7 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
             box.min = box.min + *at;
             box.max = box.max + *at;
             draw_box(pane, list, box, orange, 2);
+            if (const double yaw = start_yaw(); turns_with_view(name)) draw_facing(pane, list, *at, {std::cos(yaw * std::numbers::pi / 180), std::sin(yaw * std::numbers::pi / 180), 0}, orange);
             if (const auto last = editor_.document().locate(last_path_); tool_ == Tool::path && last.found()) draw_line(pane, list, place_of(last.entity), *at, orange, 1);
         }
     }

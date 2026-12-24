@@ -49,6 +49,7 @@ const ShaderIndex::Entry* ShaderIndex::find(std::string_view name) const {
 
 std::string ShaderIndex::image_file(const Vfs& vfs, std::string_view name) const {
     const std::string full = normalize_asset_name(name), base = without_extension(full);
+    if (full.starts_with(pak_folder)) return image_file(vfs, std::string_view(full).substr(pak_folder.size()));
     if (full != base && vfs.contains(full)) return full;
     // R_LoadImage in tr_image.c of the original, imageLoaders in tr_common.c of
     // ET: Legacy, which also reads PCX and BMP.
@@ -59,7 +60,7 @@ std::string ShaderIndex::image_file(const Vfs& vfs, std::string_view name) const
     return {};
 }
 
-bool ShaderIndex::exists(const Vfs& vfs, std::string_view name) const { return find(name) || !image_file(vfs, name).empty(); }
+bool ShaderIndex::exists(const Vfs& vfs, std::string_view name) const { return find(name) || !picture(vfs, name).empty(); }
 
 std::string ShaderIndex::picture(const Vfs& vfs, std::string_view name) const {
     if (const Entry* entry = find(name)) {
@@ -70,6 +71,7 @@ std::string ShaderIndex::picture(const Vfs& vfs, std::string_view name) const {
         }
         if (!file.empty()) return file;
     }
+    if (const std::string full = normalize_asset_name(name); full.starts_with(pak_folder)) return picture(vfs, std::string_view(full).substr(pak_folder.size()));
     return image_file(vfs, name);
 }
 

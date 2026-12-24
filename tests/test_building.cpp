@@ -361,3 +361,21 @@ TEST_CASE("Links and paths are found the way the game does it", "[map][building]
     CHECK(half.y == Approx(75));
     CHECK(path_point({0, 0, 0}, path->controls, {300, 0, 0}, 1).x == Approx(300));
 }
+
+TEST_CASE("Spawn points tell where the player will look", "[entities]") {
+    const auto parsed = parse_map("{\n\"classname\" \"worldspawn\"\n}\n"
+                                  "{\n\"classname\" \"info_null\"\n\"targetname\" \"Flag\"\n\"origin\" \"0 200 0\"\n}\n"
+                                  "{\n\"classname\" \"team_CTF_bluespawn\"\n\"origin\" \"0 0 0\"\n\"angle\" \"90\"\n}\n"
+                                  "{\n\"classname\" \"team_CTF_redspawn\"\n\"origin\" \"0 0 0\"\n\"angle\" \"90\"\n\"angles\" \"0 180 0\"\n}\n"
+                                  "{\n\"classname\" \"team_CTF_redspawn\"\n\"origin\" \"0 0 0\"\n\"target\" \"flag\"\n}\n"
+                                  "{\n\"classname\" \"team_CTF_redspawn\"\n\"origin\" \"0 0 0\"\n\"target\" \"late\"\n}\n"
+                                  "{\n\"classname\" \"info_null\"\n\"targetname\" \"late\"\n\"origin\" \"0 200 0\"\n}\n");
+    REQUIRE(parsed);
+    const auto f = find_facings(parsed->map);
+    REQUIRE(f.size() == 4);
+    CHECK(f[0].entity == 2);
+    CHECK(f[0].direction.y == Approx(1));
+    CHECK(f[1].direction.x == Approx(-1)); // the later key counts
+    CHECK(f[2].direction.y == Approx(1));
+    CHECK(f[3].direction.x == Approx(1)); // the game does not know the target yet
+}

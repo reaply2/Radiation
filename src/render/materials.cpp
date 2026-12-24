@@ -20,7 +20,7 @@ Surface resolve_surface(const Assets& assets, std::string_view name) {
     const auto image = [&](std::string_view file) { return assets.shaders.image_file(*assets.vfs, file); };
     const ShaderIndex::Entry* entry = assets.shaders.find(name);
     if (!entry) {
-        out.image = image(name);
+        out.image = assets.shaders.picture(*assets.vfs, name);
         return out;
     }
     const ShaderDef& def = entry->def;
@@ -143,7 +143,11 @@ void Materials::load(MaterialId id) {
         };
         if (!loaded.same) {
             if (!loaded.surface.image.empty()) {
-                if (auto image = decode(loaded.surface.image)) loaded.image = std::move(*image);
+                if (auto image = decode(loaded.surface.image)) {
+                    // As the shader will have it that the compiler gets.
+                    if (name.starts_with(pak_folder) && cut_out(*image)) loaded.surface.alpha_above = 0.5f, loaded.surface.two_sided = true;
+                    loaded.image = std::move(*image);
+                }
             }
             for (const std::string& side : loaded.surface.sky_images) {
                 auto image = decode(side);

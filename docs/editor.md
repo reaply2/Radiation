@@ -252,6 +252,12 @@ Keys without Ctrl work while the mouse was last used in the map. Change all of t
 
 The **Assets** panel shows textures, shaders, models and sounds. Search looks at names and at your own tags. On the left you choose a folder, sorted as in the game files, and above it a map of the game such as goldrush. The list then shows only what that map uses. "The open map" and "Favourites" narrow it too. Click something to see which file it comes from, and which other files it hides. A click on a sound plays it.
 
+The textures also hold the other pictures of the pk3 files, under **Other pictures** in the list of folders: those of models, signs, icons and effects. They work on walls like any texture. Their name in the map begins with `pak/`, and the editor gives the compiler and the game a shader for them, which also goes into a release. Other editors do not know these names.
+
+The game files name some hundred textures that they have no picture for. They would look broken in the game, so the list leaves them out. **Without picture** shows them. "tool" stands for surfaces such as clip, which are never seen.
+
+Spawn points have an arrow that shows where the player will look, blue for the Allies and red for the Axis. A new one looks the way the camera looks. To turn it, use Rotate or its angle in the Inspector.
+
 A click on a texture makes it the current one for building and painting. A double click puts it on everything that is selected. You can also drag it onto a surface. Drag a model or a sound into the map to place it. All of this can be undone.
 
 The editor notices when files in the game folders change, and loads them again.

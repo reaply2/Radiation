@@ -66,6 +66,7 @@ private:
         std::string text;
         AssetKind kind = AssetKind::texture;
         bool favourites = false;
+        bool lost = false; // also those without a picture
         std::string map;    // empty for all, "*" for the open map
         std::string folder; // empty for all, else such as "textures/egypt_walls_sd"
         friend bool operator==(const Filter&, const Filter&) = default;

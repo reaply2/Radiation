@@ -239,7 +239,13 @@ bool open_place(std::string_view bsp, Vec3 place) {
 }
 
 std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs> vfs, const ShaderIndex* shaders) {
-    const bool any = std::any_of(r.map.entities.begin(), r.map.entities.end(), [](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), [](const PrimitivePtr& p) { return p->patch() && blend_of(*p->patch()); }); });
+    // Only maps that need it wait for the list of the game files.
+    const auto uses_pak = [&](ShaderId id) { return ascii_lower(r.map.shaders.name(id)).starts_with(pak_folder.substr(9)); };
+    const auto needs = [&](const PrimitivePtr& p) {
+        if (const Brush* b = p->brush()) return std::any_of(b->faces.begin(), b->faces.end(), [&](const Face& f) { return uses_pak(f.shader); });
+        return p->patch() && (uses_pak(p->patch()->shader) || blend_of(*p->patch()));
+    };
+    const bool any = std::any_of(r.map.entities.begin(), r.map.entities.end(), [&](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), needs); });
     std::optional<ShaderIndex> own;
     if (any && (!vfs || !shaders)) {
         if (auto mounted = Vfs::mount(r.profile)) {
@@ -269,7 +275,7 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
             if (file.find_first_of(" \t") == std::string::npos) names += file.substr(0, file.size() - 7) + "\n";
         }
     }
-    r.smooth = true;
+    r.smooth = files.smooth;
     Status s = save_file(script, files.shader, {.backups = 0});
     if (s) s = save_file(list, names, {.backups = 0});
     for (const auto& [name, data] : files.pictures) {

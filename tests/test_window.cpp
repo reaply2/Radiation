@@ -8,6 +8,7 @@
 #include "map/terrain.h"
 #include "temp_dir.h"
 #include "ui/theme.h"
+#include "vfs/thumbnail.h"
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -854,6 +855,52 @@ TEST_CASE("A tour of the ground, the compiled light and the guide", "[.][tour7]"
     w.app->workbench().actions().run("help.first_map");
     w.run("file.release");
     keep("guide");
+}
+
+TEST_CASE("A tour of spawn arrows and pictures from the pak files", "[.][tour8]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    editor.settings.profiles[0].home_path = path_from_utf8(folder) / "tour8_home";
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    const auto keep = [&](const char* name) {
+        w.app->settle(60);
+        w.keep((std::string(folder) + "/tour8_" + name + ".png").c_str());
+    };
+    w.app->workbench().views().frame_all();
+    keep("arrows");
+    editor.settings.four_views = true;
+    keep("four");
+    editor.settings.four_views = false;
+    std::map<std::string, std::array<int, 3>> count;
+    for (const AssetItem& item : *editor.asset_list) ++count[item.kind == AssetKind::texture ? item.name.starts_with(pak_folder) ? "pak" : "texture" : item.kind == AssetKind::shader ? "shader" : "other"][static_cast<std::size_t>(item.picture)];
+    for (const auto& [name, n] : count) std::printf("%s: %d with a picture, %d tools, %d lost\n", name.c_str(), n[0], n[1], n[2]);
+    for (const Error& e : editor.assets->shaders.problems()) std::printf("problem: %s\n", e.text().c_str());
+    int broken = 0;
+    for (const AssetItem& item : *editor.asset_list) {
+        if (item.kind != AssetKind::texture || item.picture != AssetItem::Picture::found) continue;
+        if (const auto made = make_thumbnail(*editor.assets->vfs, editor.assets->shaders, item.name, {}); !made && ++broken < 20) std::printf("cannot read: %s %s\n", item.name.c_str(), made.error().text().c_str());
+    }
+    std::printf("%d pictures cannot be read\n", broken);
+    AssetBrowser& browser = w.app->workbench().browser();
+    browser.set_folder("textures/pak/models/mapobjects");
+    keep("pictures");
+    const auto item = std::find_if(editor.asset_list->begin(), editor.asset_list->end(), [](const AssetItem& i) { return i.name.starts_with("textures/pak/models/mapobjects/"); });
+    REQUIRE(item != editor.asset_list->end());
+    std::vector<ObjectId> brushes;
+    for (const PrimitivePtr& p : editor.document().content().entities[0].primitives) brushes.push_back(p->id);
+    if (brushes.empty()) for (const Entity& e : editor.document().content().entities) for (const PrimitivePtr& p : e.primitives) brushes.push_back(p->id);
+    editor.select({brushes.front()});
+    editor.apply_texture(editor.brush_name(item->name));
+    w.app->workbench().actions().run("play.compile");
+    REQUIRE(w.app->settle(180));
+    for (const std::string& line : w.app->workbench().play().log()) if (line.find("Couldn't") != std::string::npos) std::printf("%s\n", line.c_str());
+    INFO(w.app->workbench().play().verdict());
+    CHECK(w.app->workbench().play().good());
+    keep("wall");
 }
 
 TEST_CASE("The real game loads a room from the editor", "[.][realgame]") {

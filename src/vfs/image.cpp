@@ -135,6 +135,14 @@ Result<Image> decode_image(std::string_view data) {
     return image;
 }
 
+bool cut_out(const Image& image) {
+    if (!image.has_alpha) return false;
+    std::size_t clear = 0;
+    const std::size_t all = image.rgba.size() / 4;
+    for (std::size_t i = 0; i < all; ++i) clear += image.rgba[i * 4 + 3] < 128;
+    return clear > all / 50 && clear < all - all / 50;
+}
+
 Image shrink(const Image& image, int side) {
     const int largest = std::max(image.width, image.height);
     if (largest <= side) return image;

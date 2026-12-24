@@ -15,6 +15,9 @@ struct Image {
     bool has_alpha = false;         // some pixel is not opaque
 };
 
+// Whether the transparency is a shape, such as a leaf or a sign, and not a leftover.
+bool cut_out(const Image& image);
+
 constexpr int max_image_side = 8192;
 
 // TGA, JPG and PNG. The contents decide, not the file name.
