@@ -66,9 +66,21 @@ public:
         script_stamp_ = stamp;
         script_.history().mark_saved(state);
     }
-    UndoStack& history(bool script) override { return script ? script_.history() : map_.history(); }
-    void step(bool undo, bool script) override {
-        if (script) undo ? script_.undo() : script_.redo();
+    BotState bots() const override { return {bots_.data(), bots_opened_, {}, bots_.history().state(), bots_.history().modified()}; }
+    Status edit_bots(const std::string& label, BotData data) override {
+        return bots_.edit(label, [&](BotData& d) -> Status {
+            d = std::move(data);
+            return {};
+        });
+    }
+    void bots_saved(OpenedBots now, std::uint64_t state, std::uint64_t) override {
+        bots_opened_ = std::move(now);
+        bots_.history().mark_saved(state);
+    }
+    UndoStack& history(Part part) override { return part == Part::script ? script_.history() : part == Part::bots ? bots_.history() : map_.history(); }
+    void step(bool undo, Part part) override {
+        if (part == Part::script) undo ? script_.undo() : script_.redo();
+        else if (part == Part::bots) undo ? bots_.undo() : bots_.redo();
         else static_cast<void>(undo ? map_.history().undo() : map_.history().redo());
     }
     json state() const override { return {{"selection", json::array()}}; }
@@ -98,6 +110,8 @@ private:
     fs::path path_;
     std::optional<FileStamp> stamp_, script_stamp_;
     GraphDocument script_;
+    BotDocument bots_;
+    OpenedBots bots_opened_;
     std::uint64_t version_ = 1;
 };
 
@@ -461,6 +475,23 @@ const std::vector<Entry>& entries() {
              const json other = b.call("compare_screenshot", {{"before", "one.png"}, {"after", "two.png"}, {"save_as", "diff.png"}});
              check(other["same"] == false && other["area"] == json::array({0, 0, 1, 1}) && fs::exists(b.folder() / "project" / "diff.png"), "the difference is wrong");
              check(b.failure("launch_game", {{"profile", "test"}, {"map", "room"}}).find("Preferences") != std::string::npos, "the game starts without permission");
+         }},
+        {{"waypoints", {"load_waypoints", "generate_waypoints", "validate_waypoints", "find_route"}},
+         [](Bench& b) {
+             const std::string doc = b.call("create_map")["document_id"];
+             const auto spawn = [](const char* team, const char* at) { return json{{"op", "add_entity"}, {"classname", team}, {"keys", {{"origin", at}}}}; };
+             b.edit(doc, {{{"op", "add_box"}, {"min", {-512, -512, -16}}, {"max", {512, 512, 0}}, {"texture", "a/b"}}, spawn("team_CTF_redspawn", "-400 0 32"), spawn("team_CTF_bluespawn", "400 0 32")});
+             b.failure("generate_waypoints", {{"document_id", doc}}); // it has no file
+             b.call("save_map", {{"document_id", doc}, {"path", "bots.map"}});
+             const json made = b.finish(b.call("generate_waypoints", {{"document_id", doc}, {"suggest_goals", true}}));
+             check(made["added"].get<int>() > 4 && fs::exists(b.folder() / "project" / "bots.way"), "no waypoints were made");
+             const json read = b.call("load_waypoints", {{"path", "bots.way"}});
+             check(read["waypoints"] == made["waypoints"] && read["points"].size() == read["waypoints"].get<std::size_t>(), "the file has other waypoints");
+             check(b.call("validate_waypoints", {{"document_id", doc}})["errors"] == 0, "the waypoints have errors");
+             const json route = b.call("find_route", {{"path", "bots.map"}, {"from", {-400, 0, 24}}, {"to", {400, 0, 24}}, {"team", "axis"}});
+             check(route["found"] == true && route["length"].get<double>() > 500, "there is no route");
+             b.failure("find_route", {{"path", "bots.map"}, {"from", "NOTHING"}, {"to", {0, 0, 0}}});
+             check(b.call("roundtrip_file", {{"path", "bots.way"}})["ok"] == true, "the file does not come back the same");
          }},
         {{"jobs", {"cancel_job"}},
          [](Bench& b) {

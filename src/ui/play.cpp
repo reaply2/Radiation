@@ -1,5 +1,7 @@
 #include "ui/play.h"
 
+#include "bots/bot_script.h"
+#include "build/bot_install.h"
 #include "core/file_io.h"
 #include "core/platform.h"
 
@@ -8,6 +10,20 @@
 namespace fs = std::filesystem;
 
 namespace spline {
+
+namespace {
+// Waypoints and goals for a map that has none.
+Status make_bots(const MapContent& map, const AssetsPtr& files, BotData& data, JobSystem& jobs, Job& job) {
+    const NavWorld world = NavWorld::build(map, files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(surface_by_name));
+    auto made = generate_waypoints(world, map, {}, {}, jobs, &job);
+    if (!made) return made.error();
+    data.nav = std::move(made->nav);
+    if (data.goals.goals.empty()) {
+        for (const Suggestion& s : suggest_goals(map, game_goals(map), data.goals, WayGraph(data.nav, &world), world, &job)) data.goals.goals.push_back(std::make_shared<const BotGoal>(s.goal));
+    }
+    return {};
+}
+} // namespace
 
 Play::Play(Editor& editor, const fs::path& program_folder) : editor_(editor), program_folder_(program_folder.has_filename() ? program_folder : program_folder.parent_path()) {}
 
@@ -33,6 +49,8 @@ fs::path Play::compiler() const {
     const GameProfile* profile = editor_.settings.active();
     return find_compiler(profile ? *profile : GameProfile{}, program_folder_);
 }
+
+fs::path Play::own_folder() const { return editor_.data_folder.empty() ? fs::temp_directory_path() / "SplineEditor" : editor_.data_folder; }
 
 fs::path Play::output() const {
     const GameProfile* profile = editor_.settings.active();
@@ -97,7 +115,7 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
     r->map = open;
     r->from_scratch = from_scratch;
     const LaunchOptions options = editor_.settings.play;
-    job_ = editor_.jobs.submit("Compile map", [this, r, mode, eye, yaw, options, source = editor_.path(), home = output(), shared = shared_, graph = editor_.script.graph(), scripts = editor_.script.catalogue, &back = editor_.jobs](Job& own) {
+    job_ = editor_.jobs.submit("Compile map", [this, r, mode, eye, yaw, options, source = editor_.path(), home = output(), shared = shared_, graph = editor_.script.graph(), scripts = editor_.script.catalogue, bots = editor_.bots.data(), bot_script = editor_.bots.opened().script, files = editor_.assets, own_dir = own_folder(), &back = editor_.jobs](Job& own) {
         const auto print = [&](std::string_view text) {
             bool tell = false;
             {
@@ -132,6 +150,20 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
                 if (!installed) out->error = installed.error();
                 else out->warnings.insert(out->warnings.end(), installed->begin(), installed->end());
                 if (!out->error && mode != Mode::compile) {
+                    if (options.bots > 0) {
+                        BotData data = bots;
+                        if (data.nav.empty()) {
+                            own.report(1, "Making waypoints for the bots");
+                            if (auto made = make_bots(r->map, files, data, back, own); !made) out->warnings.push_back(made.error().text());
+                            else out->warnings.push_back("This map has no waypoints yet, so the bots use some that were made for this start. Generate your own in the Bots window to keep and change them.");
+                        }
+                        auto folder = install_bots(data, bot_script, r->name, r->profile, options.bots, own_dir / "omni-bot", &own);
+                        if (folder) r->profile.omnibot_path = *folder;
+                        else out->warnings.push_back(folder.error().text());
+                    } else if (std::error_code none; std::filesystem::exists(own_dir / "omni-bot" / "copied.txt", none)) {
+                        // The game remembers that bots were wanted last time.
+                        static_cast<void>(set_bot_count(own_dir / "omni-bot", 0));
+                    }
                     auto command = launch_command(r->profile, r->name, home, options);
                     if (!command) out->error = command.error();
                     else if (auto written = write_join_file(r->profile, r->name, home, options); !written) out->error = written.error();

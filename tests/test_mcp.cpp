@@ -95,7 +95,7 @@ TEST_CASE("Bad messages get the right error", "[mcp]") {
     CHECK(s.raw(R"({"jsonrpc":"2.0","id":1,"result":{}})").is_null());
     CHECK(s.send("resources/list")["error"]["code"] == -32601);
     CHECK(s.send("tools/call", {{"name", "nope"}})["error"]["code"] == -32602);
-    CHECK(s.send("tools/call", {{"name", "load_waypoints"}})["error"]["message"].get<std::string>().find("milestone 6") != std::string::npos);
+    CHECK(planned_tools().empty());
     CHECK(s.send("tools/call", json::object())["error"]["code"] == -32602);
     const json wrong = s.send("tools/call", {{"name", "open_map"}, {"arguments", {{"file", "x"}}}})["result"];
     CHECK(wrong["isError"] == true);

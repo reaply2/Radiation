@@ -1,5 +1,6 @@
 // A short, repeatable fuzz run on every platform. The real fuzzers are in fuzz/.
 #include "core/platform.h"
+#include "fuzz/bot_checks.h"
 #include "fuzz/checks.h"
 #include "fuzz/script_checks.h"
 #include "map/generate.h"
@@ -72,5 +73,24 @@ TEST_CASE("Damaged scripts never crash or change", "[fuzz][script]") {
                                  "a { activate axis { wm_announce \"x \\\"y\\\" z\"\n followspline accum 1 s 10 wait\n } /* c */ pain 50 { }\n}\nentity b{\n}"};
     std::mt19937 random(777);
     for (int i = 0; i < 3000; ++i) fuzz::check_script_text(mutate(seeds[i % 2], random, "{}()\"\n\r;#/* \t0-.9ab$[]\\\x85"));
+    SUCCEED();
+}
+
+TEST_CASE("Damaged bot files never crash or change", "[fuzz][bots]") {
+    NavMap nav;
+    for (std::uint32_t i = 1; i <= 6; ++i) {
+        auto w = std::make_shared<Waypoint>();
+        w->id = i;
+        w->position[0] = static_cast<float>(i) * 100;
+        w->flags = NavFlags{1} << (i * 9);
+        w->name = i == 3 ? "door" : "";
+        w->links = {i % 6 + 1};
+        nav.points.push_back(w);
+    }
+    const std::string seeds[] = {*write_way(nav, 8), *write_way(nav, 9), *write_way_csv(nav),
+                                 "// top\nglobal MapGoals =\n{\n\tDEFEND_a =\n\t{\n\t\tAimVectors = { Vec3(1, 0, 0), },\n\t\tGoalType = \"DEFEND\", // x\n\t\tPosition = Vec3(1.5, -2, 3),\n\t},\n\tVersion = 1,\n};\n",
+                                 "// >>> SplineEditor: x\nglobal SplineBots = { };\n// <<< SplineEditor\nglobal OnMapLoad = function()\n{\n\tSplineBots.OnMapLoad(); // SplineEditor\n\tOnTrigger( \"a \\\"b\", X.y );\n};\n"};
+    std::mt19937 random(777);
+    for (int i = 0; i < 20000; ++i) fuzz::check_bot_file(mutate(seeds[i % 5], random, i % 5 > 1 ? "{}()\"\n\r;,=/* \t0-.9ab" : ""));
     SUCCEED();
 }

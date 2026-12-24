@@ -1,5 +1,7 @@
 #include "bench/script_graph.h"
 
+#include <cmath>
+
 namespace spline::bench {
 
 Graph test_graph(std::size_t nodes) {
@@ -47,6 +49,25 @@ Graph test_graph(std::size_t nodes) {
     while (g.nodes.size() < nodes) make(NodeKind::action, "wait", {"50"});
     arrange(g);
     return g;
+}
+
+NavMap test_waypoints(std::size_t count, const Aabb& area) {
+    NavMap nav;
+    const std::size_t side = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(count))));
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t x = i % side, y = i / side;
+        auto w = std::make_shared<Waypoint>();
+        w->id = static_cast<WayId>(i + 1);
+        const double part = static_cast<double>(side);
+        w->place({area.min.x + area.size().x * static_cast<double>(x) / part, area.min.y + area.size().y * static_cast<double>(y) / part, area.min.z + area.size().z * 0.5});
+        const auto link = [&](std::size_t to) { w->links.push_back(static_cast<WayId>(to + 1)); };
+        if (x > 0) link(i - 1);
+        if (x + 1 < side && i + 1 < count) link(i + 1);
+        if (y > 0) link(i - side);
+        if (i + side < count) link(i + side);
+        nav.points.push_back(std::move(w));
+    }
+    return nav;
 }
 
 } // namespace spline::bench

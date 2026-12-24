@@ -1,4 +1,5 @@
 // The real window, but hidden. Skipped where OpenGL 4.5 is missing.
+#include "build/bot_install.h"
 #include "app/app.h"
 #include "core/crash.h"
 #include "core/local_socket.h"
@@ -1187,6 +1188,178 @@ TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
     if (const char* other = std::getenv("SPLINE_OTHER_MAP")) std::replace(a.begin(), a.end(), std::string("untitled"), std::string(other));
     std::string output;
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(only ? 8 : 35);
+    static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+    std::printf("---- the game\n%s\n", output.c_str());
+}
+
+TEST_CASE("Waypoints are generated, changed with the mouse, undone and saved", "[window][bots]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    BotSession& bots = editor.bots;
+    BotTools& tool = w.tools().bots;
+    editor.ready_room();
+    w.app->settle(10);
+    w.run("bots.generate");
+    REQUIRE(w.app->settle(30));
+    const std::size_t made = bots.data().nav.points.size();
+    REQUIRE(made > 0);
+    CHECK(bots.checked().problems.empty());
+    w.run("tool.bots");
+    w.app->workbench().bots().show_tab(0);
+    w.look({0, 0, 120}, 40, -40);
+    REQUIRE(w.app->settle(10));
+    // Two new ones on the floor, linked with each other.
+    tool.mode = BotMode::add;
+    bots.select({});
+    const auto floor_near = [&](Vec3 p) { // a place without a waypoint
+        for (const Vec3 d : {Vec3{0, 0, 0}, Vec3{40, 0, 0}, Vec3{0, 40, 0}, Vec3{40, 40, 0}}) {
+            const Vec3 at = p + d;
+            if (std::none_of(bots.data().nav.points.begin(), bots.data().nav.points.end(), [&](const WaypointPtr& x) { return std::hypot(x->at().x - at.x, x->at().y - at.y) < 40; })) return at;
+        }
+        return p;
+    };
+    const Vec3 one = floor_near({90, 60, 0});
+    w.click(w.at(one));
+    REQUIRE(bots.data().nav.points.size() == made + 1);
+    const Vec3 two = floor_near({150, 130, 0});
+    w.click(w.at(two));
+    REQUIRE(bots.data().nav.points.size() == made + 2);
+    const WayId a = bots.data().nav.points[made]->id, b = bots.data().nav.points[made + 1]->id;
+    CHECK(length(find_point(bots.data().nav, a)->at() - (one + Vec3{0, 0, 24})) < 6);
+    CHECK(find_point(bots.data().nav, a)->linked(b));
+    CHECK(find_point(bots.data().nav, b)->linked(a));
+    // Moving one is one step.
+    tool.mode = BotMode::select;
+    const Vec3 from = find_point(bots.data().nav, b)->at();
+    const auto steps = bots.document().history().size();
+    w.drag(w.at(from), w.at(from + Vec3{32, -24, 0}));
+    CHECK(length(find_point(bots.data().nav, b)->at() - (from + Vec3{32, -24, 0})) < 4);
+    CHECK(bots.document().history().size() == steps + 1);
+    // Escape takes a drag back.
+    w.start_drag(w.at(find_point(bots.data().nav, b)->at()), w.at(from + Vec3{90, 0, 0}));
+    w.run("edit.deselect");
+    w.tools().cancel();
+    w.mouse(w.at(from), SDL_BUTTON_LEFT, false);
+    CHECK(length(find_point(bots.data().nav, b)->at() - (from + Vec3{32, -24, 0})) < 4);
+    // A flag from the brush.
+    tool.mode = BotMode::paint;
+    tool.flag = nav::sneak;
+    w.click(w.at(find_point(bots.data().nav, a)->at()));
+    CHECK(find_point(bots.data().nav, a)->has(nav::sneak));
+    // Undo and delete mean waypoints while this tool is chosen.
+    w.run("edit.undo");
+    CHECK_FALSE(find_point(bots.data().nav, a)->has(nav::sneak));
+    tool.mode = BotMode::select;
+    w.click(w.at(find_point(bots.data().nav, a)->at()));
+    REQUIRE(bots.selection == std::vector<WayId>{a});
+    const auto entities = editor.document().content().entities.size();
+    w.run("edit.delete");
+    CHECK_FALSE(find_point(bots.data().nav, a));
+    CHECK(editor.document().content().entities.size() == entities);
+    w.run("edit.undo");
+    CHECK(find_point(bots.data().nav, a)->linked(b));
+    // A route between two clicks.
+    tool.mode = BotMode::route;
+    w.click(w.at(find_point(bots.data().nav, a)->at()));
+    w.click(w.at(find_point(bots.data().nav, b)->at()));
+    REQUIRE(bots.route());
+    CHECK(bots.route()->points.size() == 2);
+    for (int tab = 0; tab < 5; ++tab) {
+        w.app->workbench().bots().show_tab(tab);
+        w.app->settle(0.1);
+    }
+    // Saving writes the files beside the map, and opening brings them back.
+    const std::filesystem::path map = w.dir / "bots.map";
+    editor.save(map);
+    REQUIRE(w.app->settle(20));
+    CHECK_FALSE(editor.modified());
+    CHECK(std::filesystem::exists(w.dir / "bots.way"));
+    const NavMap before = bots.data().nav;
+    editor.new_map();
+    CHECK(bots.data().nav.empty());
+    editor.open(map);
+    REQUIRE(w.app->settle(20));
+    CHECK(same_ways(bots.data().nav, before));
+    CHECK(find_point(bots.data().nav, a) != nullptr);
+    CHECK_FALSE(editor.modified());
+    // Another program was faster. Nothing of it is lost.
+    w.dir.write("bots.way", "other");
+    REQUIRE(bots.edit("x", [](BotData& d) { add_point(d.nav, {0, 0, 50}); return Status{}; }));
+    editor.save();
+    REQUIRE(w.app->settle(20));
+    CHECK(bots.conflict);
+    CHECK(w.dir.read("bots.way") == "other");
+    CHECK(editor.modified());
+}
+
+TEST_CASE("Real bots play a map from the editor", "[.][realbots]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    const std::filesystem::path out = path_from_utf8(folder), home = out / "realbots";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.edit("Larger", [&](MapEdit& e) -> Status {
+        std::vector<ObjectId> room;
+        for (const PrimitivePtr& p : editor.document().content().entities[0].primitives) room.push_back(p->id);
+        for (const Entity& entity : editor.document().content().entities) {
+            if (iequals(entity.classname(), "func_group")) room.push_back(entity.id);
+        }
+        if (auto s = resize(editor.document(), e, room, 0, true, 1600, false); !s) return s;
+        return resize(editor.document(), e, room, 1, true, 1000, false);
+    }));
+    const char* only = std::getenv("SPLINE_OBJECTIVE");
+    int row = 0;
+    for (const char* id : {"dynamite", "documents"}) {
+        ++row;
+        if (only && std::string(only) != id) continue;
+        TemplateOptions options;
+        options.id = id, options.name = std::string(id) == "dynamite" ? "Old Wall" : "Plans";
+        options.place = {900, row == 1 ? -100.0 : 500.0, 0};
+        REQUIRE(editor.add_objective(options));
+    }
+    REQUIRE(w.app->settle(60));
+    w.run("bots.generate");
+    REQUIRE(w.app->settle(60));
+    BotSession& bots = editor.bots;
+    REQUIRE(!bots.checked().suggestions.empty());
+    REQUIRE(bots.edit("Add", [&](BotData& d) { for (const Suggestion& s : bots.checked().suggestions) d.goals.goals.push_back(std::make_shared<const BotGoal>(s.goal)); return Status{}; }));
+    REQUIRE(w.app->settle(60));
+    REQUIRE(bots.edit("Add", [&](BotData& d) { d.plan.reactions = bots.checked().reactions; return Status{}; }));
+    REQUIRE(w.app->settle(60));
+    for (const WayProblem& p : bots.checked().problems) std::printf("PROBLEM %s\n", p.message.c_str());
+    for (const PlanProblem& p : bots.checked().plan) std::printf("PROBLEM %s\n", p.message.c_str());
+    w.run("tool.bots");
+    w.app->workbench().views().frame_all();
+    for (int tab = 0; tab < 5; ++tab) {
+        w.app->workbench().bots().show_tab(tab);
+        if (tab == 1 && !bots.data().goals.goals.empty()) bots.goal = bots.data().goals.goals[0]->name;
+        w.app->settle(0.5);
+        w.keep(path_to_utf8(out / ("bots" + std::to_string(tab) + ".png")).c_str());
+    }
+    Play& play = w.app->workbench().play();
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    const auto installed = install_bots(bots.data(), bots.opened().script, "untitled", profile, 8, out / "omni-bot");
+    if (!installed) FAIL(installed.error().text());
+    profile.omnibot_path = *installed;
+    profile.executable = path_from_utf8(server);
+    editor.settings.play.bots = 8;
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1", "+set", "g_warmup", "5"});
+    std::string output;
+    const char* time = std::getenv("SPLINE_SECONDS");
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(time ? std::atoi(time) : 60);
     static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
     std::printf("---- the game\n%s\n", output.c_str());
 }

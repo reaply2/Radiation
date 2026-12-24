@@ -542,7 +542,7 @@ void Editor::fix_all() {
 fs::path Editor::autosave_file() const { return data_folder / "autosave" / (std::to_string(process_id()) + ".map"); }
 
 double Editor::seconds_to_autosave() const {
-    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || (document_->history().state() == autosaved_state_ && script.document().history().state() == autosaved_script_)) return -1;
+    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || (document_->history().state() == autosaved_state_ && script.document().history().state() == autosaved_script_ && bots.document().history().state() == autosaved_bots_)) return -1;
     const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - changed_at_).count();
     return std::max(settings.autosave_minutes * 60 - waited, 0.0);
 }
@@ -553,6 +553,8 @@ void remove_copy(fs::path file) {
     std::error_code ec;
     fs::remove(graph_file_of(script_file_of(file)), ec);
     fs::remove(script_file_of(file), ec);
+    const BotPaths bots = bot_files_of(file);
+    for (const fs::path& f : {bots.way, bots.goals, bots.script, bots.plan}) fs::remove(f, ec);
     fs::remove(file, ec);
     fs::remove(file.replace_extension(".json"), ec);
 }
@@ -564,8 +566,9 @@ void Editor::autosave() {
     if (data_folder.empty() || autosave_job_) return;
     autosaved_state_ = document_->history().state();
     autosaved_script_ = script.document().history().state();
+    autosaved_bots_ = bots.document().history().state();
     autosave_written_ = true;
-    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, graph = script.graph(), scripts = script.catalogue, kind = game(), &system = jobs](Job&) {
+    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, graph = script.graph(), scripts = script.catalogue, kind = game(), bot_data = bots.data(), bot_script = bots.opened().script, &system = jobs](Job&) {
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
         // The note goes first, so that a copy always says where it belongs.
@@ -575,6 +578,11 @@ void Editor::autosave() {
         Status status = save_file(note_file, note.dump(), {.backups = 0});
         if (status && !(graph.nodes.empty() && graph.blocks.empty() && graph.tail.empty())) {
             if (const auto s = save_script(script_file_of(file), graph, compile_graph(graph, *scripts, kind), {.backups = 0}); !s) status = s.error();
+        }
+        if (status && !bot_data.empty()) {
+            OpenedBots from;
+            from.script = bot_script;
+            if (const auto s = save_bots(file, bot_data, from, {.replace = true, .backups = 0}); !s) status = s.error();
         }
         if (status) status = save_file(file, write_map(map), {.backups = 0});
         system.post_to_main([this, status] {

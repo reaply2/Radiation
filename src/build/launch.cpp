@@ -99,11 +99,32 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
             if (auto status = save_file(to, *script, {.backups = 5}); !status) return status.error();
         }
     }
+    // The game looks for the texts of its loading screen here, and complains
+    // when there is no such file (CG_LoadArenaInfo in cg_missionbriefing.c).
+    const fs::path arena = output / "etmain" / "scripts" / (name + ".arena");
+    const fs::path own_arena = source_map.empty() ? fs::path() : source_map.parent_path() / (path_to_utf8(source_map.stem()) + ".arena");
+    const bool has_own = !own_arena.empty() && fs::is_regular_file(own_arena, ec);
     std::vector<std::string> warnings;
     GameProfile seen = profile;
     seen.home_path = output;
     seen.extra_folders.clear();
     if (const auto files = Vfs::mount(seen)) {
+        if (has_own || !(*files)->contains("scripts/" + name + ".arena")) {
+            std::string text = "{\n\tmap \"" + name + "\"\n\tlongname \"" + name + "\"\n\ttype \"wolfmp wolfsw wolflms\"\n\ttimelimit 20\n\taxisRespawnTime 30\n\talliedRespawnTime 20\n\tbriefing \"\"\n\tlmsbriefing \"\"\n\taxiswintext \"\"\n\talliedwintext \"\"\n}\n";
+            // The copy for Play here has another name, and the game compares it.
+            if (has_own) {
+                const auto own = read_file(own_arena, 1 << 20);
+                if (!own) return own.error();
+                text = *own;
+                const std::string before = path_to_utf8(source_map.stem());
+                if (const std::size_t at = text.find('"' + before + '"'); before != name && at != std::string::npos) text.replace(at + 1, before.size(), name);
+            }
+            fs::create_directories(arena.parent_path(), ec);
+            const auto old = read_file(arena, 1 << 20);
+            if (!old || *old != text) {
+                if (auto status = save_file(arena, text, {.backups = 1}); !status) return status.error();
+            }
+        }
         for (const char* ending : {".bsp", ".script"}) {
             const fs::path ours = maps / (name + ending);
             const auto found = (*files)->find_all("maps/" + name + ending);
@@ -149,10 +170,8 @@ Result<ProcessOptions> launch_command(const GameProfile& profile, const std::str
     }
     for (std::string& word : split_options(options.arguments)) a.push_back(std::move(word));
     a.insert(a.end(), {"+devmap", name});
-    if (options.bots > 0) {
-        const std::string count = std::to_string(std::min(options.bots, 63));
-        a.insert(a.end(), {"+bot", "maxbots", count, "+bot", "minbots", count}); // the other way round, Omni-bot lowers the first to its old maximum
-    }
+    // Not "+bot minbots" here: the bots are not loaded yet then, and the server of
+    // ET: Legacy 2.83.2 crashed with it. set_bot_count writes the number instead.
     return command;
 }
 

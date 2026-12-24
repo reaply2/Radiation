@@ -79,6 +79,12 @@ A profile file:
 
 Each of them takes the script as `text`, as `path`, as `graph`, or from the map with `document_id`. In a graph, a wire is `[from id, out pin, to id, in pin]`. Nodes without a place are arranged.
 
+## Bots
+
+`load_waypoints` reads waypoints, goals and reactions. `generate_waypoints` starts a job that makes waypoints, and with `suggest_goals` also goals. `validate_waypoints` lists problems, and `find_route` gives the way for a team. Each takes a `document_id`, or the `path` of a `.map` whose bot files lie beside it. Reading also takes a single `.way` or `.way.csv`.
+
+In the open editor (`document_id` "editor") generating is one undo step, and `undo` with `bots` takes it back. For another map it writes the files beside the map and keeps backups.
+
 ## In the open editor
 
 - The map in the window has the `document_id` `"editor"`. All map tools work with it. Each `apply_edits` is one step in the user's history.

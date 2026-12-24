@@ -151,6 +151,8 @@ Stored in the `nav` folder of the Omni-bot install:
 
 **Player heights** (`bg_public.h`, `bg_misc.c`, ET: Legacy): the top of the box is 48 standing, 24 crouched and 16 prone (`PRONE_BODYHEIGHT_BBOX`). While prone, the legs use a second box from (-13.5, -13.5, -24) to (13.5, 13.5, -14.4).
 
+**Correction:** the Omni-bot 0.92 that ET: Legacy 2.83.2 installs has 678 files of version 9 and one of version 8. It reads both, so version 8 stays the default here.
+
 **`.way` files elsewhere:** the RTCW folders on `stable` hold 115 version 9 and 3 version 8 files. Other games on `master` go back to version 1. Reading version 7 or 8 clears bits 17 and 23.
 
 **`q3map2` picks one brush format per file**, from the first brush it reads (`ParseRawBrush`, `map.cpp`). A file that mixes formats is read wrongly. It also accepts Valve 220 faces. Tokens over 1,023 characters stop it, and patches may be at most 31 points on a side.

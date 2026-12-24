@@ -204,7 +204,7 @@ MapRenderer::~MapRenderer() {
         if (buffer) gl::DeleteBuffers(1, &buffer);
     }
     for (const GLuint array : {surfaces_array_, lines_array_, empty_array_}) gl::DeleteVertexArrays(1, &array);
-    for (const Program* program : {&surface_, &line_, &outline_, &grid_}) gl::DeleteProgram(program->id);
+    for (const Program* program : {&surface_, &line_, &outline_, &grid_, &overlay_}) gl::DeleteProgram(program->id);
 }
 
 Status MapRenderer::make_programs() {
@@ -219,6 +219,7 @@ Status MapRenderer::make_programs() {
         {&line_, "line", glsl::line_vertex, glsl::line_fragment, {"to_clip", "pull", "base_color"}},
         {&outline_, "outline", glsl::outline_vertex, glsl::outline_fragment, {"to_clip", "screen", "width", "pull", "base_color"}},
         {&grid_, "grid", glsl::grid_vertex, glsl::grid_fragment, {"eye", "ahead", "across", "above", "axis", "flat_view", "spacing", "line_color"}},
+        {&overlay_, "overlay", glsl::overlay_vertex, glsl::overlay_fragment, {"to_clip", "screen", "strength"}},
     };
     for (const Source& s : sources) {
         const auto made = make_program(s.name, s.vertex, s.fragment);
@@ -642,6 +643,16 @@ void MapRenderer::build_chunks(const Scene& scene, const Materials& materials) {
 
 // ---- Drawing
 
+void MapRenderer::set_overlay(std::span<const OverlayLine> lines) {
+    overlay_lines_ = lines.size();
+    if (lines.empty()) return;
+    if (overlay_buffer_ == 0) gl::CreateBuffers(1, &overlay_buffer_);
+    if (lines.size() > overlay_room_) overlay_room_ = lines.size() + lines.size() / 2;
+    // A new store, because the card may still read the old one.
+    gl::NamedBufferData(overlay_buffer_, static_cast<GLsizeiptr>(overlay_room_ * sizeof(OverlayLine)), nullptr, GL_DYNAMIC_DRAW);
+    gl::NamedBufferSubData(overlay_buffer_, 0, static_cast<GLsizeiptr>(lines.size_bytes()), lines.data());
+}
+
 void MapRenderer::begin_frame() {
     ring_part_ = (ring_part_ + 1) % ring_parts;
     ring_used_ = 0;
@@ -978,6 +989,27 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
             gl::ProgramUniform1f(outline_.id, outline_.at("width"), visible ? 2.0f : 1.0f);
             gl::ProgramUniform4f(outline_.id, outline_.at("base_color"), 1.0f, 0.62f, 0.2f, visible ? 1.0f : 0.4f);
             gl::MultiDrawArraysIndirect(GL_TRIANGLES, reinterpret_cast<const void*>(offset), static_cast<GLsizei>(n), 0);
+            ++stats_.batches;
+        }
+        gl::DepthMask(GL_TRUE);
+        gl::Disable(GL_BLEND);
+    }
+    if (options.overlay && overlay_lines_ > 0) {
+        gl::BindVertexArray(empty_array_);
+        gl::BindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, overlay_buffer_);
+        gl::UseProgram(overlay_.id);
+        matrix(overlay_);
+        gl::ProgramUniform2f(overlay_.id, overlay_.at("screen"), static_cast<float>(view.width), static_cast<float>(view.height));
+        gl::Enable(GL_BLEND);
+        gl::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        gl::DepthMask(GL_FALSE);
+        // Also faintly behind walls, as the outlines above. Flat views have no behind.
+        for (const bool visible : {false, true}) {
+            if (flat && visible) break;
+            if (visible) gl::Enable(GL_DEPTH_TEST);
+            else gl::Disable(GL_DEPTH_TEST);
+            gl::ProgramUniform1f(overlay_.id, overlay_.at("strength"), visible || flat ? 0.9f : 0.18f);
+            gl::DrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(overlay_lines_ * 6));
             ++stats_.batches;
         }
         gl::DepthMask(GL_TRUE);

@@ -55,6 +55,7 @@ public:
     CompilePreset preset() const;               // the chosen one
     std::filesystem::path compiler() const;
     std::filesystem::path output() const; // the home folder of the game
+    std::filesystem::path own_folder() const; // for files of the editor
     std::vector<std::string> commands() const; // of the chosen preset, for people
     std::uint64_t version = 0;            // grows with every change
 

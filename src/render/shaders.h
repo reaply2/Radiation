@@ -197,6 +197,45 @@ uniform float width;
 out vec4 result;
 void main() { result = vec4(base_color.rgb, base_color.a * clamp(width * 0.5 + 0.5 - abs(across), 0, 1)); })";
 
+// Lines with a colour at each end, two pixels wide.
+inline constexpr const char* overlay_vertex = R"(#version 450 core
+layout(std430, binding = 1) readonly buffer Lines { uvec4 ends[]; };
+uniform mat4 to_clip;
+uniform vec2 screen;
+out float across;
+out vec3 tint;
+void main() {
+    int i = gl_VertexID / 6 * 2, place = gl_VertexID % 6;
+    uvec4 from = ends[i], to = ends[i + 1];
+    vec4 a = to_clip * vec4(uintBitsToFloat(from.xyz), 1), b = to_clip * vec4(uintBitsToFloat(to.xyz), 1);
+    vec3 ca = unpackUnorm4x8(from.w).rgb, cb = unpackUnorm4x8(to.w).rgb;
+    float limit = 0.5;
+    tint = ca;
+    across = 0;
+    if (a.w < limit && b.w < limit) {
+        gl_Position = vec4(2, 2, 2, 1);
+        return;
+    }
+    if (a.w < limit) a = mix(a, b, (limit - a.w) / (b.w - a.w));
+    else if (b.w < limit) b = mix(b, a, (limit - b.w) / (a.w - b.w));
+    vec2 way = (b.xy / b.w - a.xy / a.w) * screen;
+    way = dot(way, way) > 1e-6 ? normalize(way) : vec2(1, 0);
+    bool second = place == 1 || place == 2 || place == 4;
+    float side = place == 0 || place == 1 || place == 3 ? -1.0 : 1.0;
+    vec4 p = second ? b : a;
+    tint = second ? cb : ca;
+    across = side * 1.75;
+    gl_Position = p + vec4(vec2(-way.y, way.x) * across * 2.0 / screen * p.w, 0, 0);
+    gl_Position.z *= 1.003;
+})";
+
+inline constexpr const char* overlay_fragment = R"(#version 450 core
+in float across;
+in vec3 tint;
+uniform float strength;
+out vec4 result;
+void main() { result = vec4(tint, strength * clamp(1.5 - abs(across), 0, 1)); })";
+
 inline constexpr const char* grid_vertex = R"(#version 450 core
 out vec2 place;
 void main() {

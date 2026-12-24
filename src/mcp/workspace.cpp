@@ -154,11 +154,26 @@ Status Workspace::borrow_editor_map(bool live) {
 Status Workspace::editor_map_saved(const Document& document, bool same_file, bool overwrite) {
     EditorLink& editor = *config_.editor;
     ScriptState script;
+    BotState bots;
     if (auto s = editor.on_main([&] {
             script = editor.script();
+            bots = editor.bots();
             editor.saved(document.path, document.stamp, borrowed_state_, borrowed_version_);
         });
         !s) return s;
+    if (bots.modified || !same_file) {
+        if (!same_file) {
+            // No file there is ours. The part of the script written by hand goes along.
+            OpenedBots fresh;
+            fresh.script = bots.opened.script;
+            bots.opened = std::move(fresh);
+        }
+        if (!bots.data.empty() || bots.opened.way.exists || bots.opened.goals.exists) {
+            auto now = save_bots(document.path, bots.data, bots.opened, {.replace = overwrite});
+            if (!now) return now.error();
+            if (auto s = editor.on_main([&] { editor.bots_saved(std::move(*now), bots.state, borrowed_version_); }); !s) return s;
+        }
+    }
     const Graph& g = script.graph;
     const bool nothing = g.nodes.empty() && g.blocks.empty() && g.tail.empty() && g.variables.empty() && g.functions.empty();
     const bool known = same_file && script.stamp;

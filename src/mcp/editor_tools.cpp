@@ -77,7 +77,7 @@ Result<json> invoke_editor_action(Workspace& ws, const json& args) {
     const auto look = [&] {
         const UndoStack& history = (*editor)->document().history();
         after = history.position();
-        out = {{"modified", history.modified() || (*editor)->script().modified}, {"state", (*editor)->state()}, {"changes", json::array()}};
+        out = {{"modified", history.modified() || (*editor)->script().modified || (*editor)->bots().modified}, {"state", (*editor)->state()}, {"changes", json::array()}};
         // What the action did to the map, by the names of the undo steps.
         if (version == (*editor)->version()) {
             for (std::size_t i = before; i < after; ++i) out["changes"].push_back(history.label(i));

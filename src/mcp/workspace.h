@@ -77,6 +77,7 @@ public:
     // is only allowed on the main thread, or else a copy to read.
     Status borrow_editor_map(bool live);
     void return_editor_map() { documents_.erase(editor_document); }
+    JobSystem& job_system() { return job_system_; }
     EditorLink* editor() const { return config_.editor; }
     Result<const GameProfile*> profile(const std::string& name) const;
 
@@ -84,7 +85,7 @@ public:
     Result<std::shared_ptr<const ScriptCatalogue>> script_catalogue();
 
     // After the borrowed copy was written to a file.
-    // The script goes to its file too. Fails when only that part failed.
+    // The script and the bot files go to their files too. Fails when only that part failed.
     Status editor_map_saved(const Document& document, bool same_file, bool overwrite);
 
 private:

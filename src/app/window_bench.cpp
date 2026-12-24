@@ -162,6 +162,30 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
             };
         };
     };
+    const auto waypoints = [&](bool move) {
+        return [&, move]() -> std::function<double()> {
+            const auto run = fly("textured", false)();
+            app.workbench().views().tools().choose(Tool::bots);
+            static_cast<void>(editor.bots.edit("Test", [&](BotData& d) -> Status {
+                d.nav = bench::test_waypoints(10000, editor.scene().bounds());
+                return {};
+            }));
+            frame();
+            return [&editor, run, move, frame] {
+                if (editor.bots.data().nav.points.size() != 10000) throw std::runtime_error("the waypoints are gone");
+                if (!move) return run();
+                const double start = now_ms();
+                static_cast<void>(editor.bots.edit("Move", [&](BotData& d) -> Status {
+                    Waypoint w = *d.nav.points[5000];
+                    w.position[2] += 1;
+                    d.nav.points[5000] = std::make_shared<const Waypoint>(w);
+                    return {};
+                }));
+                frame();
+                return now_ms() - start;
+            };
+        };
+    };
     const std::string program_text = path_to_utf8(program), game_text = path_to_utf8(game);
     std::vector<bench::Scenario> scenarios{
         {"window_start", "Start the program until its first frame", 1500, 20, [&] { return [&] { return start_program(program_text, game_text, false); }; }},
@@ -235,6 +259,8 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
                  return (cpu_ms() - before) / 5;
              };
          }},
+        {"window_waypoints_10000", "One frame while flying over map L with 10,000 waypoints and their links", 8, 600, waypoints(false)},
+        {"window_waypoints_move", "Move one of these waypoints and draw the next frame", 16, 200, waypoints(true)},
         {"window_script_2000", "One frame while moving over a script with 2,000 nodes", 8, 400, script(1, false)},
         {"window_script_2000_far", "The same from so far away that every node shows", 8, 400, script(0.08f, false)},
         {"window_script_2000_drag", "Drag 20 nodes of it, from far away", 8, 300, script(0.08f, true)},

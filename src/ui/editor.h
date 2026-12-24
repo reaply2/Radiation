@@ -10,6 +10,7 @@
 #include "map/scene.h"
 #include "render/materials.h"
 #include "script/templates.h"
+#include "ui/bot_session.h"
 #include "ui/script_session.h"
 #include "ui/settings.h"
 #include "vfs/map_sets.h"
@@ -81,8 +82,9 @@ public:
     const Scene& scene() const { return scene_; }
     const std::filesystem::path& path() const { return path_; }
     std::string title() const;
-    bool modified() const { return document_->history().modified() || script.modified(); } // the map or its script
+    bool modified() const { return document_->history().modified() || script.modified() || bots.modified(); } // the map, its script or its bot files
     ScriptSession script{*this};
+    BotSession bots{*this};
     void script_changed(); // for the copies after a crash
     bool loading() const { return load_job_ != nullptr; }
     bool saving() const { return save_job_ != nullptr; }
@@ -218,7 +220,7 @@ public:
 
     // Call once per frame. Starts checks that became due.
     void update();
-    bool busy() const { return mounting() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr || script.checking(); }
+    bool busy() const { return mounting() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr || script.checking() || bots.checking(); }
 
     // ---- Copies for after a crash, in the data folder
     struct Recovered {
@@ -252,7 +254,7 @@ private:
     std::filesystem::path path_;
     std::optional<FileStamp> stamp_;
     std::vector<ObjectId> selection_;
-    std::uint64_t autosaved_script_ = 0;
+    std::uint64_t autosaved_script_ = 0, autosaved_bots_ = 0;
     // Made when somebody asks, because a selection can hold the whole map.
     mutable std::unordered_set<ObjectId> selected_;
     mutable Aabb selected_box_;

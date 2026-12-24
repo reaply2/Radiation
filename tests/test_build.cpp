@@ -1,3 +1,4 @@
+#include "build/bot_install.h"
 #include "build/compile.h"
 #include "build/launch.h"
 #include "map/building.h"
@@ -204,7 +205,6 @@ TEST_CASE("The game starts in the map", "[build][launch]") {
     CHECK(at("r_fullscreen") == static_cast<std::ptrdiff_t>(a.size())); // the game would save it over the player's own
     CHECK(at("g_gravity") < at("+devmap")); // settings only count before the map
     CHECK(a[static_cast<std::size_t>(at("+devmap")) + 1] == "beach");
-    CHECK(at("minbots") > at("+devmap"));
     // ET: Legacy refuses this.
     CHECK_FALSE(launch_command(profile, "beach", dir / "game", options));
     profile.executable.clear();
@@ -254,6 +254,11 @@ TEST_CASE("A finished map goes where the game finds it", "[build][launch]") {
     CHECK(dir.read("home/etmain/scripts/q3map2_beach.shader") == "shader");
     CHECK(read_file(backup_path(dir / "home/etmain/maps/beach.script", 1), 100).operator*() == "old script");
     CHECK(dir.read("mine/Beach.map") == "map");
+    // The game complains when a map has no arena file. A map may bring its own.
+    CHECK(dir.read("home/etmain/scripts/beach.arena").find("\"beach\"") != std::string::npos);
+    dir.write("mine/Beach.arena", "{ map \"Beach\" longname \"The Beach\" }");
+    REQUIRE(install());
+    CHECK(dir.read("home/etmain/scripts/beach.arena") == "{ map \"beach\" longname \"The Beach\" }");
     // The mod folder comes before etmain, so this one would win.
     dir.write("home/legacy/maps/beach.bsp", "in the way");
     warnings = install();
@@ -346,4 +351,37 @@ TEST_CASE("q3map2 compiles a room and finds a hole", "[build][q3map2]") {
     REQUIRE(result);
     CHECK(result->leaked);
     CHECK(result->leak_line.size() > 1);
+}
+
+TEST_CASE("Bots are installed beside the game and not in it", "[build][bots]") {
+    TempDir dir;
+    const std::string cfg = "[Log]\nMinBots = 3\n[ServerManager]\nMaxBots = 20\nOther = 1\n";
+    dir.write("game/legacy/omni-bot/omnibot_et.dll", "x");
+    dir.write("game/legacy/omni-bot/et/user/omni-bot.cfg", cfg);
+    dir.write("own bots/omnibot_et.dll", "x");
+    GameProfile profile;
+    profile.base_path = dir / "game";
+    BotData data;
+    auto w = std::make_shared<Waypoint>();
+    w->id = 1;
+    data.nav.points.push_back(w);
+    // Found by the editor, and chosen by the user: a folder in the game is only copied from.
+    for (const bool chosen : {false, true}) {
+        if (chosen) profile.omnibot_path = dir / "game/legacy/omni-bot";
+        const auto to = install_bots(data, "", "beach", profile, 6, dir / (chosen ? "copy 2" : "copy 1"));
+        REQUIRE(to);
+        CHECK(*to == dir / (chosen ? "copy 2" : "copy 1"));
+        CHECK(fs::exists(*to / "omnibot_et.dll"));
+        CHECK(fs::exists(*to / "et" / "nav" / "beach.way"));
+        const auto text = read_file(*to / "et" / "user" / "omni-bot.cfg", 10000);
+        REQUIRE(text);
+        CHECK(*text == "[Log]\nMinBots = 3\n[ServerManager]\nMinBots = 6\nMaxBots = 6\nOther = 1\n");
+        CHECK(dir.read("game/legacy/omni-bot/et/user/omni-bot.cfg") == cfg);
+        CHECK_FALSE(fs::exists(dir / "game/legacy/omni-bot/et/nav"));
+    }
+    profile.omnibot_path = dir / "own bots";
+    const auto own = install_bots(data, "", "beach", profile, 6, dir / "copy 3");
+    REQUIRE(own);
+    CHECK(*own == dir / "own bots");
+    CHECK(fs::exists(dir / "own bots/et/nav/beach.way"));
 }

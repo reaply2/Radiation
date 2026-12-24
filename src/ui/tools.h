@@ -4,13 +4,14 @@
 #include "map/links.h"
 #include "render/camera.h"
 #include "ui/actions.h"
+#include "ui/bot_tools.h"
 #include "ui/editor.h"
 
 #include <array>
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path, bots };
 
 struct ToolInfo {
     Tool tool;
@@ -40,10 +41,11 @@ void draw_map_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU3
 
 class Tools {
 public:
-    explicit Tools(Editor& editor) : editor_(editor) {}
+    explicit Tools(Editor& editor) : bots(editor), editor_(editor) {}
 
     Tool tool() const { return tool_; }
     void choose(Tool tool);
+    BotTools bots;
     void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
     // Escape: first the running drag, then the tool, then the selection.
     void cancel();
@@ -59,7 +61,7 @@ public:
     void input(const PaneInput& pane);
     void draw(const PaneInput& pane, ImDrawList* list);
     std::string hint(const PaneInput& pane) const;
-    bool dragging() const { return drag_ != Drag::none; }
+    bool dragging() const { return drag_ != Drag::none || bots.dragging(); }
     // The arrows as they were drawn last, in pixels of their view. For tests.
     struct ShownArrow { int axis; ImVec2 from, to; };
     std::vector<ShownArrow> shown_arrows() const;

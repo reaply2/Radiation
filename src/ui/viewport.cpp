@@ -71,6 +71,7 @@ DrawOptions Viewports::options(double seconds) const {
     o.tool_surfaces = s.tool_surfaces;
     o.look_inside = s.look_inside;
     o.entities = s.entities;
+    o.overlay = s.show_bots || tools_.tool() == Tool::bots;
     o.brightness = s.brightness;
     o.seconds = s.animate ? seconds : 0;
     return o;
@@ -108,6 +109,11 @@ void Viewports::frame_selection() {
 void Viewports::show(ObjectId object) {
     editor_.select({object});
     frame_selection();
+}
+
+void Viewports::look_at(Vec3 place) {
+    camera_.position = place - camera_.forward() * 320;
+    for (std::size_t i = 1; i < panes_.size(); ++i) panes_[i].flat.center = place;
 }
 
 Vec3 Viewports::seen_from_camera(Vec3 way) const {
@@ -247,10 +253,15 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
         drawn_selection_ = editor_.selection_version;
     }
     DrawOptions o = options(seconds);
+    if (o.overlay) {
+        bool changed = false;
+        const auto& lines = tools_.bots.lines(changed);
+        if (changed) renderer_.set_overlay(lines), ++overlay_version_;
+    }
     if (!pane.perspective) o.mode = DrawMode::wireframe; // solid surfaces would hide the map
-    std::array<double, 21> now{view.eye.x, view.eye.y, view.eye.z, view.forward.x, view.forward.y, view.forward.z, view.center.x, view.center.y, view.center.z, view.scale,
+    std::array<double, 22> now{view.eye.x, view.eye.y, view.eye.z, view.forward.x, view.forward.y, view.forward.z, view.center.x, view.center.y, view.center.z, view.scale,
                                static_cast<double>(o.mode), static_cast<double>(o.edges), static_cast<double>(o.grid), o.grid_size, static_cast<double>(o.tool_surfaces), static_cast<double>(o.entities) + (o.look_inside ? 2 : 0), o.seconds,
-                               o.brightness, static_cast<double>(scene_version_), static_cast<double>(materials_version_), static_cast<double>(editor_.selection_version)};
+                               o.brightness, static_cast<double>(scene_version_), static_cast<double>(materials_version_), static_cast<double>(editor_.selection_version), o.overlay ? static_cast<double>(overlay_version_) : -1};
     if (resized || pane.drawn.size() != now.size() || !std::equal(now.begin(), now.end(), pane.drawn.begin())) {
         renderer_.draw(editor_.scene(), view, o, materials_, pane.target);
         pane.drawn.assign(now.begin(), now.end());

@@ -24,7 +24,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), bots_(editor, views_.tools().bots) {
     add_actions();
     if (editor_.settings.key_preset == "NetRadiant") actions_.use_preset(netradiant_keys());
     // The layout of an older version has no place for the tools.
@@ -52,6 +52,9 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
     views_.leak_line = [this]() -> const std::vector<Vec3>& { return play_.leak_line(); };
     script_.on_open = [this] { show_script(); };
     script_.on_pick = [this] { focus_map_ = true; };
+    bots_.on_open_tool = [this] { views_.tools().choose(Tool::bots), focus_map_ = true; };
+    bots_.on_look = [this](Vec3 p) { views_.look_at(p); };
+    bots_.camera = [this] { return std::pair(views_.camera().position, views_.camera().forward()); };
     editor_.on_show = [this](ObjectId id) { views_.show(id); };
     editor_.on_conflict = [this](fs::path path, std::function<void()> then) {
         conflict_path_ = std::move(path);
@@ -174,14 +177,20 @@ void Workbench::add_actions() {
     panel("window.assets", "Assets", &show_assets_);
     panel("window.problems", "Problems", &show_problems_);
     panel("window.compile", "Compile", &show_compile_);
+    actions_.add({"window.bots", "Bots", "Where bots walk, what they want, and what they do when something happens.", ImGuiMod_Shift | ImGuiKey_F4, 0, [this] { show_bots(); }, {}, {}});
+    actions_.add({"bots.generate", "Generate waypoints", "Looks where players can go in this map. Waypoints that you made stay.", 0, 0, [this] { show_bots(); editor_.bots.generate({}); }, [this] { return !editor_.bots.generating(); }, {}});
     actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
     // While the Script window has the focus, these work on its nodes.
     for (const char* id : {"edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select_all", "edit.deselect", "view.frame", "view.frame_all"}) {
         Action* action = actions_.find(id);
-        action->run = [this, id, old = action->run] { script_.focused() ? static_cast<void>(script_.command(id, false)) : old(); };
-        action->enabled = [this, id, old = action->enabled] { return script_.focused() ? script_.command(id, true) : !old || old(); };
+        action->run = [this, id, old = action->run] {
+            if (script_.focused()) static_cast<void>(script_.command(id, false));
+            else if (bots_in_hand() && bots_.command(id, true)) static_cast<void>(bots_.command(id, false));
+            else old();
+        };
+        action->enabled = [this, id, old = action->enabled] { return script_.focused() ? script_.command(id, true) : (bots_in_hand() && bots_.command(id, true)) || !old || old(); };
     }
     panel("window.messages", "Messages", &show_messages_);
     actions_.add({"window.reset", "Reset layout", "Puts all panels back where they were at the first start.", 0, 0, [this] { reset_layout_ = true; }, {}, {}});
@@ -232,7 +241,7 @@ void Workbench::draw_menus() {
             if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
             actions_.menu_item(t.id);
         }
-        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "script.objective"});
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "script.objective", "bots.generate"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
@@ -250,7 +259,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        items({"window.script", "", "window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
+        items({"window.script", "window.bots", "", "window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -391,6 +400,7 @@ void Workbench::draw_tools() {
     place("place.model", "Model", "5 1 9 3 9 7 5 9 1 7 1 3 5 1,1 3 5 5 9 3,5 5 5 9", "misc_model");
     place("place.sound", "Sound", "1 4 3 4 6 1 6 9 3 6 1 6 1 4,7 3 8 5 7 7,8 2 9 5 8 8", "target_speaker");
     tool(Tool::path, "Path");
+    tool(Tool::bots, "Waypoints");
     if (ImGui::Button("Objective...", {room, 0})) actions_.run("script.objective");
     tooltip("Blow up a wall, steal documents, build a bridge, capture a flag and more. The script comes with it.");
     if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
@@ -971,10 +981,11 @@ void Workbench::default_layout(ImGuiID dock) {
     for (const char* name : {"Outliner", "History"}) ImGui::DockBuilderDockWindow(name, below);
     ImGui::DockBuilderDockWindow("Map", center);
     ImGui::DockBuilderDockWindow("Script###Script", center);
+    ImGui::DockBuilderDockWindow("Bots###Bots", right);
     ImGui::DockBuilderDockWindow("Inspector", right);
     for (const char* name : {"Assets", "Problems###Problems", "Compile", "Messages"}) ImGui::DockBuilderDockWindow(name, bottom);
     ImGui::DockBuilderFinish(dock);
-    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_compile_ = show_tools_ = show_outliner_ = show_history_ = show_script_ = true;
+    show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_compile_ = show_tools_ = show_outliner_ = show_history_ = show_script_ = show_bots_ = true;
     focus_map_ = true;
 }
 
@@ -1035,6 +1046,16 @@ void Workbench::draw(double seconds, float seconds_passed) {
         ImGui::End();
     } else script_.hidden();
     panel("Tools", show_tools_, [&] { draw_tools(); });
+    if (show_bots_) {
+        if (!ImGui::FindWindowSettingsByID(ImHashStr("###Bots"))) {
+            if (const ImGuiWindow* beside = ImGui::FindWindowByName("Inspector"); beside && beside->DockId) ImGui::SetNextWindowDockID(beside->DockId, ImGuiCond_FirstUseEver);
+        }
+        if (focus_bots_) ImGui::SetNextWindowFocus();
+        focus_bots_ = false;
+        if (ImGui::Begin("Bots###Bots", &show_bots_)) bots_.draw();
+        else bots_.hidden();
+        ImGui::End();
+    } else bots_.hidden();
     panel("Inspector", show_inspector_, [&] { inspector_.draw(); });
     panel("Outliner", show_outliner_, [&] { outliner_.draw(); });
     panel("History", show_history_, [&] { outliner_.draw_history(); });

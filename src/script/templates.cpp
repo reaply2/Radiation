@@ -247,8 +247,9 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
     if (options.id == "dynamite") {
         // Dynamite needs a trigger_objective_info of the other team around it, and
         // class 3 for the damage, see G_ExplodeMissile in g_missile.c and
-        // SP_func_explosive in g_mover.c.
-        if (auto s = main_part("func_explosive", box_of(at(-8, -64, 0), at(8, 64, 128)), {{"targetname", base}, {"scriptname", base}, {"health", "0"}, {"constructible_class", "3"}, {"type", "brick"}, {"mass", "200"}}); !s) return s.error();
+        // SP_func_explosive in g_mover.c. With health 0 bots would leave it alone, and
+        // with more the class still keeps weaker weapons from breaking it (G_Damage).
+        if (auto s = main_part("func_explosive", box_of(at(-8, -64, 0), at(8, 64, 128)), {{"targetname", base}, {"scriptname", base}, {"health", "100"}, {"constructible_class", "3"}, {"type", "brick"}, {"mass", "200"}}); !s) return s.error();
         if (auto s = solid("trigger_objective_info", around(body, 64), "common/trigger", {{"target", base}, {"targetname", base + "_area"}, {"scriptname", base + "_area"}, {"track", "the " + name}, {"shortname", name}, {"spawnflags", std::to_string(std::atoi(defend_flag.c_str()) + 16)}, {"score", "10"}}); !s) return s.error();
         if (auto s = numbered(true); !s) return s.error();
         script(R"(@x@

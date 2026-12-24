@@ -2,6 +2,7 @@
 // The whole window: menus, panels, dialogs and the status bar.
 #include "ui/actions.h"
 #include "ui/asset_browser.h"
+#include "ui/bot_panel.h"
 #include "ui/game_setup.h"
 #include "ui/inspector.h"
 #include "ui/outliner.h"
@@ -26,6 +27,8 @@ public:
     GameSetup& setup() { return setup_; }
     Play& play() { return play_; }
     ScriptPanel& script() { return script_; }
+    BotPanel& bots() { return bots_; }
+    void show_bots() { show_bots_ = focus_bots_ = true; }
     void show_script() { show_script_ = focus_script_ = true; }
     std::string tools_note; // about the connection for AI assistants, shown in the preferences
     bool tools_good = false;
@@ -33,6 +36,7 @@ public:
     Actions& actions() { return actions_; }
 
 private:
+    bool bots_in_hand() const { return bots_.focused() || views_.tools().tool() == Tool::bots; } // undo and delete mean waypoints then
     void add_actions();
     void draw_menus();
     void draw_toolbar();
@@ -68,6 +72,7 @@ private:
     Outliner outliner_;
     Play play_;
     ScriptPanel script_;
+    BotPanel bots_;
     TemplateOptions objective_; // what the window for a new one shows
     bool ask_objective_ = false;
     std::size_t leak_place_ = 0;
@@ -76,7 +81,7 @@ private:
 
     bool quit_ = false, reset_layout_ = false;
     bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
-    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false, show_bots_ = true, focus_bots_ = false;
     bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog
     bool ask_unsaved_ = false, ask_conflict_ = false;

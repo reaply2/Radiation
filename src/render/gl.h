@@ -9,7 +9,7 @@
 namespace spline {
 
 #define SPLINE_GL_FUNCTIONS(X)                                                                                                             \
-    X(ActiveTexture, ACTIVETEXTURE) X(AttachShader, ATTACHSHADER) X(BindBuffer, BINDBUFFER) X(BindBufferBase, BINDBUFFERBASE)              \
+    X(NamedBufferData, NAMEDBUFFERDATA) X(ActiveTexture, ACTIVETEXTURE) X(AttachShader, ATTACHSHADER) X(BindBuffer, BINDBUFFER) X(BindBufferBase, BINDBUFFERBASE)              \
     X(BindBufferRange, BINDBUFFERRANGE) X(BindFramebuffer, BINDFRAMEBUFFER) X(BindTextureUnit, BINDTEXTUREUNIT)                            \
     X(BindVertexArray, BINDVERTEXARRAY) X(BlendFunc, BLENDFUNC) X(BlitNamedFramebuffer, BLITNAMEDFRAMEBUFFER)                              \
     X(CheckNamedFramebufferStatus, CHECKNAMEDFRAMEBUFFERSTATUS) X(ClearNamedFramebufferfv, CLEARNAMEDFRAMEBUFFERFV)                        \

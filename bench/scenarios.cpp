@@ -1,6 +1,8 @@
 #include "bench/scenarios.h"
 
 #include "bench/script_graph.h"
+#include "bots/nav_generate.h"
+#include "bots/routes.h"
 #include "core/platform.h"
 #include "map/brush_geometry.h"
 #include "map/check.h"
@@ -164,6 +166,31 @@ std::vector<Scenario> make() {
                             static const char* const queries[] = {"w", "wall", "textures brick dark", "zzzz", "plank_door tga", "499"};
                             const char* query = queries[i++ % 6];
                             return time_ms([&] { static_cast<void>(vfs->search(query, 200)); });
+                        };
+                    }});
+    list.push_back({"generate_waypoints_m", "Make the waypoints for map M, with a ground of 16,384 units under its middle", 10000, 5, [] {
+                        // Map M alone is blocks in the air, and nobody could walk far.
+                        auto map = std::make_shared<MapContent>(document('M')->content());
+                        auto ground = std::make_shared<Primitive>();
+                        ground->id = map->next_id++;
+                        ground->data = make_box({-8192, -8192, -16}, {8192, 8192, 0}, map->shaders.intern("common/caulk"));
+                        map->entities[0].primitives.push_back(std::move(ground));
+                        Entity& spawn = map->entities.emplace_back();
+                        spawn.id = map->next_id++;
+                        spawn.keys = {{"classname", "team_CTF_redspawn", {}, {}, {}}, {"origin", "-32 -32 32", {}, {}, {}}};
+                        return [map, jobs = std::make_shared<JobSystem>()] {
+                            return time_ms([&] {
+                                const auto made = generate_waypoints(NavWorld::build(*map, surface_by_name), *map, {}, {}, *jobs);
+                                require(made);
+                                if (made->nav.points.size() < 2000) throw std::runtime_error("too few waypoints: " + std::to_string(made->nav.points.size()));
+                            });
+                        };
+                    }});
+    list.push_back({"check_waypoints_10000", "Look for problems in 10,000 waypoints of map M, as after each edit", 0, 20, [] {
+                        const auto doc = document('M');
+                        auto world = std::make_shared<const NavWorld>(NavWorld::build(doc->content(), surface_by_name));
+                        return [world, nav = test_waypoints(10000, Aabb({-4096, -4096, 0}, {4096, 4096, 512}))] {
+                            return time_ms([&] { static_cast<void>(check_ways(nav, WayGraph(nav, world.get()), {world.get(), nullptr, {}})); });
                         };
                     }});
     list.push_back({"compile_graph_2000", "Turn a script graph with 2,000 nodes into a script", 50, 200, [] {

@@ -35,6 +35,7 @@ const std::vector<PlannedTool>& planned_tools();
 
 std::vector<Tool> map_tools();
 std::vector<Tool> script_tools();
+std::vector<Tool> bot_tools();
 std::vector<Tool> system_tools();
 std::vector<Tool> play_tools();   // compile, launch, pictures
 std::vector<Tool> editor_tools(); // only while attached to an editor

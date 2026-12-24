@@ -227,7 +227,7 @@ void GameSetup::draw_profile(GameProfile& p) {
     if (ImGui::TreeNode("Programs and more folders")) {
         path_row("Game program", "Play starts your map with it.", &GameProfile::executable, Ask::program);
         path_row("Compiler", "q3map2, which turns your map into one for the game. When empty, the editor uses its own.", &GameProfile::compiler, Ask::program);
-        path_row("Omni-bot", "Its folder, used from milestone 6 on.", &GameProfile::omnibot_path, Ask::folder);
+        path_row("Omni-bot", "Its folder, with omnibot_et in it. Leave it empty to use a copy of the one in the game.", &GameProfile::omnibot_path, Ask::folder);
         ImGui::TextUnformatted("More asset folders");
         tooltip("Only the editor reads these, after all game folders.");
         for (std::size_t i = 0; i < p.extra_folders.size(); ++i) {

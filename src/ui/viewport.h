@@ -25,11 +25,13 @@ public:
     void frame_all();
     void frame_selection();
     void show(ObjectId object); // selects it and moves the cameras to it
+    void look_at(Vec3 place); // all views
 
     // Pictures must be drawn again without an event.
     bool moving() const { return flying_ || editor_.settings.animate || tools_.animating(); }
     bool flying() const { return flying_; }
     Tools& tools() { return tools_; }
+    const Tools& tools() const { return tools_; }
     Vec3 seen_from_camera(Vec3 way) const; // right, away, up as the nearest axes of the map
     std::function<void()> on_menu; // a right click that did not fly
     std::optional<Vec3> menu_place() const { return menu_place_; } // under the mouse then
@@ -62,7 +64,7 @@ private:
     Materials& materials_;
     Camera camera_;
     std::array<Pane, 4> panes_;
-    std::uint64_t scene_version_ = 0, materials_version_ = 0, drawn_selection_ = UINT64_MAX;
+    std::uint64_t scene_version_ = 0, materials_version_ = 0, overlay_version_ = 0, drawn_selection_ = UINT64_MAX;
     Tools tools_;
     bool flying_ = false, orbiting_ = false, flat_used_ = false; // the last click was in a flat view
     double turned_ = 0;       // while the right button is down, in pixels

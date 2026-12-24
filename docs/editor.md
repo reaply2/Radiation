@@ -41,7 +41,7 @@ Under **Options** in the same panel:
 |---|---|
 | Quality | Quick look for building, Normal, or Final for a release. **Copy and change** makes your own, with the options that q3map2 gets |
 | Start as | Team and class. Only ET: Legacy can do this |
-| Bots | Omni-bot players. They need waypoints for the map, which most of your own maps do not have yet |
+| Bots | Omni-bot players. When the map has no waypoints yet, Play makes temporary ones. See [Bots](#bots) |
 | Screen | The game's own setting stays unless you choose one. The game then remembers your choice |
 | More options | Anything else for the command line of the game |
 | The exact commands | What the editor runs |
@@ -123,6 +123,32 @@ Below the nodes are three pages:
 **One rule surprises everybody:** a thing runs only one event at a time. If a second one comes while the first waits, and the second waits too, the rest of the first never runs. Problems tells you where this can happen, and the test run shows it.
 
 If you open a map that has a script already, it becomes nodes. Comments and everything you do not change stay in the file as they were. The places of the nodes, flow nodes and names are in `<map>.script.graph`, which the game does not need. If another program changes the script, a bar asks what to do: **Merge** takes over the events that changed, **Use the file** forgets your nodes, and **Keep mine** replaces the file at the next save.
+
+## Bots
+
+Omni-bot plays on a map when it knows where it can walk (waypoints) and what there is to do (goals). It comes with ET: Legacy.
+
+The quick way: choose a number of **bots** and press **Play**. A map without waypoints gets temporary ones. To make your own, open the **Bots** window (Shift+F4):
+
+1. **Generate waypoints** starts at the spawn points and finds where players can walk, crouch, jump, drop, climb and swim. Blue lines go both ways. Yellow lines with an arrow go one way, such as a jump down. You can generate again later, or only around selected brushes. Waypoints that you made or changed stay.
+2. **Goals** has suggestions for places to defend, attack, snipe and mine near your objectives. Add all or some, or add your own at the camera. The game itself adds building, planting dynamite and carrying documents, and the window lists those too.
+3. **Reactions** says what bots do when the game announces something, such as "stop defending the wall" when it is gone. Suggestions come from the announcements in your script. When you change the text of an announcement, the reaction is shown as a problem with a fix.
+4. **Routes** shows the way from one place to another, for a team, a disguised covert ops, and with walls gone or bridges built. It can colour all waypoints by how far they are.
+5. **Checks** lists waypoints in walls, links through walls, places without a way in or out, goals out of reach and old flags. A click goes there.
+
+The **Waypoints** tool (N, or the button on the left) works on them in the map: select, add, link both ways or one way, and paint flags with a brush. Undo and Delete mean waypoints while the tool or the window is active.
+
+| File beside the map | Has |
+|---|---|
+| `<map>.way` | Waypoints. Version 8, or 9 when you choose it or the file had it |
+| `<map>_goals.gm` | Goals |
+| `<map>.gm` | Reactions and routes, between two marked lines. Your own code around them stays |
+| `<map>.bots` | What Omni-bot has no place for, such as which waypoints were generated |
+| `<map>.way.csv` | Only when you press **Write table**. **Read table** takes it back in |
+
+All are saved with the map. Play uses a copy of Omni-bot in the folder of the editor, made on the first use (about 80 MB), so the game folder does not change. A folder outside of the game that you set in the game settings is used directly.
+
+**A wall from an older version of this editor** has the key `health` 0, and bots leave it alone. Generating waypoints tells you. Set `health` to 100.
 
 ## Changing things
 

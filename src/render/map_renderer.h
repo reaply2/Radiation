@@ -23,9 +23,18 @@ struct DrawOptions {
     bool tool_surfaces = true;  // caulk, clip and others the game does not draw
     bool look_inside = false;   // caulk only as lines, so that one sees into rooms from outside
     bool entities = true;       // models and boxes
+    bool overlay = false;       // the lines from set_overlay
     double seconds = 0;         // for moving textures
     double brightness = 1;      // of the 3D view
     std::array<float, 3> background{0.12f, 0.13f, 0.15f};
+};
+
+// A line over the map, with a colour (0xAABBGGRR) at each end.
+struct OverlayLine {
+    float a[3];
+    std::uint32_t color_a;
+    float b[3];
+    std::uint32_t color_b;
 };
 
 struct DrawStats {
@@ -65,6 +74,7 @@ public:
     void update(const Scene& scene, const Scene::Changes& changes, const ShaderTable& shaders, Materials& materials, JobSystem& jobs);
     void select(const std::vector<std::uint32_t>& objects); // replaces the selection
 
+    void set_overlay(std::span<const OverlayLine> lines);
     void begin_frame(); // once, before the pictures of a frame
     void draw(const Scene& scene, const View& view, const DrawOptions& options, const Materials& materials, ViewTarget& target);
     void end_frame();
@@ -149,7 +159,9 @@ private:
     GLuint surfaces_array_ = 0, lines_array_ = 0, empty_array_ = 0;
     GLuint instance_buffer_ = 0, light_buffer_ = 0;
     std::size_t instance_capacity_ = 0;
-    Program surface_, line_, outline_, grid_;
+    Program surface_, line_, outline_, grid_, overlay_;
+    GLuint overlay_buffer_ = 0;
+    std::size_t overlay_room_ = 0, overlay_lines_ = 0;
 
     // One entry per scene object. Brushes own their geometry, models share it.
     std::vector<std::shared_ptr<const Geometry>> geometry_;

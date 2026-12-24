@@ -35,8 +35,11 @@ public:
     mcp::ScriptState script() const override;
     Status edit_script(const std::string& label, Graph graph) override;
     void script_saved(const FileStamp& stamp, std::uint64_t state, std::uint64_t version) override;
-    UndoStack& history(bool script) override;
-    void step(bool undo, bool script) override;
+    mcp::BotState bots() const override;
+    Status edit_bots(const std::string& label, BotData data) override;
+    void bots_saved(OpenedBots now, std::uint64_t state, std::uint64_t version) override;
+    UndoStack& history(mcp::Part part) override;
+    void step(bool undo, mcp::Part part) override;
     json state() const override;
     json actions() const override;
     Status invoke(const std::string& id) override;

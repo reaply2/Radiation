@@ -30,6 +30,7 @@ struct Settings {
     double text_size = 15;
     double brightness = 1.4; // of the 3D view
     bool look_inside = true;  // caulk is not drawn, so that one sees into rooms
+    bool show_bots = false;   // waypoints also while another tool is active
     bool texture_lock = true; // textures move along with brushes
     double autosave_minutes = 1; // 0 turns it off
     std::string key_preset = "SplineEditor";

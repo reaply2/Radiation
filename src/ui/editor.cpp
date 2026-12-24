@@ -99,6 +99,7 @@ Editor::~Editor() {
     autosave_job_.reset();
     remove_autosave();
     script.watch({});
+    bots.cancel_generate();
     for (const JobPtr& job : {mount_job_, sets_job_, load_job_, check_job_}) {
         if (job) job->cancel();
     }
@@ -173,6 +174,7 @@ void Editor::mount() {
             }
             if (on_assets) on_assets();
             script.check_soon();
+            bots.map_changed(); // water and ladders come from the shaders
             if (sets_job_) sets_job_->cancel();
             sets_job_ = this->jobs.submit("Read the maps of the game", [this, files = assets, cache = data_folder.empty() ? fs::path() : data_folder / "maps.json", &back = this->jobs](Job& own) {
                 own.report(0, "Looking which map uses what");
@@ -258,6 +260,7 @@ void Editor::new_map() {
     scene.sync(document->content());
     use_document(std::move(document), std::move(scene), {}, std::nullopt);
     script.clear();
+    bots.use({});
     script.watch({});
 }
 
@@ -281,6 +284,7 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
             FileStamp stamp;
             std::vector<Diagnostic> problems;
             OpenedScript script;
+            OpenedBots bots, bots_beside;
             std::optional<Error> no_script;
         };
         auto ready = std::make_shared<Ready>();
@@ -289,9 +293,11 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
         ready->document = std::make_unique<MapDocument>(std::move(loaded->parsed.map));
         if (auto opened = open_script(script_file_of(path), *scripts, kind)) ready->script = std::move(*opened);
         else ready->no_script = opened.error();
+        ready->bots = open_bots(path);
         if (copy && !copy->original.empty()) {
             // It will be saved over the file beside the map, and not over the copy.
             if (const auto stamp = stamp_file(script_file_of(copy->original), max_script_size)) ready->script.stamp = *stamp;
+            ready->bots_beside = open_bots(copy->original);
         }
         job.report(0.7f, "Preparing " + file_name(path));
         set_sizes(ready->scene);
@@ -306,6 +312,9 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
                 use_document(std::move(ready->document), std::move(ready->scene), copy->original, std::nullopt);
                 script.use(std::move(ready->script));
                 script.document().history().mark_saved(UINT64_MAX);
+                bots.use(std::move(ready->bots));
+                bots.saved(std::move(ready->bots_beside), 0);
+                bots.document().history().mark_saved(UINT64_MAX);
                 script.watch(copy->original);
                 replaced_copies_.push_back(copy->file);
                 autosave();
@@ -315,6 +324,7 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
             use_document(std::move(ready->document), std::move(ready->scene), path, ready->stamp);
             script.use(std::move(ready->script));
             script.watch(path);
+            bots.use(std::move(ready->bots));
             if (ready->no_script) {
                 // Then nothing may be written over it either.
                 report(*ready->no_script);
@@ -335,8 +345,11 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
     if (path.empty()) path = path_;
     if (path.empty()) return;
     const std::optional<FileStamp> expected = same_file && !replace ? stamp_ : std::nullopt;
+    // With another name the script for bots goes along, but no file there is ours.
+    OpenedBots fresh;
+    fresh.script = bots.opened().script;
     save_job_ = jobs.submit("Save map", [this, path, expected, then, map = document_->content(), state = document_->history().state(), version = document_version, graph = script.graph(), write_script = script.modified() || !same_file, script_state = script.document().history().state(),
-                                         script_stamp = same_file ? script.stamp() : std::nullopt, scripts = script.catalogue, kind = game(), &system = jobs](Job& job) {
+                                         script_stamp = same_file ? script.stamp() : std::nullopt, scripts = script.catalogue, kind = game(), bot_data = bots.data(), bots_from = same_file ? bots.opened() : fresh, write_bots = bots.modified() || !same_file, bot_state = bots.document().history().state(), replace_bots = bots.overwrite, &system = jobs](Job& job) {
         job.report(0.1f, "Saving " + file_name(path));
         SaveMapOptions options;
         if (expected) options.file.expected = &*expected;
@@ -349,7 +362,9 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
             // A map without a script must not empty one that lies there.
             if (!nothing || script_stamp) script_saved = save_script(script_file_of(path), graph, compile_graph(graph, *scripts, kind), how);
         }
-        system.post_to_main([this, path, then, state, version, saved, script_saved, script_state] {
+        std::optional<Result<OpenedBots>> bots_saved;
+        if (saved && write_bots && (!bot_data.empty() || bots_from.way.exists || bots_from.goals.exists)) bots_saved = save_bots(path, bot_data, bots_from, {.replace = replace_bots});
+        system.post_to_main([this, path, then, state, version, saved, script_saved, script_state, bots_saved, bot_state] {
             save_job_.reset();
             if (!saved) {
                 if (saved.error().code == ErrorCode::conflict && on_conflict) on_conflict(path, then);
@@ -362,6 +377,9 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
                 document_->history().mark_saved(state);
                 if (script_saved && *script_saved) script.saved(**script_saved, script_state);
                 else if (!script_saved) script.document().history().mark_saved(script_state);
+                if (bots_saved && *bots_saved) bots.saved(**bots_saved, bot_state);
+                else if (!bots_saved) bots.document().history().mark_saved(bot_state);
+                else bots.conflict = bots_saved->error().code == ErrorCode::conflict;
                 script.watch(path);
                 if (!modified()) remove_autosave();
             }
@@ -370,6 +388,12 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
             if (script_saved && !*script_saved) {
                 Error error = script_saved->error();
                 if (error.code == ErrorCode::conflict) error = {error.code, "the map is saved, but its script was changed by another program.", path_to_utf8(script_file_of(path)), "Choose in the Script window what to do with it, and save again."};
+                report(error);
+                return;
+            }
+            if (bots_saved && !*bots_saved) {
+                Error error = bots_saved->error();
+                if (error.code == ErrorCode::conflict) error = {error.code, "the map is saved, but its bot files were changed by another program.", error.where, "Choose in the Bots window what to do with them, and save again."};
                 report(error);
                 return;
             }
@@ -645,6 +669,7 @@ void Editor::check_soon() {
 double Editor::seconds_to_update() const {
     double copy = live_ ? -1 : seconds_to_autosave();
     if (const double s = script.seconds_to_update(); s >= 0) copy = copy < 0 ? s : std::min(copy, s);
+    if (const double s = bots.seconds_to_update(); s >= 0) copy = copy < 0 ? s : std::min(copy, s);
     if (!check_due_ || check_job_ || load_job_ || live_) return copy;
     const double check = std::max(std::chrono::duration<double>(check_at_ - std::chrono::steady_clock::now()).count(), 0.0);
     return copy < 0 ? check : std::min(copy, check);
@@ -652,10 +677,12 @@ double Editor::seconds_to_update() const {
 
 void Editor::update() {
     script.update();
+    bots.update();
     if (!live_ && seconds_to_autosave() == 0) autosave();
     if (!check_due_ || check_job_ || load_job_ || live_ || std::chrono::steady_clock::now() < check_at_) return;
     check_due_ = false;
     script.check_soon(); // it talks about things in the map
+    bots.map_changed();
     check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, classes = catalogue, kind = game(), &system = jobs](Job&) {
         struct Found {
             std::vector<Problem> problems;

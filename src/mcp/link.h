@@ -1,6 +1,8 @@
 #pragma once
 // What the tools can do with an open editor. The editor implements it, and so
 // does the self-test with a stand-in.
+#include "bots/bot_files.h"
+#include "bots/nav_world.h"
 #include "core/file_io.h"
 #include "map/document.h"
 #include "mcp/schema.h"
@@ -32,6 +34,16 @@ struct ScriptState {
     bool modified = false;
 };
 
+struct BotState {
+    BotData data;
+    OpenedBots opened;
+    SurfaceLookup surfaces; // of the game files, or none
+    std::uint64_t state = 0;
+    bool modified = false;
+};
+
+enum class Part { map, script, bots }; // each has undo steps of its own
+
 class EditorLink {
 public:
     virtual ~EditorLink() = default;
@@ -54,8 +66,11 @@ public:
     virtual ScriptState script() const = 0;
     virtual Status edit_script(const std::string& label, Graph graph) = 0; // one undo step
     virtual void script_saved(const FileStamp& stamp, std::uint64_t state, std::uint64_t version) = 0;
-    virtual UndoStack& history(bool script) = 0;
-    virtual void step(bool undo, bool script) = 0; // an objective is one step in both
+    virtual BotState bots() const = 0;
+    virtual Status edit_bots(const std::string& label, BotData data) = 0; // one undo step
+    virtual void bots_saved(OpenedBots now, std::uint64_t state, std::uint64_t version) = 0;
+    virtual UndoStack& history(Part part) = 0;
+    virtual void step(bool undo, Part part) = 0; // an objective is one step in both
 
     virtual json state() const = 0;   // selection, camera, view
     virtual json actions() const = 0; // every command of the editor

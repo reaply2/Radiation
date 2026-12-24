@@ -5,6 +5,7 @@
 #include "map/check.h"
 #include "map/io.h"
 #include "mcp/server.h"
+#include "bots/way.h"
 #include "script/graph.h"
 
 #include <algorithm>
@@ -560,14 +561,15 @@ Result<json> apply_edits(Workspace& ws, const json& args) {
 Result<json> step(Workspace& ws, const json& args, bool undo) {
     const auto doc = ws.document(args["document_id"]);
     if (!doc) return doc.error();
-    const bool script = args.value("script", false), in_editor = (*doc)->id == editor_document;
-    if (script && !in_editor) return Error{ErrorCode::invalid_argument, "only the script in the editor's window has undo steps.", (*doc)->id, ""};
-    UndoStack& history = in_editor ? ws.editor()->history(script) : (*doc)->map.history();
+    const Part part = args.value("script", false) ? Part::script : args.value("bots", false) ? Part::bots : Part::map;
+    const bool in_editor = (*doc)->id == editor_document;
+    if (part != Part::map && !in_editor) return Error{ErrorCode::invalid_argument, "only the script and the waypoints in the editor's window have undo steps.", (*doc)->id, ""};
+    UndoStack& history = in_editor ? ws.editor()->history(part) : (*doc)->map.history();
     json labels = json::array();
     for (int steps = args.value("steps", 1); steps > 0; --steps) {
         const std::size_t at = history.position();
         if (undo ? !history.can_undo() : !history.can_redo()) break;
-        if (in_editor) ws.editor()->step(undo, script);
+        if (in_editor) ws.editor()->step(undo, part);
         else static_cast<void>(undo ? history.undo() : history.redo());
         labels.push_back(history.label(undo ? at - 1 : at));
     }
@@ -597,12 +599,29 @@ Result<json> roundtrip_script(const std::filesystem::path& path) {
     return out;
 }
 
+Result<json> roundtrip_way(const std::filesystem::path& path) {
+    const auto original = read_file(path, max_way_size);
+    if (!original) return original.error();
+    const auto read = read_way(*original);
+    if (!read) return read.error();
+    const auto written = write_way(read->nav, std::max(read->nav.version, 8));
+    if (!written) return written.error();
+    const auto back = read_way(*written);
+    if (!back) return back.error();
+    std::string difference;
+    const bool same = same_ways(read->nav, back->nav, &difference);
+    json out{{"identical", *written == *original}, {"same_meaning", same}, {"ok", same}, {"bytes", original->size()}, {"problems", json::array()}, {"problem_count", read->notes.size()}};
+    if (!same) out["difference"] = difference;
+    return out;
+}
+
 Result<json> roundtrip_file(Workspace& ws, const json& args) {
     const auto path = ws.readable(args["path"].get<std::string>());
     if (!path) return path.error();
     if (iequals(path_to_utf8(path->extension()), ".script")) return roundtrip_script(*path);
+    if (iequals(path_to_utf8(path->extension()), ".way")) return roundtrip_way(*path);
     if (!iequals(path_to_utf8(path->extension()), ".map")) {
-        return Error{ErrorCode::unsupported, "only .map and .script files are supported so far.", args["path"], "Waypoints follow in milestone 6."};
+        return Error{ErrorCode::unsupported, "only .map, .script and .way files are supported.", args["path"], ""};
     }
     const auto original = read_file(*path, max_map_file_size);
     if (!original) return original.error();
@@ -678,7 +697,7 @@ std::vector<Tool> map_tools() {
     edits["minItems"] = 1;
     json label = text("Name of the undo step");
     label["maxLength"] = 100;
-    json steps_input = object({{"document_id", document_id()}, {"steps", integer("How many steps, 1 when left out", 1, 1000)}, {"script", flag("Steps of the script in the editor, and not of the map")}}, {"document_id"});
+    json steps_input = object({{"document_id", document_id()}, {"steps", integer("How many steps, 1 when left out", 1, 1000)}, {"script", flag("Steps of the script in the editor, and not of the map")}, {"bots", flag("Steps of the waypoints and goals in the editor")}}, {"document_id"});
     json steps_output = object(with(history_fields(), {{"labels", list("The steps, in order", text(""))}}), {"labels", "modified"});
 
     std::vector<Tool> tools;
@@ -723,7 +742,7 @@ std::vector<Tool> map_tools() {
     tools.push_back({"redo", "Redo", "Makes undone edits again.", steps_input, steps_output, false, false, [](Workspace& ws, const json& args) { return step(ws, args, false); }});
     tools.push_back({"roundtrip_file", "Check that a file survives saving",
                      "Reads a file and writes it in memory, once unchanged and once with every block written anew. Reports whether the first is identical and the second means the same. The file is not changed.",
-                     object({{"path", text("Path of the .map or .script file")}}, {"path"}),
+                     object({{"path", text("Path of the .map, .script or .way file")}}, {"path"}),
                      object({{"ok", flag("Both checks passed")}, {"identical", flag("")}, {"same_meaning", flag("")}, {"difference", text("")}, {"bytes", count}, {"stats", stats_schema()}, {"problems", problems_schema()}, {"problem_count", count}},
                             {"ok", "identical", "same_meaning"}),
                      true, false, roundtrip_file});

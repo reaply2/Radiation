@@ -181,11 +181,36 @@ void Attach::script_saved(const FileStamp& stamp, std::uint64_t state, std::uint
     if (version == app_.editor().document_version) app_.editor().script.saved(stamp, state);
 }
 
-UndoStack& Attach::history(bool script) { return script ? app_.editor().script.document().history() : app_.editor().document().history(); }
+mcp::BotState Attach::bots() const {
+    const BotSession& b = app_.editor().bots;
+    const AssetsPtr files = app_.editor().assets;
+    return {b.data(), b.opened(), files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(), b.document().history().state(), b.modified()};
+}
 
-void Attach::step(bool undo, bool script) {
+Status Attach::edit_bots(const std::string& label, BotData data) {
+    BotSession& b = app_.editor().bots;
+    b.document().drop_preview();
+    const Status done = b.document().edit(label, [&](BotData& d) -> Status {
+        d = std::move(data);
+        return {};
+    });
+    b.changed();
+    return done;
+}
+
+void Attach::bots_saved(OpenedBots now, std::uint64_t state, std::uint64_t version) {
+    if (version == app_.editor().document_version) app_.editor().bots.saved(std::move(now), state);
+}
+
+UndoStack& Attach::history(mcp::Part part) {
     Editor& e = app_.editor();
-    if (script) undo ? e.undo_script() : e.redo_script();
+    return part == mcp::Part::script ? e.script.document().history() : part == mcp::Part::bots ? e.bots.document().history() : e.document().history();
+}
+
+void Attach::step(bool undo, mcp::Part part) {
+    Editor& e = app_.editor();
+    if (part == mcp::Part::bots) undo ? e.bots.undo() : e.bots.redo();
+    else if (part == mcp::Part::script) undo ? e.undo_script() : e.redo_script();
     else undo ? e.undo() : e.redo();
 }
 
