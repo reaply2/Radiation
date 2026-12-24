@@ -102,9 +102,20 @@ struct FlowNode {
     std::string name, title, text, example;
     std::vector<std::string> inputs, outputs; // names of the pins
     std::vector<ScriptArg> settings;
+    std::string group = "Logic";
 };
 const std::vector<FlowNode>& flow_nodes();
 const FlowNode* flow_node(std::string_view name);
+
+// ---- Events that the game does not send to scripts. Compiling adds entities to
+// the map that do it. Each runs by itself, so they do not cut each other short.
+const std::vector<FlowNode>& map_events();
+const FlowNode* map_event(std::string_view name);
+constexpr const char* map_event_block = "Map events"; // stands where others have a script name
+// The block and the trigger that such an event becomes.
+std::string holder_name(NodeId node);
+constexpr const char* holder_trigger = "_sp_go";
+const FlowNode* node_info(const GraphNode& node); // of flow nodes and these events, else null
 int output_count(const GraphNode& node); // how many pins it has
 int input_count(const GraphNode& node);
 std::string output_name(const GraphNode& node, int pin);
@@ -125,7 +136,22 @@ struct GraphProblem : ScriptProblem {
     NodeId node = 0;
     NodeId fix_node = 0; // the node at fix.place
 };
+// Something the script needs in the map. add_map_helpers puts it there.
+struct MapHelper {
+    enum class Kind : std::uint8_t {
+        entity, // with these keys, at the place of `at`, as a box when it has a size
+        spawn,  // spawn points of the teams 1 (Axis), 2 (Allies) or 3 use `target`
+        fired,  // the thing called `at` uses `target`
+    } kind = Kind::entity;
+    std::string classname;
+    std::vector<std::pair<std::string, std::string>> keys;
+    std::string at, target;
+    double size = 0; // from the middle to each side
+    int team = 0;
+    NodeId node = 0;
+};
 struct CompiledGraph {
+    std::vector<MapHelper> helpers;
     Script script;
     std::string text;
     std::vector<ScriptLines> lines; // by line number

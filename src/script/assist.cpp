@@ -428,7 +428,15 @@ private:
                 const ScriptArg& a = o.settings[s];
                 if (speaks && filled == 0 && (a.type == ArgType::message || a.type == ArgType::rest)) {
                     const std::size_t at = text.find(t[0].text) + t[0].text.size();
-                    fill(s, text.substr(std::min(text.find_first_not_of(' ', at), text.size())));
+                    std::string rest = text.substr(std::min(text.find_first_not_of(' ', at), text.size()));
+                    // "show a message Hello" means Hello, and without a text there is one to see that it works.
+                    for (const std::string_view noun : {"a message", "the message", "message", "a text", "the text", "text"}) {
+                        if (!ascii_lower(rest).starts_with(noun) || (rest.size() > noun.size() && rest[noun.size()] != ' ' && rest[noun.size()] != ':')) continue;
+                        const std::size_t from = rest.find_first_not_of(" :", noun.size());
+                        rest = from == std::string::npos ? "Your message" : rest.substr(from);
+                        break;
+                    }
+                    fill(s, rest);
                     std::fill(used.begin(), used.end(), true);
                 } else if (a.type == ArgType::trigger && named && s > 0) {
                     // A new name for what the other one should do: "tell the gate close".
@@ -476,7 +484,12 @@ const std::map<std::string, Words>& habits() {
         {"pain", {"playsound", "setstate", "trigger", "counter"}},
         {"rebirth", {"trigger", "wm_announce", "setstate"}},
         {"mg42", {"trigger", "playsound"}},
-        {"playerstart", {"print", "trigger"}},
+        {"player_spawned", {"wait", "big_message", "wm_announce", "sound_all", "cooldown", "trigger"}},
+        {"player_near", {"cooldown", "wm_announce", "sound_at", "trigger", "explosion", "once"}},
+        {"thing_used", {"in_turns", "counter", "trigger", "wm_announce", "sound_all"}},
+        {"every", {"trigger", "wm_announce", "random", "chance", "sound_all"}},
+        {"after", {"wm_announce", "trigger", "countdown", "sound_all"}},
+        {"number_becomes", {"win", "wm_announce", "trigger", "sound_all"}},
         {"wait", {"trigger", "gotomarker", "playsound", "wm_announce", "alertentity", "setstate"}},
         {"gotomarker", {"wait", "playsound", "gotomarker", "trigger", "faceangles"}},
         {"faceangles", {"wait", "playsound", "faceangles", "trigger"}},
@@ -511,8 +524,8 @@ const std::map<std::string, Words>& habits() {
 // Events by the class of what the script belongs to.
 Words events_for(std::string_view classname, std::string_view block) {
     const auto is = [&](const char* name) { return iequals(classname, name); };
-    if (iequals(block, "game_manager")) return {"spawn", "trigger"};
-    if (iequals(block, "player")) return {"playerstart"};
+    if (iequals(block, "game_manager")) return {"spawn", "player_spawned", "every", "after", "number_becomes", "trigger"};
+    if (iequals(block, "player") || iequals(block, map_event_block)) return {"player_spawned", "player_near", "thing_used", "every", "after", "number_becomes"};
     if (is("func_constructible")) return {"spawn", "built", "destroyed", "buildstart", "decayed", "trigger"};
     if (is("func_explosive")) return {"spawn", "death", "trigger"};
     if (is("trigger_objective_info")) return {"spawn", "dynamited", "defused", "destroyed", "death", "trigger"};
@@ -521,7 +534,7 @@ Words events_for(std::string_view classname, std::string_view block) {
     if (is("misc_mg42") || is("misc_aagun")) return {"mg42", "spawn", "trigger"};
     if (is("team_WOLF_checkpoint")) return {"trigger axis_capture", "trigger allied_capture", "spawn"};
     if (is("team_CTF_redflag") || is("team_CTF_blueflag")) return {"trigger stolen", "trigger returned", "trigger captured", "trigger dropped", "spawn"};
-    return {"spawn", "trigger", "activate", "death"};
+    return {"spawn", "player_spawned", "player_near", "trigger", "activate", "death"};
 }
 
 bool can_be_empty(ArgType type) { return type != ArgType::entity && type != ArgType::marker && type != ArgType::scriptname && type != ArgType::trigger && type != ArgType::spline && type != ArgType::speaker && type != ArgType::spawnarea && type != ArgType::variable && type != ArgType::sound; }
@@ -678,6 +691,8 @@ std::string fix_label(const GraphProblem& p) {
     switch (p.fix.kind) {
     case Kind::none: return {};
     case Kind::name:
+        if (map_event(p.fix.to)) return p.node ? "Use the one that works" : "";
+        [[fallthrough]];
     case Kind::value: return p.node ? "Change to \"" + p.fix.to + "\"" : "";
     case Kind::remove_value: return p.node ? "Remove \"" + p.fix.from + "\"" : "";
     case Kind::add_event: return "Add that event";
@@ -699,6 +714,11 @@ Result<NodeId> apply_fix(Graph& graph, const GraphProblem& p) {
     case Kind::name:
         if (!node) return refuse();
         graph.change(p.node)->name = p.fix.to;
+        if (const FlowNode* e = map_event(p.fix.to)) {
+            GraphNode* n = graph.change(p.node);
+            n->block = map_event_block, n->copy = 0, n->origin.reset(), n->args.clear();
+            for (const ScriptArg& a : e->settings) n->args.push_back(a.preset);
+        }
         return p.node;
     case Kind::value:
     case Kind::remove_value: {

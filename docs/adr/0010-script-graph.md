@@ -16,7 +16,15 @@ Date: 2026-12-23. Status: accepted.
 - **Sentences are read by fixed rules,** without a language model or the network. Only names of the map, numbers, times and the words of the catalogue count. What often comes next is our own short list, and what the open script did before.
 - **A fix is data in the problem,** made by the check that found it, and one function applies it to the graph as one undo step.
 
+- **Some nodes add entities to the map** (2026-12-24). The game tells a script nothing when a player spawns: `playerstart` is only sent to players with a script name, and in a match no player has one (`ClientSpawn` and `ClientConnect` in `g_client.c`). What works in both games is entities. So `compile_graph` lists what a node needs, and `add_map_helpers` puts it into the copy of the map that goes to q3map2. The map of the user does not change.
+  - Spawn points use their target when somebody spawns (`G_UseTargets` in `ClientSpawn`). That starts a `target_script_trigger`, which has a script of its own.
+  - Every such event has its own script, so it does not cut short other events. The same is true for At the same time and Now and later.
+  - Adding or comparing two numbers goes through twelve bits, because a script can only add what is written in it. That is why they reach from 0 to 4095.
+  - A `script_multiplayer` is added when the script has a block `game_manager` and the map has none.
+
 ## Consequences
+
+- A map that is compiled outside of this editor does not get these entities, so events such as "When a player spawns" stay silent there.
 
 - Without the graph file nothing is lost for the game, but flow nodes come back as the plain actions they were turned into.
 - Loops need a pause of at least 50 ms, because the game stops when an event triggers itself without end.

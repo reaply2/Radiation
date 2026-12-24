@@ -1,7 +1,9 @@
 // Map scripts: the reader, the catalogue, the checks, the simulator and the graph.
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "map/brush_geometry.h"
 #include "map/io.h"
+#include "script/map_helpers.h"
 #include "script/node_list.h"
 #include "script/simulate.h"
 #include "script/templates.h"
@@ -956,4 +958,262 @@ TEST_CASE("The attackers win when all objectives that count are done", "[script]
     CHECK_FALSE(has_step(b.run(axis), "wm_endround"));
     for (int i = 0; i < 6; ++i) REQUIRE(b.add(wall));
     CHECK_FALSE(b.add(wall)); // the game lists eight
+}
+
+// ---- Nodes that add things to the map
+
+namespace {
+std::vector<SimEvent> spawned(NodeId event, std::vector<int> times) {
+    std::vector<SimEvent> out;
+    for (const int t : times) out.push_back({t, holder_name(event), "trigger", holder_trigger});
+    return out;
+}
+std::vector<const Entity*> of_class(const MapContent& map, std::string_view name) {
+    std::vector<const Entity*> out;
+    for (const Entity& e : map.entities) {
+        if (iequals(e.classname(), name)) out.push_back(&e);
+    }
+    return out;
+}
+std::string value(const Entity* e, const char* key) { return e && e->find(key) ? *e->find(key) : "-"; }
+const char* const small_map = R"({
+"classname" "worldspawn"
+}
+{
+"classname" "team_CTF_redspawn"
+"origin" "0 0 32"
+}
+{
+"classname" "team_CTF_redspawn"
+"origin" "64 0 32"
+"target" "look_here"
+}
+{
+"classname" "team_CTF_bluespawn"
+"origin" "128 0 32"
+}
+{
+"classname" "info_notnull"
+"targetname" "look_here"
+"origin" "500 60 7"
+}
+{
+"classname" "target_relay"
+"targetname" "button_done"
+"origin" "1 2 3"
+}
+)";
+} // namespace
+
+TEST_CASE("Spawn points start the event for spawning players", "[script][graph][helpers]") {
+    Builder b;
+    const NodeId event = b.event(map_event_block, "player_spawned", {"axis", "Hold the \"gate\""});
+    b.say(b.add(event, 0, NodeKind::action, "wait", {"1000"}), 0, "Welcome");
+    CHECK(b.run(spawned(event, {100, 5000}), 60000, false) == "Welcome Welcome ");
+    const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::et260b);
+    MapContent map = parse_map(small_map)->map;
+    const std::size_t old = map.entities.size();
+    CHECK(add_map_helpers(map, c).empty());
+    const std::string holder = holder_name(event);
+    // The one with a target keeps it, so that players still look there.
+    CHECK(value(&map.entities[1], "target") == "_sp_axis");
+    CHECK(value(&map.entities[2], "target") == "look_here");
+    CHECK(value(&map.entities[3], "target") == "-");
+    std::set<std::string> relays;
+    for (const Entity* e : of_class(map, "target_relay")) relays.insert(value(e, "targetname") + ">" + value(e, "target"));
+    CHECK(relays == std::set<std::string>{"button_done>-", "_sp_axis>" + holder + "_go", "look_here>" + holder + "_go"});
+    const auto script = of_class(map, "target_script_trigger");
+    REQUIRE(script.size() == 1);
+    CHECK(value(script[0], "scriptname") == holder);
+    CHECK(value(script[0], "target") == holder_trigger);
+    REQUIRE(of_class(map, "target_print").size() == 1);
+    CHECK(value(of_class(map, "target_print")[0], "message") == "Hold the 'gate'");
+    CHECK(value(of_class(map, "target_print")[0], "spawnflags") == "4");
+    // Behind all others, because spawn points look for their target when they appear.
+    for (std::size_t i = 0; i < old; ++i) CHECK_FALSE(value(&map.entities[i], "targetname").starts_with("_sp_"));
+    CHECK(c.script.find(holder));
+
+    // It is still a node after saving, also when another program changed the script.
+    const auto file = read_graph_file(write_graph_file(b.graph, c.text));
+    REQUIRE(file);
+    REQUIRE(file->graph.find(event));
+    CHECK(file->graph.find(event)->name == "player_spawned");
+    CHECK(compile_graph(file->graph, catalogue(), GameKind::et260b).text == c.text);
+    const Graph merged = merge_script(file->graph, parse_script(c.text).script, parse_script(c.text + "\nother\n{\n\tspawn\n\t{\n\t\twait 50\n\t}\n}\n").script, compile_graph(file->graph, catalogue(), GameKind::et260b));
+    REQUIRE(merged.find(event));
+    CHECK(merged.find(event)->name == "player_spawned");
+    CHECK(std::count_if(merged.nodes.begin(), merged.nodes.end(), [](const Graph::NodePtr& n) { return n->kind == NodeKind::event; }) == 2);
+}
+
+TEST_CASE("A map without script_multiplayer gets one for the block game_manager", "[script][helpers]") {
+    Builder b;
+    b.say(b.event("game_manager", "spawn"), 0, "hello");
+    const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::et260b);
+    MapContent map = parse_map(small_map)->map;
+    add_map_helpers(map, c);
+    REQUIRE(of_class(map, "script_multiplayer").size() == 1);
+    add_map_helpers(map, c);
+    CHECK(of_class(map, "script_multiplayer").size() == 1);
+}
+
+TEST_CASE("Events by place, time, use and number", "[script][graph][helpers]") {
+    MapContent map = parse_map(small_map)->map;
+    SECTION("near") {
+        Builder b;
+        const NodeId event = b.event(map_event_block, "player_near", {"look_here", "100", "allies", "medic", "-1", ""});
+        b.say(event, 0, "near");
+        add_map_helpers(map, compile_graph(b.graph, catalogue(), GameKind::et260b));
+        const auto box = of_class(map, "trigger_multiple");
+        REQUIRE(box.size() == 1);
+        CHECK(value(box[0], "spawnflags") == "66");
+        CHECK(value(box[0], "wait") == "-1");
+        CHECK(value(box[0], "target") == holder_name(event) + "_go");
+        REQUIRE(box[0]->primitives.size() == 1);
+        CHECK(length(bounds_of(*box[0]->primitives[0]).center() - Vec3{500, 60, 7}) < 0.01);
+        CHECK(std::abs(bounds_of(*box[0]->primitives[0]).size().x - 200) < 0.01);
+    }
+    SECTION("used") {
+        Builder b;
+        const NodeId event = b.event(map_event_block, "thing_used", {"button_done"});
+        b.say(event, 0, "used");
+        add_map_helpers(map, compile_graph(b.graph, catalogue(), GameKind::et260b));
+        CHECK(value(&map.entities[5], "target") == holder_name(event) + "_go");
+    }
+    SECTION("time") {
+        Builder b;
+        b.say(b.event(map_event_block, "after", {"3"}), 0, "after");
+        b.say(b.event(map_event_block, "every", {"10"}), 0, "tick");
+        CHECK(b.run({}, 35000) == "after tick tick tick ");
+    }
+    SECTION("number") {
+        Builder b;
+        b.graph.variables = {{"points", "", 0, ""}};
+        b.say(b.event(map_event_block, "number_becomes", {"$points", ">=", "2"}), 0, "enough");
+        const NodeId add = b.event("a", "trigger", {"add"});
+        b.add(add, 0, NodeKind::action, "globalaccum", {"$points", "inc", "1"});
+        const NodeId clear = b.event("a", "trigger", {"clear"});
+        b.add(clear, 0, NodeKind::action, "globalaccum", {"$points", "set", "0"});
+        CHECK(b.run({{1000, "a", "trigger", "add"}}, 20000) == "");
+        CHECK(b.run({{1000, "a", "trigger", "add"}, {3000, "a", "trigger", "add"}, {5000, "a", "trigger", "add"}}, 20000) == "enough ");
+        CHECK(b.run({{1000, "a", "trigger", "add"}, {2000, "a", "trigger", "add"}, {5000, "a", "trigger", "clear"}, {8000, "a", "trigger", "add"}, {9000, "a", "trigger", "add"}}, 20000) == "enough enough ");
+    }
+}
+
+TEST_CASE("Turns, side by side, later, not too often and counting down", "[script][graph][helpers]") {
+    Builder b;
+    const NodeId event = b.event("a", "trigger", {"go"});
+    const auto go = [](std::vector<int> times) {
+        std::vector<SimEvent> out;
+        for (const int t : times) out.push_back({t, "a", "trigger", "go"});
+        return out;
+    };
+    SECTION("turns") {
+        const NodeId turn = b.add(event, 0, NodeKind::flow, "in_turns", {"3"});
+        for (int i = 0; i < 3; ++i) b.say(turn, i, std::to_string(i));
+        CHECK(b.run(go({100, 200, 300, 400, 500})) == "0 1 2 0 1 ");
+    }
+    SECTION("side by side") {
+        const NodeId split = b.add(event, 0, NodeKind::flow, "parallel", {"3"});
+        for (int i = 0; i < 3; ++i) b.say(b.add(split, i, NodeKind::action, "wait", {std::to_string(3000 - i * 1000)}), 0, std::to_string(i));
+        CHECK(b.run(go({100})) == "2 1 0 ");
+    }
+    SECTION("later") {
+        const NodeId later = b.add(event, 0, NodeKind::flow, "later", {"5"});
+        b.say(later, 0, "now");
+        b.say(later, 1, "later");
+        CHECK(b.run(go({100})) == "now later ");
+    }
+    SECTION("not too often") {
+        const NodeId once = b.add(event, 0, NodeKind::flow, "cooldown", {"5"});
+        b.say(once, 0, "yes");
+        b.say(once, 1, "soon");
+        CHECK(b.run(go({100, 1000, 4000, 7000})) == "yes soon soon yes ");
+    }
+    SECTION("counting down") {
+        b.say(b.add(event, 0, NodeKind::flow, "countdown", {"4", "#s"}), 0, "end");
+        CHECK(b.run(go({100})) == "4s 3s 2s 1s end ");
+    }
+    SECTION("memory that two scripts share") {
+        const NodeId split = b.add(event, 0, NodeKind::flow, "parallel", {"2"});
+        const NodeId once = b.add(split, 0, NodeKind::flow, "once");
+        REQUIRE(b.graph.connect({split, once, 1, 0}));
+        b.say(once, 0, "one");
+        CHECK(b.run(go({100, 900})) == "one ");
+    }
+}
+
+TEST_CASE("Numbers can be compared and calculated with each other", "[script][graph][helpers]") {
+    for (const bool shared : {true, false}) {
+        for (const auto& [x, y] : {std::pair{5, 3}, {3, 5}, {4095, 4095}, {0, 2048}, {0, 0}}) {
+            Builder b;
+            const char* action = shared ? "globalaccum" : "accum";
+            b.graph.variables = {{"x", shared ? "" : "a", 0, ""}, {"y", shared ? "" : "a", 0, ""}};
+            NodeId at = b.event("a", "trigger", {"go"});
+            at = b.add(at, 0, NodeKind::action, action, {"$x", "set", std::to_string(x)});
+            at = b.add(at, 0, NodeKind::action, action, {"$y", "set", std::to_string(y)});
+            const NodeId more = b.add(at, 0, NodeKind::flow, "compare", {"$x", ">", "$y"});
+            const NodeId yes = b.say(more, 0, "more"), no = b.say(more, 1, "not");
+            // x = x - y + 7, and then it must be that.
+            const NodeId minus = b.add(yes, 0, NodeKind::flow, "calc", {"$x", "-", "$y"});
+            REQUIRE(b.graph.connect({no, minus, 0, 0}));
+            const NodeId plus = b.add(minus, 0, NodeKind::flow, "calc", {"$x", "+", "7"});
+            const NodeId is = b.add(plus, 0, NodeKind::flow, "branch", {"$x", "==", std::to_string(x - y + 7)});
+            b.say(is, 0, "right"), b.say(is, 1, "wrong");
+            INFO(x << " " << y << " " << shared);
+            CHECK(b.run({{100, "a", "trigger", "go"}}) == std::string(x > y ? "more " : "not ") + "right ");
+        }
+    }
+}
+
+TEST_CASE("Messages, sounds and effects become entities", "[script][graph][helpers]") {
+    Builder b;
+    NodeId at = b.event("game_manager", "spawn");
+    for (const auto& [name, args] : std::vector<std::pair<const char*, std::vector<std::string>>>{
+             {"big_message", {"Hurry up", "allies"}}, {"sound_all", {"sound/a.wav", "axis"}}, {"sound_at", {"sound/a.wav", "look_here", "900"}}, {"explosion", {"look_here", "50", "wood"}}, {"smoke", {"look_here", "96"}}, {"shake", {"2", "5"}}, {"hurt", {"look_here", "128", "10"}}, {"win", {"allies"}}}) at = b.add(at, 0, NodeKind::flow, name, args);
+    MapContent map = parse_map(small_map)->map;
+    const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::et260b);
+    CHECK(c.problems.empty());
+    CHECK(add_map_helpers(map, c).empty());
+    const MapNames names = MapNames::from(map);
+    for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+        for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), game, &names, {}, {}, {}})) {
+            UNSCOPED_INFO(p.message << "\n" << c.text);
+            CHECK(p.severity != Severity::error);
+        }
+    }
+    CHECK(value(of_class(map, "target_print").at(0), "spawnflags") == "2");
+    CHECK(value(of_class(map, "target_effect").at(0), "origin") == "500 60 7");
+    CHECK(value(of_class(map, "target_speaker").at(0), "radius") == "900");
+    CHECK(value(of_class(map, "trigger_hurt").at(0), "spawnflags") == "17");
+    CHECK(of_class(map, "trigger_hurt").at(0)->primitives.size() == 1);
+    CHECK(c.text.find("wm_teamvoiceannounce 0 sound/a.wav") != std::string::npos);
+    CHECK(c.text.find("wm_teamvoiceannounce 1") == std::string::npos);
+    CHECK(c.text.find("wm_setwinner 1") != std::string::npos);
+    // The written map can be read again.
+    MapContent again = parse_map(write_map(map))->map;
+    CHECK(again.entities.size() == map.entities.size());
+}
+
+TEST_CASE("Mistakes with these nodes are explained", "[script][graph][helpers]") {
+    const auto said = [](const Graph& graph, const char* words) {
+        const MapContent map = parse_map(small_map)->map;
+        const MapNames names = MapNames::from(map);
+        const CompiledGraph c = compile_graph(graph, catalogue(), GameKind::et260b);
+        for (const GraphProblem& p : check_graph(graph, c, {&catalogue(), GameKind::et260b, &names, {}, {}, {}})) {
+            if (p.message.find(words) != std::string::npos) return true;
+            UNSCOPED_INFO(p.message);
+        }
+        return false;
+    };
+    Builder b;
+    const NodeId event = b.event(map_event_block, "player_near", {"nowhere", "128", "everybody", "any", "2", ""});
+    CHECK(said(b.graph, "called 'nowhere'"));
+    b.graph.change(event)->args[0].clear();
+    CHECK(said(b.graph, "does not say which thing"));
+    b.graph.change(event)->args[0] = "look_here";
+    b.add(event, 0, NodeKind::action, "remove");
+    CHECK(said(b.graph, "belongs to nothing"));
+    Builder empty;
+    empty.say(empty.event("game_manager", "spawn"), 0, "");
+    CHECK(said(empty.graph, "message is empty"));
 }

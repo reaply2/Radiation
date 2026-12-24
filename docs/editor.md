@@ -187,6 +187,8 @@ A red node is an **event**, such as "When somebody uses it". When it happens, th
 - **See what starts what:** a violet line leads from a Tell node to the event that it starts. A double click on the node goes there. An event lists what starts it, and **In words** tells what it does.
 - **Find your way:** when not everything fits, a small overview is in the corner. Click or drag in it.
 - **Numbers** have names here, such as `doors_open`. The editor gives each one a place in the memory of the game, and shows how many are left.
+- **Things that happen in the map:** the group Events has When a player spawns, When a player comes near, When something is used, Again and again, After some time, and When a number changes to. They belong to nobody, so there is no script name to choose. The first two can also show a text that only this player sees.
+- **More to use:** In turns, At the same time, Now and later, Not too often, Count down, If a number against another, Calculate, Show a message in the middle, Sound for everybody, Sound at a place, Explosion, Smoke, Shake the view, Danger zone, and A team wins. Where something happens is the place of a thing in the map. An empty `info_notnull` with a targetname is enough. Compile the map again after you add one, because these nodes put invisible entities into the compiled map.
 - **Functions:** select nodes that belong together and choose **Make a function of them...** to use them in more than one place, with settings of their own.
 
 Below the nodes are three pages:

@@ -288,12 +288,12 @@ void ScriptPanel::add_nodes(const std::vector<NodeOffer>& offers) {
         GraphNode node = offer.make();
         node.function = function_;
         node.x = p.x, node.y = p.y;
-        if (node.kind == NodeKind::event) {
-            node.block = p.block;
+        if (node.kind == NodeKind::event && !map_event(node.name)) {
+            node.block = iequals(p.block, map_event_block) ? "" : p.block;
             if (node.block.empty()) {
                 // The event it was drawn from, or the one that is selected, or the script of the match.
                 for (const NodeId id : selected_) {
-                    if (const GraphNode* n = before.find(id); n && n->kind == NodeKind::event) node.block = n->block;
+                    if (const GraphNode* n = before.find(id); n && n->kind == NodeKind::event && !map_event(n->name)) node.block = n->block;
                 }
             }
             if (node.block.empty()) node.block = "game_manager";
@@ -1279,7 +1279,7 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
         return;
     }
     ImGui::Spacing();
-    if (node.kind == NodeKind::event) {
+    if (node.kind == NodeKind::event && !map_event(node.name)) {
         label("Whose", "The script name of the thing in the map that this belongs to.");
         ScriptArg arg;
         arg.name = "whose", arg.type = ArgType::scriptname;
@@ -1295,8 +1295,8 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
                 tooltip("Then it runs whatever the game sends along.");
             }
         }
-    } else if (node.kind == NodeKind::flow) {
-        const FlowNode* f = flow_node(node.name);
+    } else if (node.kind == NodeKind::flow || node.kind == NodeKind::event) {
+        const FlowNode* f = node_info(node);
         const bool several = node.name == "check";
         const std::size_t count = !f ? 0 : several ? std::max<std::size_t>(4, 1 + (node.args.empty() ? 0 : (node.args.size() - 1) / 3) * 3) : f->settings.size();
         for (std::size_t i = 0; i < count; ++i) {
@@ -1313,7 +1313,7 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
                 if (ImGui::Button("Remove the last")) change("Remove comparison", [&](GraphNode& g) { g.args.resize(count - 3); });
             }
         }
-        if ((node.name == "branch" || several || node.name == "switch" || node.name == "until") && script.graph().variables.empty()) {
+        if ((node.name == "branch" || several || node.name == "switch" || node.name == "until" || node.name == "calc" || node.name == "compare" || node.name == "number_becomes") && script.graph().variables.empty()) {
             if (ImGui::Button("New number...")) dialog_ = "number", name_.clear();
             tooltip("A number with a name, that nodes can change and compare.");
         }
@@ -1480,7 +1480,7 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
     bool original = true, legacy = true;
     if (const EventInfo* e = node.kind == NodeKind::event ? catalogue.event(node.name) : nullptr) text = e->text, example = e->example, original = e->original, legacy = e->legacy;
     if (const ActionInfo* a = node.kind == NodeKind::action ? catalogue.action(node.name) : nullptr) text = a->text, example = a->example, original = a->original, legacy = a->legacy;
-    if (const FlowNode* f = node.kind == NodeKind::flow ? flow_node(node.name) : nullptr) text = f->text, example = f->example;
+    if (const FlowNode* f = node_info(node)) text = f->text, example = f->example;
     ImGui::PushStyleColor(ImGuiCol_Text, colors::quiet);
     if (!text.empty()) ImGui::TextWrapped("%s", text.c_str());
     if (!example.empty()) ImGui::TextWrapped("For example:\n%s", example.c_str());
@@ -1933,6 +1933,10 @@ void ScriptPanel::draw_test() {
     std::vector<std::pair<std::string, SimEvent>> choices;
     for (const Graph::NodePtr& n : script.graph().nodes) {
         if (n->kind != NodeKind::event || iequals(n->name, "spawn")) continue;
+        if (map_event(n->name)) {
+            choices.emplace_back(node_title(*n, *script.catalogue), SimEvent{0, holder_name(n->id), "trigger", holder_trigger});
+            continue;
+        }
         SimEvent e{0, n->block, n->name, n->args.empty() ? "" : n->args[0]};
         if (iequals(n->name, "pain")) e.param = std::to_string(std::max(0, std::atoi(e.param.c_str()) - 1)) + " " + e.param;
         choices.emplace_back(n->block + ": " + node_title(*n, *script.catalogue) + (e.param.empty() ? "" : " " + (n->args.empty() ? "" : n->args[0])), e);

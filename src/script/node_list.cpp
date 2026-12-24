@@ -55,6 +55,7 @@ GraphNode NodeOffer::make() const {
     node.kind = kind;
     node.name = name;
     node.args = args;
+    if (kind == NodeKind::event && map_event(name)) node.block = map_event_block;
     if (kind == NodeKind::comment) node.w = 220, node.h = 90;
     if (kind == NodeKind::frame) node.w = 400, node.h = 300, node.text = "Group";
     return node;
@@ -70,6 +71,11 @@ std::vector<NodeOffer> node_offers(const ScriptCatalogue& catalogue, const Graph
         }
         return args;
     };
+    for (const FlowNode& e : map_events()) {
+        NodeOffer o;
+        o.kind = NodeKind::event, o.name = e.name, o.title = e.title, o.group = e.group, o.text = e.text, o.example = e.example, o.settings = e.settings, o.args = preset(e.settings);
+        out.push_back(std::move(o));
+    }
     for (const auto& [name, e] : catalogue.events()) {
         NodeOffer o;
         o.kind = NodeKind::event, o.name = name, o.title = e.title, o.group = "Events", o.text = e.text, o.example = e.example;
@@ -85,7 +91,7 @@ std::vector<NodeOffer> node_offers(const ScriptCatalogue& catalogue, const Graph
     }
     for (const FlowNode& f : flow_nodes()) {
         NodeOffer o;
-        o.kind = NodeKind::flow, o.name = f.name, o.title = f.title, o.group = "Logic", o.text = f.text, o.example = f.example, o.settings = f.settings, o.args = preset(f.settings);
+        o.kind = NodeKind::flow, o.name = f.name, o.title = f.title, o.group = f.group, o.text = f.text, o.example = f.example, o.settings = f.settings, o.args = preset(f.settings);
         out.push_back(std::move(o));
     }
     if (graph) {
@@ -187,6 +193,7 @@ std::string node_title(const GraphNode& node, const ScriptCatalogue& catalogue) 
                 if (iequals(t.name, node.args[0]) && (t.block == "*" || iequals(t.block, node.block))) return "When: " + t.text;
             }
         }
+        if (const FlowNode* e = map_event(node.name)) return e->title;
         const EventInfo* e = catalogue.event(node.name);
         return e ? e->title : node.name;
     }
@@ -238,9 +245,12 @@ std::string node_summary(const GraphNode& node, const ScriptCatalogue& catalogue
         }
         return shorter(out, 60);
     }
-    if (node.kind == NodeKind::flow) {
-        if (node.name == "sequence" || node.name == "random") return {};
-        const FlowNode* f = flow_node(node.name);
+    if (node.name == "compare" && node.kind == NodeKind::flow && node.args.size() >= 3) {
+        const auto short_name = [](const std::string& s) { return s.starts_with("$") ? s.substr(1) : s; };
+        return shorter(short_name(node.args[0]) + "  " + node.args[1] + "  " + short_name(node.args[2]), 60);
+    }
+    if (const FlowNode* f = node_info(node); f || node.kind == NodeKind::flow) {
+        if (node.name == "sequence" || node.name == "random" || node.name == "in_turns" || node.name == "parallel") return {};
         for (std::size_t i = 0; i < node.args.size(); ++i) add(plain(f && i < f->settings.size() ? &f->settings[i] : nullptr, node.args[i]));
         return shorter(out, 60);
     }

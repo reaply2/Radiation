@@ -145,10 +145,75 @@ const std::vector<FlowNode>& flow_nodes() {
              {arg("inputs", ArgType::integer, "How many, 2 to 6", "2"), arg("start again", ArgType::choice, "Begin again when all have happened", "no", {"yes", "no"})}},
             {"chance", "By chance", "Goes on in Yes as often as you say, and else in No.", "One time in four a plane flies over.", {""}, {"Yes", "No"},
              {arg("percent", ArgType::integer, "0 is never, 100 is always", "50")}},
+            {"in_turns", "In turns", "Goes on in the first output the first time, in the second one the next time, and so on around.", "A switch opens the gate, and closes it the next time.", {""}, {"1", "2"},
+             {arg("outputs", ArgType::integer, "How many, 2 to 8", "2")}},
+            {"parallel", "At the same time", "Starts all its outputs at once. Each goes on by itself, also when another one waits.", "Ring the alarm for a minute while the gate closes.", {""}, {"1", "2"},
+             {arg("outputs", ArgType::integer, "How many, 2 to 8", "2")}},
+            {"later", "Now and later", "Goes on at once in Now, and after some seconds in Later. Later comes even when something else happens in between.", "Close the gate again ten seconds after it opened.", {""}, {"Now", "Later"},
+             {arg("seconds", ArgType::number, "How much later", "5")}},
+            {"cooldown", "Not too often", "Goes on, and then blocks for some seconds.", "Show the warning at most once in half a minute.", {""}, {"Go on", "Too soon"},
+             {arg("seconds", ArgType::number, "How long nothing gets through", "30")}},
+            {"countdown", "Count down", "Tells everybody how many seconds are left, and goes on at the end.", "Tell that the train leaves in 30, 20, 10, 5, 4, 3, 2, 1 seconds.", {""}, {"At the end"},
+             {arg("seconds", ArgType::integer, "How long, 1 to 3600", "30"), arg("text", ArgType::message, "The message. # becomes the seconds that are left", "# seconds left")}},
+            {"compare", "If a number against another", "Compares two numbers of the script, from 0 to 4095, and goes on in one of two ways.", "If the Allies have more points than the Axis, they win.", {""}, {"Yes", "No"},
+             {arg("number", ArgType::variable, "The first number", ""), arg("is", ArgType::choice, "How to compare", ">", {"==", "!=", "<", ">", "<=", ">="}), arg("than", ArgType::variable, "The second number", "")}, "Numbers"},
+            {"calc", "Calculate", "Sets a number to another one, or adds or takes away another one. The other one can be 0 to 4095.", "Add the points of this round to the points of the match.", {""}, {""},
+             {arg("number", ArgType::variable, "The number that changes", ""), arg("how", ArgType::choice, "= sets it, + adds, - takes away", "+", {"=", "+", "-"}), arg("by", ArgType::variable, "Another number, or a value such as 5", "1")}, "Numbers"},
+            {"big_message", "Show a message in the middle", "Shows text in the middle of the screen, to everybody or to one team.", "Tell the Allies to hurry.", {""}, {""},
+             {arg("text", ArgType::message, "The text", ""), arg("who", ArgType::choice, "Who sees it", "everybody", {"everybody", "axis", "allies"})}, "Messages"},
+            {"sound_all", "Sound for everybody", "A sound that is as loud everywhere.", "Sirens when the base is attacked.", {""}, {""},
+             {arg("sound", ArgType::sound, "A sound of the game or of your map", ""), arg("who", ArgType::choice, "Who hears it", "everybody", {"everybody", "axis", "allies"})}, "Sound"},
+            {"sound_at", "Sound at a place", "A sound that comes from a thing in the map.", "A creak at the old door.", {""}, {""},
+             {arg("sound", ArgType::sound, "A sound of the game or of your map", ""), arg("place", ArgType::entity, "It comes from this thing", ""), arg("distance", ArgType::integer, "How far one can hear it", "1250")}, "Sound"},
+            {"explosion", "Explosion", "An explosion with fire, smoke and pieces at a thing in the map. It can hurt players.", "The fuel tank goes up.", {""}, {""},
+             {arg("place", ArgType::entity, "It happens at this thing", ""), arg("damage", ArgType::integer, "Damage in the middle, and also how far it reaches. 0 hurts nobody", "0"), arg("pieces", ArgType::choice, "What flies around", "rock", {"wood", "glass", "metal", "brick", "rock"})}, "Effects"},
+            {"smoke", "Smoke on or off", "Starts smoke that rises from a thing in the map, and stops it the next time.", "The wreck smokes.", {""}, {""},
+             {arg("place", ArgType::entity, "It rises from this thing", ""), arg("size", ArgType::integer, "How wide it gets", "96")}, "Effects"},
+            {"shake", "Shake the view", "The view of all players shakes, as when bombs fall nearby.", "The wall comes down.", {""}, {""},
+             {arg("seconds", ArgType::integer, "How long", "2"), arg("strength", ArgType::integer, "1 to 10", "5")}, "Effects"},
+            {"hurt", "Danger zone on or off", "Players around a thing in the map lose health, until this is reached again.", "Gas fills the bunker.", {""}, {""},
+             {arg("place", ArgType::entity, "Around this thing", ""), arg("size", ArgType::integer, "From the middle to each side", "128"), arg("damage", ArgType::integer, "Health lost each second", "10")}, "Effects"},
+            {"win", "A team wins", "Ends the round, and this team has won.", "The documents are gone, so the Allies win.", {""}, {""},
+             {arg("team", ArgType::choice, "The winner", "allies", {"axis", "allies"})}, "Match"},
         };
     }();
     return nodes;
 }
+
+const std::vector<FlowNode>& map_events() {
+    static const std::vector<FlowNode> events = [] {
+        const auto arg = [](const char* name, ArgType type, const char* text, const char* preset, std::vector<std::string> words = {}) {
+            ScriptArg a;
+            a.name = name, a.type = type, a.text = text, a.preset = preset, a.words = std::move(words);
+            return a;
+        };
+        const auto team = [&] { return arg("who", ArgType::choice, "Whose players", "everybody", {"everybody", "axis", "allies"}); };
+        const auto message = [&] { return arg("tell them", ArgType::message, "Text in the middle of the screen that only this player sees. It may stay empty", ""); };
+        return std::vector<FlowNode>{
+            {"player_spawned", "When a player spawns", "Runs each time a player comes into the map at a spawn point, also after dying. When somebody else spawns during a wait, it starts again from the top.", "Tell the player what to do.", {}, {""}, {team(), message()}, "Events"},
+            {"player_near", "When a player comes near", "Runs when a player is close to a thing in the map.", "The alarm rings when somebody comes to the gate.", {}, {""},
+             {arg("place", ArgType::entity, "Near this thing", ""), arg("distance", ArgType::integer, "From its middle to each side", "128"), team(),
+              arg("class", ArgType::choice, "Only players of this class", "any", {"any", "soldier", "medic", "engineer", "fieldops", "covertops"}), arg("pause", ArgType::number, "Seconds until it can run again. -1 is never", "2"), message()}, "Events"},
+            {"thing_used", "When something is used", "Runs when a button is pressed, a trigger is touched, an item is taken or an explosive wall breaks.", "Count how many ammo packs were taken.", {}, {""},
+             {arg("thing", ArgType::entity, "The button, trigger, item or wall", "")}, "Events"},
+            {"every", "Again and again", "Runs every so many seconds, for the whole round.", "A plane flies over every two minutes.", {}, {""}, {arg("seconds", ArgType::number, "Time between two times", "30")}, "Events"},
+            {"after", "After some time", "Runs once, so many seconds after the start of the round.", "Reinforcements arrive after five minutes.", {}, {""}, {arg("seconds", ArgType::number, "Seconds after the start", "60")}, "Events"},
+            {"number_becomes", "When a number changes to", "Runs each time the comparison becomes true. All scripts must share the number.", "When three radars are gone, the Allies win.", {}, {""},
+             {arg("what", ArgType::variable, "A shared number", ""), arg("is", ArgType::choice, "How to compare", ">=", {"==", "!=", "<", ">", "<=", ">="}), arg("value", ArgType::integer, "What to compare with", "3")}, "Events"},
+        };
+    }();
+    return events;
+}
+
+const FlowNode* map_event(std::string_view name) {
+    for (const FlowNode& e : map_events()) {
+        if (iequals(e.name, name)) return &e;
+    }
+    return nullptr;
+}
+
+const FlowNode* node_info(const GraphNode& node) { return node.kind == NodeKind::flow ? flow_node(node.name) : node.kind == NodeKind::event ? map_event(node.name) : nullptr; }
+std::string holder_name(NodeId node) { return std::string(helper_prefix) + std::to_string(node); }
 
 const FlowNode* flow_node(std::string_view name) {
     for (const FlowNode& f : flow_nodes()) {
@@ -160,7 +225,7 @@ const FlowNode* flow_node(std::string_view name) {
 int output_count(const GraphNode& node) {
     if (node.kind == NodeKind::comment || node.kind == NodeKind::frame) return 0;
     if (node.kind != NodeKind::flow) return 1;
-    if (node.name == "sequence" || node.name == "random") return std::clamp(node.args.empty() ? 2 : std::atoi(node.args[0].c_str()), 2, 8);
+    if (node.name == "sequence" || node.name == "random" || node.name == "in_turns" || node.name == "parallel") return std::clamp(node.args.empty() ? 2 : std::atoi(node.args[0].c_str()), 2, 8);
     if (node.name == "switch") return static_cast<int>(switch_values(node).size()) + 1;
     const FlowNode* f = flow_node(node.name);
     return f ? static_cast<int>(f->outputs.size()) : 1;
@@ -176,7 +241,7 @@ int input_count(const GraphNode& node) {
 
 std::string output_name(const GraphNode& node, int pin) {
     if (node.kind != NodeKind::flow) return {};
-    if (node.name == "random") return std::to_string(pin + 1);
+    if (node.name == "random" || node.name == "in_turns" || node.name == "parallel") return std::to_string(pin + 1);
     if (node.name == "sequence") return pin == 0 ? "First" : "Then";
     if (node.name == "switch") {
         const std::vector<std::string> values = switch_values(node);
@@ -388,6 +453,8 @@ Graph merge_script(const Graph& graph, const Script& base, const Script& theirs,
         return it == in.end() ? nullptr : it->second;
     };
     const auto is_helper = [](const Key& key) { return std::get<1>(key).starts_with("trigger " + std::string(helper_prefix)); };
+    // Whole blocks that belong to nodes. They are written again from the nodes.
+    const auto is_holder = [&](const Key& key) { return std::get<0>(key).starts_with(helper_prefix) && event_nodes.contains(key); };
     // A changed helper belongs to a flow node, which text cannot change. The whole block is taken then.
     std::set<std::string> whole;
     std::set<Key> keys;
@@ -395,6 +462,10 @@ Graph merge_script(const Graph& graph, const Script& base, const Script& theirs,
         for (const auto& [key, h] : *list) keys.insert(key);
     }
     for (const Key& key : keys) {
+        if (is_holder(key)) {
+            if (both && !same(get(old, key), get(now, key))) both->push_back(std::get<0>(key) + ", which belongs to a node, so the node was used");
+            continue;
+        }
         if (is_helper(key) && !same(get(old, key), get(now, key))) whole.insert(std::get<0>(key));
     }
     std::map<std::string, std::pair<std::string, int>> names; // by key
@@ -425,7 +496,7 @@ Graph merge_script(const Graph& graph, const Script& base, const Script& theirs,
         const std::string& block = std::get<0>(key);
         const ScriptHandler *was = get(old, key), *is = get(now, key), *my = get(mine, key);
         if (!whole.contains(block) && (same(was, is) || same(my, is))) continue;
-        if (is_helper(key) && !is) continue;
+        if (is_holder(key) || (is_helper(key) && !is)) continue;
         if (both && !same(was, my)) both->push_back(names.contains(block) ? names[block].first + ": " + std::get<1>(key) : block + ": " + std::get<1>(key));
         const auto node = event_nodes.find(key);
         float x = right, y = bottom + 90;
@@ -443,7 +514,12 @@ Graph merge_script(const Graph& graph, const Script& base, const Script& theirs,
         if (!had) right += 330;
     }
     std::map<std::string, int> seen;
+    std::set<std::string> holders;
+    for (const auto& [key, node] : event_nodes) {
+        if (is_holder(key)) holders.insert(std::get<0>(key));
+    }
     for (const ScriptBlock& block : theirs.blocks) {
+        if (holders.contains(ascii_lower(block.name))) continue;
         int left = seen[ascii_lower(block.name)]++;
         const auto it = std::find_if(out.blocks.begin(), out.blocks.end(), [&](const GraphBlock& b) { return iequals(b.name, block.name) && left-- == 0; });
         if (it == out.blocks.end()) out.blocks.push_back({block.name, block.lead, block.head, block.tail, block.close});

@@ -5,6 +5,7 @@
 #include "core/file_io.h"
 #include "core/platform.h"
 #include "map/solid.h"
+#include "script/map_helpers.h"
 
 #include <algorithm>
 
@@ -145,6 +146,9 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
             r->name += "_here";
         }
         if (mode != Mode::compile) out->warnings = make_playable(r->map, eye, yaw);
+        // As it is in the editor now, also when it is not saved.
+        out->script = compile_graph(graph, *scripts, r->profile.kind);
+        for (std::string& note : add_map_helpers(r->map, out->script)) out->warnings.push_back(std::move(note));
         for (std::string& note : add_blends(*r, files ? files->vfs : nullptr, files ? &files->shaders : nullptr)) out->warnings.push_back(std::move(note));
         auto compiled = compile_map(*r, own, print);
         if (!compiled) {
@@ -153,9 +157,7 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
             out->result = std::make_shared<CompileResult>(std::move(*compiled));
             if (!out->result->bsp.empty()) {
                 own.report(1, "Copying the map to the game");
-                // As it is in the editor now, also when it is not saved. A map without
-                // a file is always "untitled", and must not find the script of another one.
-                out->script = compile_graph(graph, *scripts, r->profile.kind);
+                // A map without a file is always "untitled", and must not find the script of another one.
                 const std::string& script = out->script.text;
                 std::error_code ec;
                 const bool own_script = !script.empty() || (source.empty() && std::filesystem::exists(home / "etmain" / "maps" / (r->name + ".script"), ec));

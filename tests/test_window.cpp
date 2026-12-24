@@ -1396,6 +1396,43 @@ TEST_CASE("A script is made with the mouse, tested, undone and saved", "[window]
     CHECK(script.checked().compiled.text.find("door") != std::string::npos);
 }
 
+TEST_CASE("Pictures of nodes that need the map", "[.][tour11]") {
+    Window w(std::getenv("SPLINE_GAME"));
+    const std::string folder = std::getenv("SPLINE_KEEP_PICTURES") ? std::getenv("SPLINE_KEEP_PICTURES") : "out";
+    Editor& editor = w.app->editor();
+    editor.new_map();
+    editor.ready_room();
+    w.app->workbench().show_script();
+    script_settle(w);
+    ScriptPanel& panel = w.app->workbench().script();
+    panel.open_search("when a player spawns, wait 1 second, show a message Welcome to Hillside");
+    script_settle(w);
+    w.keep((folder + "/tour11_search.png").c_str());
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    REQUIRE(editor.script.graph().nodes.size() == 3);
+    CHECK(editor.script.graph().nodes[0]->name == "player_spawned");
+    panel.show_node(editor.script.graph().nodes[0]->id);
+    script_settle(w);
+    for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s\n", p.message.c_str());
+    w.keep((folder + "/tour11_nodes.png").c_str());
+    // Saved, closed and opened again.
+    editor.save(w.dir / "spawn.map");
+    REQUIRE(w.app->settle(20));
+    editor.new_map();
+    editor.open(w.dir / "spawn.map");
+    script_settle(w);
+    REQUIRE(editor.script.graph().nodes.size() == 3);
+    CHECK(editor.script.graph().nodes[0]->name == "player_spawned");
+    panel.test_run({{1000, holder_name(editor.script.graph().nodes[0]->id), "trigger", holder_trigger}});
+    panel.show_tab(1);
+    script_settle(w);
+    w.keep((folder + "/tour11_test.png").c_str());
+    panel.open_search("in turns");
+    script_settle(w);
+    w.keep((folder + "/tour11_turns.png").c_str());
+}
+
 TEST_CASE("Pictures of the script window", "[.][script-tour]") {
     Window w("C:/Program Files (x86)/ETLegacy32");
     Editor& editor = w.app->editor();
@@ -1691,6 +1728,69 @@ TEST_CASE("Real bots play a map from the editor", "[.][realbots]") {
     std::string output;
     const char* time = std::getenv("SPLINE_SECONDS");
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(time ? std::atoi(time) : 60);
+    static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+    std::printf("---- the game\n%s\n", output.c_str());
+}
+
+TEST_CASE("The real game shows a message when somebody spawns", "[.][realspawn]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "realspawn";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.script.edit("Try it", [](Graph& g) {
+        const auto add = [&](NodeId after, int pin, NodeKind kind, const char* name, std::vector<std::string> args) {
+            GraphNode n;
+            n.kind = kind, n.name = name, n.args = std::move(args), n.block = kind == NodeKind::event ? map_event_block : "";
+            const NodeId id = g.add(std::move(n));
+            if (after) static_cast<void>(g.connect({after, id, static_cast<std::uint8_t>(pin), 0}));
+            return id;
+        };
+        const NodeId spawned = add(0, 0, NodeKind::event, "player_spawned", {"everybody", "Only for you"});
+        const NodeId wait = add(spawned, 0, NodeKind::action, "wait", {"1000"});
+        const NodeId middle = add(wait, 0, NodeKind::flow, "big_message", {"SEEN in the middle", "everybody"});
+        add(middle, 0, NodeKind::action, "wm_announce", {"SEEN by everybody"});
+        NodeId at = add(0, 0, NodeKind::event, "after", {"4"});
+        for (const auto& [name, args] : std::vector<std::pair<const char*, std::vector<std::string>>>{
+                 {"explosion", {"box", "20", "wood"}}, {"smoke", {"box", "96"}}, {"shake", {"2", "5"}}, {"hurt", {"box", "64", "1"}}, {"sound_at", {"sound/world/alarm_01.wav", "box", "900"}}, {"sound_all", {"sound/world/alarm_01.wav", "everybody"}}, {"countdown", {"3", "SEEN # left"}}}) at = add(at, 0, NodeKind::flow, name, args);
+        add(add(0, 0, NodeKind::event, "every", {"5"}), 0, NodeKind::action, "wm_announce", {"SEEN again"});
+        add(add(0, 0, NodeKind::event, "player_near", {"box", "2000", "everybody", "any", "3", ""}), 0, NodeKind::action, "wm_announce", {"SEEN near"});
+        return Status{};
+    }));
+    REQUIRE(editor.edit("Place", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("info_notnull");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 64"); !s) return s;
+        return e.set_key(*id, "targetname", "box");
+    }));
+    script_settle(w);
+    w.run("bots.generate");
+    REQUIRE(w.app->settle(60));
+    for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s %s\n", p.message.c_str(), p.hint.c_str());
+    std::printf("%s\n", editor.script.checked().compiled.text.c_str());
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    for (const std::string& line : play.log()) std::printf("%s\n", line.c_str());
+    REQUIRE(play.good());
+    // A bot is a player for spawn points.
+    const auto installed = install_bots(editor.bots.data(), editor.bots.opened().script, "untitled", profile, 4, path_from_utf8(folder) / "omni-bot");
+    if (!installed) FAIL(installed.error().text());
+    profile.omnibot_path = *installed;
+    editor.settings.play.bots = 4;
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1", "+set", "g_warmup", "5"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
     std::printf("---- the game\n%s\n", output.c_str());
 }

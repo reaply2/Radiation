@@ -84,6 +84,8 @@ TEST_CASE("A sentence becomes nodes with their settings", "[script][assist]") {
     CHECK(w.read("repeat 5 times every 2 s") == "loop 5 2000");
     CHECK(w.read("25% chance") == "chance 25");
     CHECK(w.read("set winner allies") == "wm_setwinner 1");
+    CHECK(w.read("when a player spawns, wait 1 second, show a message Hello there") == "player_spawned everybody  | wait 1000 | big_message 'Hello there' everybody");
+    CHECK(w.read("when a player spawns, wait 1 second, show a message") == "player_spawned everybody  | wait 1000 | big_message 'Your message' everybody");
     CHECK(w.read("wait 2 s, then announce \"Go, go\" and then trigger gate open_up") == "wait 2000 | wm_announce 'Go, go' | trigger gate open_up");
     // Only words to search for.
     CHECK(w.read("wait").empty());

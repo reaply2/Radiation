@@ -164,7 +164,7 @@ private:
                 add(Severity::error, "The game has no event '" + handler.event + "', and stops loading the map.", "Remove it, or correct its name.", closest(handler.event, keys_of(cat_.events()), Kind::name));
             } else {
                 if (!info->in(with_.game)) add(Severity::error, "This game has no event '" + handler.event + "'. Only the other one does.", "Remove it, or choose the other game.");
-                if (info->never) add(Severity::warning, "The game never sends '" + handler.event + "', so this never runs.");
+                if (info->never) add(Severity::warning, "The game never sends '" + handler.event + "', so this never runs.", handler.event == "playerstart" ? "Use 'When a player spawns' of the group Events, which works in both games." : "", iequals(handler.event, "playerstart") ? ScriptFix{Kind::name, handler.event, "player_spawned", {}} : ScriptFix{});
                 if (iequals(handler.event, "trigger") && param.empty()) add(Severity::warning, "This runs for every trigger name, because it has none of its own.", "Give it the name it should listen for.");
                 if (iequals(handler.event, "pain") && !param.empty() && !is_number(handler.params[0], true)) add(Severity::error, "'" + handler.params[0] + "' is not a health value.");
                 if (info->has_param && info->param.type == ArgType::choice && !param.empty() &&
@@ -311,6 +311,7 @@ private:
                 add(Severity::warning, "'" + action.name + "' ignores '" + value + "'.", info.options.empty() ? "" : "It knows: " + option_words(info) + ".", {Kind::remove_value, value, {}, {}});
             } else if (part.arg) check_value(block, action, info, *part.arg, value);
         }
+        if ((iequals(action.name, "wm_announce") || iequals(action.name, "wm_announce_icon")) && !action.args.empty() && action.args.back().empty()) add(Severity::warning, "This message is empty, so nobody sees anything.", "Write the text.");
         if (iequals(action.name, "wm_set_main_objective") && !action.args.empty()) {
             if (with_.game == GameKind::et260b && (to_int(action.args[0]) < 1 || to_int(action.args[0]) > 8)) add(Severity::error, "The original game needs the number of an objective here, from 1 to 8.");
         }

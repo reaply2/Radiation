@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <set>
@@ -26,8 +27,8 @@ constexpr int max_depth = 60; // of constructs inside each other
 // Some flow nodes stand for several simpler ones, which exist only here. They
 // get ids that lead back to the node of the graph. The first one keeps its id.
 constexpr NodeId made_bit = 0x80000000;
-constexpr NodeId made_id(NodeId id, std::size_t i) { return made_bit | id << 4 | static_cast<NodeId>(i); }
-constexpr NodeId real_id(NodeId id) { return id & made_bit ? (id & ~made_bit) >> 4 : id; }
+constexpr NodeId made_id(NodeId id, std::size_t i) { return made_bit | id << 6 | static_cast<NodeId>(i); }
+constexpr NodeId real_id(NodeId id) { return id & made_bit ? (id & ~made_bit) >> 6 : id; }
 
 bool parse_int(const std::string& s, int& out) {
     const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), out);
@@ -69,7 +70,7 @@ public:
             ++incoming_[w.to];
         }
         for (const Graph::NodePtr& n : graph.nodes) {
-            if (n->kind == NodeKind::flow && n->id < 1u << 27) expand(*n);
+            if (n->kind == NodeKind::flow && n->id < 1u << 25) expand(*n);
         }
         envs_.emplace_back();
         thens_.emplace_back();
@@ -84,11 +85,17 @@ public:
         std::unordered_map<std::string, int> copies;
         for (std::size_t i = 0; i < blocks.size(); ++i) by_name.try_emplace(block_key(blocks[i].name, copies[ascii_lower(blocks[i].name)]++), i);
         std::vector<std::vector<const GraphNode*>> events(blocks.size());
+        const auto take = [&](const GraphNode* n) {
+            const std::string name = map_event(n->name) ? holder_name(n->id) : n->block;
+            const auto [it, fresh] = by_name.try_emplace(block_key(name, map_event(n->name) ? 0 : n->copy), blocks.size());
+            if (fresh) blocks.push_back({name, "", "", "", "}"}), events.emplace_back();
+            events[it->second].push_back(n);
+        };
         for (const Graph::NodePtr& n : graph_.nodes) {
-            if (n->kind != NodeKind::event) continue;
-            const auto [it, fresh] = by_name.try_emplace(block_key(n->block, n->copy), blocks.size());
-            if (fresh) blocks.push_back({n->block, "", "", "", "}"}), events.emplace_back();
-            events[it->second].push_back(n.get());
+            if (n->kind == NodeKind::event) take(n.get());
+        }
+        for (const auto& n : made_) {
+            if (n->kind == NodeKind::event) take(n.get());
         }
         for (const GraphVariable& v : graph_.variables) {
             if (v.start == 0) continue;
@@ -115,7 +122,11 @@ public:
                 handler.params = event->args;
                 handler.lead = event->lead;
                 handler.end_comments = event->end_comments;
-                Writer w{handler, {event->id}};
+                if (map_event(event->name)) {
+                    handler.event = "trigger", handler.params = {holder_trigger};
+                    set_up(*event);
+                }
+                Writer w{handler, {real_id(event->id)}};
                 if (iequals(event->name, "spawn") && !started) {
                     started = true;
                     for (const GraphVariable& v : graph_.variables) {
@@ -146,6 +157,16 @@ public:
                 handler.lead = std::move(lead);
             }
             if (block.handlers.empty() && block.head.empty()) continue;
+            out_.nodes.push_back(block_nodes_);
+            out_.script.blocks.push_back(std::move(block));
+        }
+        // Scripts that only watch something for an event.
+        for (const auto& [name, body] : watchers_) {
+            ScriptBlock block{name, "", "", "", "}", {}, 0};
+            block_ = &block;
+            block_nodes_.clear();
+            body();
+            number(block);
             out_.nodes.push_back(block_nodes_);
             out_.script.blocks.push_back(std::move(block));
         }
@@ -187,7 +208,222 @@ private:
         made_.push_back(std::move(node));
     }
 
+    // ---- What a node needs in the map
+    MapHelper& help(NodeId node, std::string classname, std::vector<std::pair<std::string, std::string>> keys) {
+        MapHelper h;
+        h.classname = std::move(classname), h.keys = std::move(keys), h.node = real_id(node);
+        out_.helpers.push_back(std::move(h));
+        return out_.helpers.back();
+    }
+    // An entity that runs a block of its own. target_script_trigger_use in
+    // g_target.c sends "trigger" with its target to itself when it is used.
+    std::string holder(NodeId node, const std::string& name) {
+        help(node, "target_script_trigger", {{"scriptname", name}, {"targetname", name + "_go"}, {"target", holder_trigger}});
+        return name;
+    }
+    static int team_of(const std::string& who) { return iequals(who, "axis") ? 1 : iequals(who, "allies") ? 2 : 3; }
+    // The value of a key stands between quotes in the map.
+    std::string key_text(NodeId node, std::string text) {
+        if (text.find('"') != std::string::npos) problem(node, Severity::warning, "The game cannot show quotes in this text.", "Use ' instead.");
+        std::replace(text.begin(), text.end(), '"', '\'');
+        return text;
+    }
+    double seconds_of(NodeId node, const std::string& text, double low, double high) {
+        double value = 0;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (error != std::errc() || end != text.data() + text.size() || text.empty() || value < low || value > high) {
+            problem(node, Severity::error, "'" + text + "' is not a possible number of seconds.", "Use " + std::to_string(static_cast<int>(std::ceil(low))) + " to " + std::to_string(static_cast<int>(high)) + ".");
+            return std::max(low, 1.0);
+        }
+        return value;
+    }
+    static std::string ms(double seconds) { return std::to_string(std::max(50, static_cast<int>(seconds * 1000 + 0.5))); }
+    int whole(NodeId node, const std::string& text, int low, int high, const char* what) {
+        int value = 0;
+        if (parse_int(text, value) && value >= low && value <= high) return value;
+        problem(node, Severity::error, "'" + text + "' is not possible for " + what + ".", "Use " + std::to_string(low) + " to " + std::to_string(high) + ".");
+        return low;
+    }
+
+    // Everything around an event that the game does not send by itself.
+    void set_up(const GraphNode& event) {
+        const NodeId id = event.id;
+        const auto arg = [&](std::size_t i) { return i < event.args.size() ? event.args[i] : std::string(); };
+        const std::string name = holder(id, block_->name), go = name + "_go";
+        // Use_Target_Print in g_target.c: 4 shows it to the player who caused it.
+        const auto tell = [&](const std::string& text) {
+            if (!text.empty()) help(id, "target_print", {{"targetname", go}, {"spawnflags", "4"}, {"message", key_text(id, text)}});
+        };
+        const auto extra = [this, id](const char* kind, const std::string& param, std::vector<std::pair<std::string, std::vector<std::string>>> actions) {
+            ScriptHandler h;
+            h.event = kind;
+            if (!param.empty()) h.params = {param};
+            Writer w{h, {id}};
+            for (auto& [action, args] : actions) put(w, id, action, std::move(args));
+            finish(std::move(w));
+        };
+        const std::string kind = ascii_lower(event.name);
+        if (kind == "player_spawned") {
+            MapHelper h;
+            h.kind = MapHelper::Kind::spawn, h.team = team_of(arg(0)), h.target = go, h.node = id;
+            out_.helpers.push_back(std::move(h));
+            tell(arg(1));
+        } else if (kind == "player_near") {
+            // Touch_Multi in g_trigger.c
+            const std::vector<std::string> classes{"soldier", "fieldops", "medic", "engineer", "covertops"};
+            int flags = team_of(arg(2)) % 3;
+            for (std::size_t i = 0; i < classes.size(); ++i) {
+                if (iequals(arg(3), classes[i])) flags |= 16 << i;
+            }
+            MapHelper& h = help(id, "trigger_multiple", {{"target", go}, {"spawnflags", std::to_string(flags)}});
+            h.at = arg(0), h.size = whole(id, arg(1), 16, 8192, "the distance");
+            const std::string pause = arg(4).empty() ? "2" : arg(4);
+            h.keys.emplace_back("wait", pause == "-1" ? pause : (seconds_of(id, pause, 0.1, 3600), pause));
+            tell(arg(5));
+        } else if (kind == "thing_used") {
+            MapHelper h;
+            h.kind = MapHelper::Kind::fired, h.at = arg(0), h.target = go, h.node = id;
+            out_.helpers.push_back(std::move(h));
+        } else if (kind == "after") {
+            extra("spawn", "", {{"wait", {ms(seconds_of(id, arg(0), 0.05, 36000))}}, {"trigger", {"self", holder_trigger}}});
+        } else if (kind == "every") {
+            // Another script counts the time, so that this one may wait too.
+            const std::string time = ms(seconds_of(id, arg(0), 0.5, 36000)), watcher = holder(id, name + "_time");
+            watchers_.emplace_back(watcher, [this, extra, time, name] {
+                extra("spawn", "", {{"wait", {time}}, {"trigger", {"self", "_sp_next"}}});
+                extra("trigger", "_sp_next", {{"trigger", {name, holder_trigger}}, {"wait", {time}}, {"trigger", {"self", "_sp_next"}}});
+            });
+        } else if (kind == "number_becomes") {
+            Condition c;
+            if (!condition(event, 0, c)) return;
+            if (c.action == "accum") return problem(id, Severity::error, "This event only sees numbers that all scripts share.", "Choose a shared number.");
+            const std::string watcher = holder(id, name + "_look");
+            watchers_.emplace_back(watcher, [this, extra, c, id, name] {
+                const auto look = [&](const char* again, const char* test, bool fits, std::vector<std::pair<std::string, std::vector<std::string>>> then) {
+                    extra("trigger", again, {{"trigger", {"self", test}}, {"wait", {"250"}}, {"trigger", {"self", again}}});
+                    ScriptHandler h;
+                    h.event = "trigger", h.params = {test};
+                    Writer w{h, {id}};
+                    put_check(w, id, c, !fits);
+                    for (auto& [action, args] : then) put(w, id, action, std::move(args));
+                    finish(std::move(w));
+                };
+                extra("spawn", "", {{"wait", {"250"}}, {"trigger", {"self", "_sp_yes"}}});
+                look("_sp_yes", "_sp_is", true, {{"resetscript", {}}, {"trigger", {name, holder_trigger}}, {"trigger", {"self", "_sp_no"}}});
+                look("_sp_no", "_sp_not", false, {{"resetscript", {}}, {"trigger", {"self", "_sp_yes"}}});
+            });
+        }
+    }
+
+    // Actions one after the other, from this node on.
+    void series(NodeId id, std::vector<std::pair<std::string, std::vector<std::string>>> actions, Target after, std::size_t from = 0) {
+        for (std::size_t i = 0; i < actions.size(); ++i) {
+            const NodeId now = i == 0 ? (from == 0 ? id : made_id(id, from)) : made_id(id, from + i);
+            stand_in(now, NodeKind::action, actions[i].first.c_str(), std::move(actions[i].second));
+            link(now, 0, i + 1 < actions.size() ? Target{made_id(id, from + i + 1), 0} : after);
+        }
+    }
+    // This goes on in a script of its own, which nothing else can cut short.
+    std::string aside(NodeId id, std::size_t n, std::vector<std::pair<std::string, std::vector<std::string>>> first, Target then) {
+        const std::string name = holder(id, holder_name(id) + (n ? "_" + std::to_string(n + 1) : ""));
+        const NodeId event = made_id(id, 40 + n);
+        stand_in(event, NodeKind::event, "trigger", {holder_trigger});
+        made_.back()->block = name;
+        if (first.empty()) link(event, 0, then);
+        else {
+            link(event, 0, {made_id(id, 50), 0});
+            series(id, std::move(first), then, 50);
+        }
+        return name;
+    }
+
+    // Where a chain that comes to this node can run: script names, and the outputs that go aside.
+    std::set<std::string> origins(NodeId id, bool& aside_too) {
+        if (back_.empty()) {
+            for (const GraphWire& w : graph_.wires) back_[w.to].push_back(w);
+            for (const Graph::NodePtr& n : graph_.nodes) {
+                if (n->kind != NodeKind::call) continue;
+                for (const Graph::NodePtr& e : graph_.nodes) {
+                    if (e->kind == NodeKind::entry && iequals(e->name, n->name)) back_[e->id].push_back({n->id, e->id, 0, 0});
+                }
+            }
+        }
+        std::set<std::string> out;
+        std::set<NodeId> seen{id};
+        std::vector<NodeId> open{id};
+        while (!open.empty()) {
+            const NodeId now = open.back();
+            open.pop_back();
+            const GraphNode* n = graph_.find(now);
+            if (n && n->kind == NodeKind::event) {
+                if (map_event(n->name)) out.insert(holder_name(now)), aside_too = true;
+                else out.insert(ascii_lower(n->block));
+            }
+            const auto it = back_.find(now);
+            if (it == back_.end()) continue;
+            for (const GraphWire& w : it->second) {
+                const GraphNode* from = graph_.find(w.from);
+                if (from && from->kind == NodeKind::flow && w.pin > 0 && (from->name == "parallel" || from->name == "later")) out.insert(holder_name(w.from) + "." + std::to_string(w.pin)), aside_too = true;
+                else if (seen.insert(w.from).second) open.push_back(w.from);
+            }
+        }
+        return out;
+    }
+    const char* own_number(NodeId id) const { return wide_.contains(id) ? "globalaccum" : "accum"; }
+
+    bool in_holder() const { return block_->name.starts_with(helper_prefix); }
+
+    // A block of its own belongs to an entity that is nothing in the map.
+    bool put_aside(Writer& w, NodeId id, ScriptAction& action) {
+        if (!in_holder()) return true;
+        const std::string name = ascii_lower(action.name);
+        if (name == "playsound" && !action.args.empty()) {
+            // Nobody hears the sound of an entity that is not sent to the players.
+            if (std::any_of(action.args.begin(), action.args.end(), [](const std::string& a) { return iequals(a, "looping"); })) problem(id, Severity::error, "A sound that goes on needs a thing that makes it, and this event has none.", "Place a target_speaker, and switch it with 'Turn a speaker on'.");
+            for (const char* team : {"0", "1"}) put(w, id, "wm_teamvoiceannounce", {team, action.args[0]});
+            return false;
+        }
+        if (name == "trigger" && !action.args.empty() && iequals(action.args[0], "self")) {
+            bool any = false;
+            std::set<std::string> who = origins(real_id(id), any);
+            std::set<std::string> owners;
+            for (const std::string& o : who) {
+                const std::size_t dot = o.find('.');
+                if (dot == std::string::npos) owners.insert(o);
+                else {
+                    int from = 0;
+                    if (parse_int(o.substr(helper_prefix.size(), dot - helper_prefix.size()), from)) owners.merge(origins(static_cast<NodeId>(from), any));
+                }
+            }
+            std::erase_if(owners, [](const std::string& o) { return o.starts_with(helper_prefix); });
+            if (owners.size() == 1) action.args[0] = *owners.begin();
+            else problem(id, Severity::error, "Nobody knows who \"this one\" is here.", "Choose the script name of the thing instead.");
+            return true;
+        }
+        static const std::set<std::string> own{"gotomarker", "followpath", "followspline", "abortmove", "halt", "faceangles", "setposition", "setrotation", "stoprotation", "setspeed", "attachtotag", "attatchtotrain", "changemodel", "playanim", "startanimation", "freezeanimation",
+            "unfreezeanimation", "setmodelfrombrushmodel", "remove", "stopsound", "constructible_class", "constructible_health", "constructible_duration", "constructible_chargebarreq", "constructible_constructxpbonus", "constructible_destructxpbonus", "constructible_weaponclass", "allowtankenter", "allowtankexit"};
+        if (own.contains(name)) {
+            GraphNode as;
+            as.name = action.name, as.args = action.args;
+            problem(id, Severity::error, "'" + (cat_.action(name) ? cat_.action(name)->forms[0].title : action.name) + "' works on the thing whose script it is in, and this event belongs to nothing.", "Give the thing an event 'When it is told to' with this in it, and start that with 'Tell something'.");
+        }
+        return true;
+    }
+
     void expand(const GraphNode& node) {
+        static const std::set<std::string> aside_nodes{"parallel", "later", "cooldown", "big_message", "sound_at", "explosion", "smoke", "shake", "hurt"};
+        if (!node.function.empty() && aside_nodes.contains(node.name)) {
+            problem(node.id, Severity::error, "This node cannot be used inside of a function.", "Put it beside the call of the function.");
+            return;
+        }
+        if (node.name == "counter" || node.name == "once" || node.name == "gate" || node.name == "in_turns" || node.name == "all") {
+            bool any = false;
+            if (origins(node.id, any).size() > 1 && any) wide_.insert(node.id);
+        }
+        expand_node(node);
+    }
+
+    void expand_node(const GraphNode& node) {
         const NodeId id = node.id;
         const auto arg = [&](std::size_t i) { return i < node.args.size() ? node.args[i] : std::string(); };
         if (node.name == "check") {
@@ -219,6 +455,101 @@ private:
             stand_in(made_id(id, 1), NodeKind::action, "wait", {std::to_string(std::max(pause, 50))});
             link(id, 1, {made_id(id, 1), 0});
             link(made_id(id, 1), 0, {id, 0});
+        } else if (node.name == "win") {
+            const bool axis = iequals(arg(0), "axis");
+            const Target after = cut_off(id, 0);
+            series(id, {{"wm_setwinner", {axis ? "0" : "1"}}, {"wm_endround", {}}}, after);
+        } else if (node.name == "sound_all") {
+            const Target after = cut_off(id, 0);
+            const int teams = team_of(arg(1));
+            if (arg(0).empty()) problem(id, Severity::error, "This node has no sound.", "Choose one.");
+            std::vector<std::pair<std::string, std::vector<std::string>>> all;
+            for (const int team : {1, 2}) {
+                if (teams & team) all.push_back({"wm_teamvoiceannounce", {std::to_string(team - 1), arg(0)}});
+            }
+            series(id, std::move(all), after);
+        } else if (node.name == "countdown") {
+            const Target after = cut_off(id, 0);
+            const int seconds = whole(id, arg(0), 1, 3600, "the seconds");
+            std::string text = arg(1);
+            if (text.empty()) text = "#";
+            std::vector<std::pair<std::string, std::vector<std::string>>> all;
+            int now = seconds;
+            const auto say = [&](int left) {
+                std::string line = text;
+                if (const std::size_t at = line.find('#'); at != std::string::npos) line.replace(at, 1, std::to_string(left));
+                all.push_back({"wm_announce", {line}});
+            };
+            say(now);
+            for (const int mark : {60, 30, 20, 10, 5, 4, 3, 2, 1, 0}) {
+                if (mark >= seconds) continue;
+                all.push_back({"wait", {std::to_string((now - mark) * 1000)}});
+                now = mark;
+                if (mark > 0) say(mark);
+            }
+            series(id, std::move(all), after);
+        } else if (node.name == "in_turns") {
+            const int n = output_count(node);
+            std::vector<Target> targets;
+            for (int i = 0; i < n; ++i) targets.push_back(cut_off(id, i));
+            const std::string action = own_number(id), number = "$~" + std::to_string(id);
+            for (int i = 0; i < n; ++i) {
+                const NodeId set = made_id(id, 10 + static_cast<std::size_t>(i));
+                stand_in(set, NodeKind::action, action.c_str(), {number, "set", std::to_string((i + 1) % n)});
+                link(set, 0, targets[static_cast<std::size_t>(i)]);
+                if (i + 1 == n) break;
+                const NodeId now = i == 0 ? id : made_id(id, static_cast<std::size_t>(i));
+                stand_in(now, NodeKind::flow, "branch", {action + " " + number, "==", std::to_string(i)});
+                link(now, 0, {set, 0});
+                link(now, 1, {made_id(id, static_cast<std::size_t>(i + 2 == n ? 10 + i + 1 : i + 1)), 0});
+            }
+        } else if (node.name == "parallel") {
+            const int n = output_count(node);
+            const Target first = cut_off(id, 0);
+            std::vector<std::pair<std::string, std::vector<std::string>>> all;
+            for (int i = 1; i < n; ++i) {
+                if (const Target t = cut_off(id, i); t.first) all.push_back({"trigger", {aside(id, static_cast<std::size_t>(i - 1), {}, t), holder_trigger}});
+            }
+            if (all.empty()) stand_in(id, NodeKind::reroute, "", {}), link(id, 0, first);
+            else series(id, std::move(all), first);
+        } else if (node.name == "later") {
+            const Target now = cut_off(id, 0), later = cut_off(id, 1);
+            const std::string name = aside(id, 0, {{"wait", {ms(seconds_of(id, arg(0), 0.05, 36000))}}}, later);
+            series(id, {{"trigger", {name, holder_trigger}}}, now);
+        } else if (node.name == "cooldown") {
+            const Target on = cut_off(id, 0), soon = cut_off(id, 1);
+            const std::string number = "$~" + std::to_string(id);
+            const std::string name = aside(id, 0, {{"wait", {ms(seconds_of(id, arg(0), 0.05, 36000))}}, {"globalaccum", {number, "set", "0"}}}, {0, 0});
+            stand_in(id, NodeKind::flow, "branch", {"globalaccum " + number, "==", "0"});
+            link(id, 0, {made_id(id, 1), 0});
+            link(id, 1, soon);
+            series(id, {{"globalaccum", {number, "set", "1"}}, {"trigger", {name, holder_trigger}}}, on, 1);
+        } else if (node.name == "big_message" || node.name == "sound_at" || node.name == "explosion" || node.name == "smoke" || node.name == "shake" || node.name == "hurt") {
+            const Target after = cut_off(id, 0);
+            const std::string name = holder_name(id) + "_fx";
+            std::vector<std::pair<std::string, std::vector<std::string>>> use{{"alertentity", {name}}};
+            if (node.name == "big_message") {
+                if (arg(0).empty()) problem(id, Severity::warning, "This message is empty, so nobody sees anything.", "Write the text.");
+                help(id, "target_print", {{"targetname", name}, {"spawnflags", std::to_string(team_of(arg(1)) % 3)}, {"message", key_text(id, arg(0))}});
+            } else if (node.name == "sound_at") {
+                if (arg(0).empty()) problem(id, Severity::error, "This node has no sound.", "Choose one.");
+                help(id, "target_speaker", {{"targetname", name}, {"noise", key_text(id, arg(0))}, {"radius", std::to_string(whole(id, arg(2), 64, 16384, "the distance"))}}).at = arg(1);
+            } else if (node.name == "explosion") {
+                // 2 explode, 4 smoke and 8 rubble (target_effect in g_mover.c)
+                help(id, "target_effect", {{"targetname", name}, {"spawnflags", "14"}, {"type", arg(2).empty() ? "rock" : arg(2)}, {"dmg", std::to_string(whole(id, arg(1), 0, 10000, "the damage"))}}).at = arg(0);
+            } else if (node.name == "smoke") {
+                help(id, "target_smoke", {{"targetname", name}, {"end_size", std::to_string(whole(id, arg(1), 24, 1000, "the size"))}}).at = arg(0);
+            } else if (node.name == "shake") {
+                const std::string strength = std::to_string(whole(id, arg(1), 1, 10, "the strength"));
+                help(id, "target_rumble", {{"targetname", name}, {"duration", std::to_string(whole(id, arg(0), 1, 60, "the seconds"))}, {"rampup", "1"}, {"rampdown", "60"}, {"pitch", strength}, {"yaw", strength}});
+                // target_rumble_use in g_target.c switches between off and on. It begins as on without shaking.
+                use.push_back(use[0]);
+            } else {
+                // hurt_use in g_trigger.c switches it. 1 begins switched off, 16 hurts once a second.
+                MapHelper& h = help(id, "trigger_hurt", {{"targetname", name}, {"spawnflags", "17"}, {"dmg", std::to_string(whole(id, arg(2), 1, 10000, "the damage"))}});
+                h.at = arg(0), h.size = whole(id, arg(1), 16, 8192, "the size");
+            }
+            series(id, std::move(use), after);
         } else if (node.name == "all") {
             // Events of different things need a number that all of them see.
             std::set<std::string> blocks;
@@ -411,6 +742,7 @@ private:
                 action.args.reserve(node.args.size());
                 for (const std::string& a : node.args) action.args.push_back(value_of(a, env));
                 fix_variable(id, action);
+                if (!put_aside(w, id, action)) break;
                 w.handler.actions.push_back(std::move(action));
                 w.nodes.push_back(real_id(id));
                 break;
@@ -455,7 +787,7 @@ private:
     // accum or globalaccum, whichever the number belongs to.
     void fix_variable(NodeId id, ScriptAction& action) {
         const std::size_t place = iequals(action.name, "followspline") ? 1 : 0;
-        if (place >= action.args.size() || !action.args[place].starts_with("$")) return;
+        if (place >= action.args.size() || !action.args[place].starts_with("$") || action.args[place].starts_with("$~")) return;
         const std::string name = ascii_lower(action.name);
         const bool print = name == "printaccum" || name == "printglobalaccum";
         if (name != "accum" && name != "globalaccum" && name != "followspline" && !print) return;
@@ -573,20 +905,50 @@ private:
             end(w, then); // an output without a wire
         } else if (node.name == "counter") {
             const std::string number = temp(id);
-            Condition c{"accum", number, ">=", count_of(node, 0, env, 1, 1000000, "the count")};
-            put(w, id, "accum", {number, "inc", "1"});
+            Condition c{own_number(id), number, ">=", count_of(node, 0, env, 1, 1000000, "the count")};
+            put(w, id, c.action, {number, "inc", "1"});
             std::vector<std::vector<std::string>> first;
             if (node.args.size() < 2 || iequals(node.args[1], "yes")) first.push_back({number, "set", "0"});
             split(w, id, c, first, follow(id, 0), follow(id, 1), env, then);
         } else if (node.name == "once") {
             const std::string number = temp(id);
-            split(w, id, {"accum", number, "==", 0}, {{number, "set", "1"}}, follow(id, 0), {0, 0}, env, then);
+            split(w, id, {own_number(id), number, "==", 0}, {{number, "set", "1"}}, follow(id, 0), {0, 0}, env, then);
         } else if (node.name == "gate") {
             const std::string number = temp(id);
             const bool open = node.args.empty() || !iequals(node.args[0], "closed");
-            if (pin == 0) return split(w, id, {"accum", number, "==", open ? 0 : 1}, {}, follow(id, 0), {0, 0}, env, then);
-            put(w, id, "accum", {number, "set", (pin == 1) == open ? "0" : "1"});
+            if (pin == 0) return split(w, id, {own_number(id), number, "==", open ? 0 : 1}, {}, follow(id, 0), {0, 0}, env, then);
+            put(w, id, own_number(id), {number, "set", (pin == 1) == open ? "0" : "1"});
             end(w, then);
+        } else if (node.name == "calc") {
+            const auto arg = [&](std::size_t i) { return i < node.args.size() ? value_of(node.args[i], env) : std::string(); };
+            Condition to, by;
+            int value = 0;
+            const std::string how = arg(1), other = arg(2);
+            const bool plain = parse_int(other, value);
+            if (read_number(id, arg(0), to) && (plain || read_number(id, other, by))) {
+                if (to.action == "cvar" || by.action == "cvar") problem(id, Severity::error, "The game cannot calculate with a setting of the server.", "Use a number of the script.");
+                else if (how != "=" && how != "+" && how != "-") problem(id, Severity::error, "'" + how + "' is not a way to calculate.", "It can be =, + or -.");
+                else if (plain) put(w, id, to.action, {to.number, how == "=" ? "set" : "inc", std::to_string(how == "-" ? -static_cast<long long>(value) : value)});
+                else if (to.action == by.action && iequals(to.number, by.number)) {
+                    if (how != "=") problem(id, Severity::error, "This takes the same number on both sides.", "Use another number.");
+                } else {
+                    if (how == "=") put(w, id, to.action, {to.number, "set", "0"});
+                    add_number(w, id, to, by, how == "-" ? -1 : 1);
+                }
+            }
+            const Target after = follow(id, 0);
+            chain(w, after.first, after.second, env, then, false);
+        } else if (node.name == "compare") {
+            const auto arg = [&](std::size_t i) { return i < node.args.size() ? value_of(node.args[i], env) : std::string(); };
+            Condition a, b;
+            if (!read_number(id, arg(0), a) || !read_number(id, arg(2), b)) return;
+            if (a.action == "cvar" || b.action == "cvar") return problem(id, Severity::error, "The game cannot calculate with a setting of the server.", "Use a number of the script, or the node If.");
+            // The difference is above, below or at zero.
+            Condition c{"accum", temp(id), arg(1), 0};
+            put(w, id, c.action, {c.number, "set", "0"});
+            add_number(w, id, c, a, 1);
+            add_number(w, id, c, b, -1);
+            split(w, id, c, {}, follow(id, 0), follow(id, 1), env, then);
         } else if (node.name == "chance") {
             const std::string number = temp(id);
             const int percent = count_of(node, 0, env, 0, 100, "the chance");
@@ -605,6 +967,20 @@ private:
         } else {
             problem(id, Severity::error, "This version does not know the node '" + node.name + "'.", "Update SplineEditor, or remove the node.");
             end(w, then);
+        }
+    }
+
+    // The game can only add what stands in the script, so this goes through the
+    // bits of the other number, one small event for each.
+    void add_number(Writer& w, NodeId id, const Condition& to, const Condition& by, int sign) {
+        for (int bit = 0; bit < 12; ++bit) {
+            const std::string label = "bit " + std::to_string(id) + ' ' + std::to_string(bit) + ' ' + std::to_string(sign) + ' ' + to.action + to.number + ' ' + by.action + by.number;
+            put(w, id, "trigger", {"self", helper(id, label, [this, id, to, by, sign, bit](Writer& own) {
+                Condition c = by;
+                c.is = "bit on", c.value = bit;
+                put_check(own, id, c, false);
+                put(own, id, to.action, {to.number, "inc", std::to_string(sign * (1 << bit))});
+            })});
         }
     }
 
@@ -749,6 +1125,8 @@ private:
     std::unordered_map<NodeId, const GraphNode*> nodes_;
     std::vector<std::unique_ptr<GraphNode>> made_;
     std::set<NodeId> wide_; // count in a shared number
+    std::unordered_map<NodeId, std::vector<GraphWire>> back_;
+    std::vector<std::pair<std::string, std::function<void()>>> watchers_;
     std::unordered_map<std::uint64_t, Target> out_wires_;
     std::unordered_map<NodeId, int> incoming_;
     std::unordered_map<std::string, NodeId> entries_;
@@ -787,7 +1165,40 @@ std::vector<GraphProblem> check_graph(const Graph& graph, const CompiledGraph& c
         const ScriptLines& l = compiled.lines[i];
         if (l.block != UINT32_MAX) lines[{l.block, l.handler, l.handler == UINT32_MAX ? -1 : l.action}] = i;
     }
-    for (ScriptProblem& p : check_script(compiled.script, with)) {
+    // What add_map_helpers will put into the map counts as if it were there.
+    MapNames names;
+    ScriptCheck complete = with;
+    if (with.map) {
+        names = *with.map;
+        const auto by_name = [](const MapNames::Named& a, const MapNames::Named& b) { return a.name < b.name; };
+        for (const MapHelper& h : compiled.helpers) {
+            for (const auto& [key, value] : h.keys) {
+                if (key == "scriptname") names.scriptnames.push_back({ascii_lower(value), h.classname, 0});
+                else if (key == "targetname") names.targetnames.push_back({ascii_lower(value), h.classname, 0});
+            }
+            if (h.at.empty() || MapNames::has(with.map->targetnames, h.at) || MapNames::has(with.map->scriptnames, h.at)) continue;
+            GraphProblem g;
+            g.severity = Severity::error;
+            g.message = "Nothing in the map is called '" + h.at + "'.";
+            g.hint = "Press Pick, and click the thing in the map.";
+            g.node = h.node;
+            out.push_back(std::move(g));
+        }
+        if (compiled.script.find("game_manager")) names.scriptnames.push_back({"game_manager", "script_multiplayer", 0});
+        std::stable_sort(names.scriptnames.begin(), names.scriptnames.end(), by_name);
+        std::stable_sort(names.targetnames.begin(), names.targetnames.end(), by_name);
+        complete.map = &names;
+    }
+    for (const MapHelper& h : compiled.helpers) {
+        if (!h.at.empty() || (h.kind == MapHelper::Kind::entity && h.size == 0 && h.classname != "target_speaker" && h.classname != "target_effect" && h.classname != "target_smoke") || h.kind == MapHelper::Kind::spawn) continue;
+        GraphProblem g;
+        g.severity = Severity::error;
+        g.message = "This node does not say which thing in the map it means.";
+        g.hint = "Press Pick, and click the thing in the map.";
+        g.node = h.node;
+        out.push_back(std::move(g));
+    }
+    for (ScriptProblem& p : check_script(compiled.script, complete)) {
         GraphProblem g;
         static_cast<ScriptProblem&>(g) = std::move(p);
         g.node = compiled.node_at(g.place);

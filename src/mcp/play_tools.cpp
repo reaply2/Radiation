@@ -3,6 +3,8 @@
 #include "build/launch.h"
 #include "core/platform.h"
 #include "mcp/server.h"
+#include "script/map_helpers.h"
+#include "script/script_file.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,10 +38,18 @@ Result<json> compile(Workspace& ws, const json& args) {
     if (known == standard_presets().end()) return Error{ErrorCode::not_found, "there is no preset with this name.", preset, ""};
     r.preset = *known;
     const bool play = args.value("make_playable", false);
-    return job_started(ws.start_job("Compile map", [r, play, source = (*doc)->path](Job& job) mutable -> Result<json> {
+    std::shared_ptr<const ScriptCatalogue> scripts;
+    if (const auto list = ws.script_catalogue()) scripts = *list;
+    return job_started(ws.start_job("Compile map", [r, play, scripts, source = (*doc)->path](Job& job) mutable -> Result<json> {
         std::string log;
         std::vector<std::string> warnings;
         if (play) warnings = make_playable(r.map, {0, 0, 64}, 0);
+        // The script beside the map is copied to the game, and may need things in the map.
+        if (std::error_code ec; scripts && !source.empty() && fs::is_regular_file(script_file_of(source), ec)) {
+            if (const auto opened = open_script(script_file_of(source), *scripts, r.profile.kind)) {
+                for (std::string& note : add_map_helpers(r.map, compile_graph(opened->graph, *scripts, r.profile.kind))) warnings.push_back(std::move(note));
+            }
+        }
         for (std::string& note : add_blends(r)) warnings.push_back(std::move(note));
         const auto result = compile_map(r, job, [&](std::string_view text) { log += text; });
         if (!result) return result.error();
