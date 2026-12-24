@@ -1,5 +1,6 @@
 #include "build/launch.h"
 
+#include "build/package.h"
 #include "script/script.h"
 
 #include "map/check.h"
@@ -118,12 +119,20 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
                 text = *own;
                 const std::string before = path_to_utf8(source_map.stem());
                 if (const std::size_t at = text.find('"' + before + '"'); before != name && at != std::string::npos) text.replace(at + 1, before.size(), name);
+                text = playable_arena(text);
             }
             fs::create_directories(arena.parent_path(), ec);
             const auto old = read_file(arena, 1 << 20);
             if (!old || *old != text) {
                 if (auto status = save_file(arena, text, {.backups = 1}); !status) return status.error();
             }
+        }
+        // It also looks for sounds of the map, and says so when there are none
+        // (CG_SoundLoadSoundFiles in cg_sound.c). A file with only a comment is fine.
+        if (const std::string sounds = "sound/scripts/" + name + ".sounds"; !(*files)->contains(sounds)) {
+            const fs::path to = output / "etmain" / "sound" / "scripts" / (name + ".sounds");
+            fs::create_directories(to.parent_path(), ec);
+            if (auto status = save_file(to, "// Sounds that the script of this map can play by name.\n", {.backups = 0}); !status) return status.error();
         }
         for (const char* ending : {".bsp", ".script"}) {
             const fs::path ours = maps / (name + ending);

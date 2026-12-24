@@ -58,7 +58,61 @@ Result<ArenaInfo> parse_arena(std::string_view text) {
 std::string write_arena(const ArenaInfo& arena) {
     std::string out = "{\n";
     for (const auto& [k, v] : arena.keys) out += "\t" + k + " \"" + v + "\"\n";
-    return out + "}\n";
+    return playable_arena(out + "}\n");
+}
+
+// PC_Int_Parse (bg_misc.c, and ui_shared.c in the original game) takes only a
+// number without quotes. After any other word UI_LoadArenasFromFile
+// (ui_gameinfo.c) gives up before it counts the map, so the next arena file
+// takes its place in the list.
+std::string playable_arena(std::string_view text) {
+    std::string out, key;
+    std::size_t key_at = 0; // where the last key begins in the new text
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t begin = i;
+        const char c = text[i];
+        if (static_cast<unsigned char>(c) <= ' ') {
+            out += c, ++i;
+            continue;
+        }
+        if (text.substr(i, 2) == "//" || text.substr(i, 2) == "/*") {
+            const std::size_t end = c == '/' && text[i + 1] == '*' ? text.find("*/", i + 2) : text.find('\n', i);
+            i = end == std::string_view::npos ? text.size() : text[i + 1] == '*' ? end + 2 : end;
+            out += text.substr(begin, i - begin);
+            continue;
+        }
+        const bool quoted = c == '"';
+        if (quoted) {
+            const std::size_t end = text.find('"', i + 1);
+            i = end == std::string_view::npos ? text.size() : end + 1;
+        } else {
+            while (i < text.size() && static_cast<unsigned char>(text[i]) > ' ' && text[i] != '"' && text[i] != '{' && text[i] != '}') ++i;
+            if (i == begin) ++i;
+        }
+        const std::string_view word = text.substr(begin, i - begin);
+        if (key.empty()) {
+            key_at = out.size();
+            if (word != "{" && word != "}") key = word;
+            out += word;
+            continue;
+        }
+        const bool whole = iequals(key, "timelimit") || iequals(key, "axisrespawntime") || iequals(key, "alliedrespawntime");
+        const bool place = iequals(key, "mapposition_x") || iequals(key, "mapposition_y");
+        key.clear();
+        if (!quoted || !(whole || place)) {
+            out += word;
+            continue;
+        }
+        const std::string_view inside = word.substr(1);
+        const std::size_t first = inside.find_first_not_of(" \t");
+        std::size_t last = first == std::string_view::npos ? inside.size() : first;
+        const std::size_t digits = last < inside.size() && inside[last] == '-' ? ++last : last;
+        bool point = false;
+        for (; last < inside.size() && ((inside[last] >= '0' && inside[last] <= '9') || (place && !point && last > digits && inside[last] == '.')); ++last) point |= inside[last] == '.';
+        if (last > digits) out += inside.substr(first, last - first);
+        else out.resize(key_at); // no number, and the game does without
+    }
+    return out;
 }
 
 std::string command_map_shader(const std::string& map) {
@@ -226,7 +280,8 @@ Result<PackageResult> make_package(const PackageRequest& r, Job* job) {
     }
     own(r.home / "etmain" / "scripts" / ("q3map2_" + r.name + ".shader"), "scripts/q3map2_" + r.name + ".shader");
     for (const char* ending : {".script", "_lms.script", ".objdata", "_lms.objdata", ".stats", "_tracemap.tga"}) own(maps / (r.name + ending), base + ending);
-    if (!own(r.home / "etmain" / "scripts" / (r.name + ".arena"), "scripts/" + r.name + ".arena")) out.missing.push_back("scripts/" + r.name + ".arena. Without it the map is in no menu. Fill in the texts in the Release window");
+    if (own(r.home / "etmain" / "scripts" / (r.name + ".arena"), "scripts/" + r.name + ".arena")) c.files["scripts/" + r.name + ".arena"] = playable_arena(c.files["scripts/" + r.name + ".arena"]);
+    else out.missing.push_back("scripts/" + r.name + ".arena. Without it the map is in no menu. Fill in the texts in the Release window");
     if (const auto it = c.files.find(base + ".script"); it != c.files.end()) c.words(it->second, base + ".script");
     else out.notes.push_back("The map has no script, so no team can win. Add an objective.");
     for (const std::string& file : {"sound/scripts/" + r.name + ".sounds", "sound/maps/" + r.name + ".sps"}) {

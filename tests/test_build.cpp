@@ -256,9 +256,10 @@ TEST_CASE("A finished map goes where the game finds it", "[build][launch]") {
     CHECK(dir.read("mine/Beach.map") == "map");
     // The game complains when a map has no arena file. A map may bring its own.
     CHECK(dir.read("home/etmain/scripts/beach.arena").find("\"beach\"") != std::string::npos);
-    dir.write("mine/Beach.arena", "{ map \"Beach\" longname \"The Beach\" }");
+    dir.write("mine/Beach.arena", "{ map \"Beach\" timelimit \"15\" longname \"The Beach\" }");
     REQUIRE(install());
-    CHECK(dir.read("home/etmain/scripts/beach.arena") == "{ map \"beach\" longname \"The Beach\" }");
+    CHECK(dir.read("home/etmain/scripts/beach.arena") == "{ map \"beach\" timelimit 15 longname \"The Beach\" }");
+    CHECK(dir.read("home/etmain/sound/scripts/beach.sounds").starts_with("//"));
     // The mod folder comes before etmain, so this one would win.
     dir.write("home/legacy/maps/beach.bsp", "in the way");
     warnings = install();

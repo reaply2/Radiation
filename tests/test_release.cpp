@@ -255,6 +255,11 @@ TEST_CASE("A release holds what the map needs, and tells what is missing", "[pac
     const auto again = parse_arena(write_arena(info));
     REQUIRE(again);
     CHECK(*again == info);
+    CHECK(write_arena(info).find("timelimit 20\n") != std::string::npos);
+    // As an older version of the editor wrote it, and as people write it.
+    CHECK(playable_arena("{\n\tmap \"a\"\n\ttimelimit \"20\"\n\taxisRespawnTime \"\"\n\tbriefing \"30\" // timelimit \"5\"\n\tmapposition_x \"-7.5\"\n\talliedRespawnTime 20\n}\n") ==
+          "{\n\tmap \"a\"\n\ttimelimit 20\n\t\n\tbriefing \"30\" // timelimit \"5\"\n\tmapposition_x -7.5\n\talliedRespawnTime 20\n}\n");
+    CHECK(playable_arena("{ timelimit \"") == "{ ");
     dir.write("beach.map", "{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"target_speaker\"\n\"noise\" \"sound/beach/wave.wav\"\n}\n{\n\"classname\" \"target_speaker\"\n\"noise\" \"sound/beach/gone.wav\"\n}\n");
     dir.write("home/etmain/scripts/beach.arena", write_arena(info));
     dir.write("beach.script", "game_manager\n{\n}\n");

@@ -22,6 +22,8 @@ struct ArenaInfo {
 ArenaInfo new_arena(const std::string& map); // with every key the game asks for
 Result<ArenaInfo> parse_arena(std::string_view text); // the first map in it
 std::string write_arena(const ArenaInfo& arena);
+// The same text with its numbers written as the game reads them. A quoted number makes it drop the whole map from its list.
+std::string playable_arena(std::string_view text);
 
 // Shaders that the game asks for by name to draw a command map (cg_main.c).
 std::string command_map_shader(const std::string& map);

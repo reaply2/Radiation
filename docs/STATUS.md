@@ -31,6 +31,7 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 - **Assets by folder**, and what each map of the game uses.
 - **Pictures outside of the texture folder** (981 in the installed game) can go on walls. A room with one compiled with the real q3map2. It was not looked at in the game.
 - **Arrows on spawn points** follow `angle`, `angles` and `target` as the game reads them. A unit test checks that.
+- **Arena files** have their numbers without quotes, because the game drops a map from its list otherwise. Compiling and exporting also correct older files. Checked against the source of the game and by tests, not in the menu of the game.
 - **spline-mcp --attach** works with a running editor: build, undo, compile, play, pictures of the map and the window, frame times. It is off until the user allows it.
 - **Random mixes** of 60 building steps, eight times: all brushes stay valid, undo leads back to the exact start and redo to the exact end.
 - **Assets, pictures of the map, map files:** as in milestones 1 and 2.

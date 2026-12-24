@@ -35,6 +35,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
     static_cast<void>(parse_portals(text));
     static_cast<void>(parse_arena(text));
+    static_cast<void>(playable_arena(text));
     ScriptTrace trace(parse_script(text.substr(0, size / 2)).script);
     static_cast<void>(trace.add(text.substr(size / 2)));
     return 0;
