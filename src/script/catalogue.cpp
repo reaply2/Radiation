@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <utility>
 
 using json = nlohmann::json;
@@ -20,7 +21,7 @@ constexpr std::pair<const char*, ArgType> types[] = {
     {"text", ArgType::text}, {"message", ArgType::message}, {"rest", ArgType::rest}, {"one", ArgType::choice}, {"ignored", ArgType::ignored}, {"team", ArgType::team},
     {"objective", ArgType::objective}, {"entity", ArgType::entity}, {"marker", ArgType::marker}, {"scriptname", ArgType::scriptname}, {"trigger", ArgType::trigger},
     {"spline", ArgType::spline}, {"spawnarea", ArgType::spawnarea}, {"speaker", ArgType::speaker}, {"sound", ArgType::sound}, {"model", ArgType::model},
-    {"shader", ArgType::shader}, {"accum", ArgType::accum}, {"globalaccum", ArgType::globalaccum}, {"cvar", ArgType::cvar}, {"variable", ArgType::variable},
+    {"shader", ArgType::shader}, {"goal", ArgType::goal}, {"accum", ArgType::accum}, {"globalaccum", ArgType::globalaccum}, {"cvar", ArgType::cvar}, {"variable", ArgType::variable},
 };
 
 struct Bad {
@@ -51,6 +52,20 @@ ScriptArg read_arg(const json& in) {
     out.type = it->second;
     out.text = in.at(2).get<std::string>();
     if (in.size() > 3) out.preset = in[3].get<std::string>();
+    if (in.size() > 4) {
+        std::string range = in[4].get<std::string>();
+        out.above = range.starts_with(">");
+        if (out.above) range.erase(0, 1);
+        const std::size_t dots = range.find("..");
+        if (dots == std::string::npos) throw Bad{"bad range '" + range + "'"};
+        std::string high = range.substr(dots + 2);
+        out.below = high.starts_with("<");
+        if (out.below) high.erase(0, 1);
+        const std::string low = range.substr(0, dots);
+        for (const auto& [text, value] : {std::pair(&low, &out.least), std::pair(static_cast<const std::string*>(&high), &out.most)}) {
+            if (!text->empty() && std::from_chars(text->data(), text->data() + text->size(), *value).ec != std::errc()) throw Bad{"bad range"};
+        }
+    }
     return out;
 }
 
@@ -105,6 +120,8 @@ const EventInfo* ScriptCatalogue::event(std::string_view name) const {
     return it == events_.end() ? nullptr : &it->second;
 }
 
+bool ScriptCatalogue::is(ClassTrait trait, std::string_view classname) const { return traits_[static_cast<std::size_t>(trait)].contains(ascii_lower(classname)); }
+
 ReadArgs ScriptCatalogue::read_args(const ActionInfo& info, std::span<const std::string> args) {
     ReadArgs out;
     out.form = info.form_of(args);
@@ -146,6 +163,11 @@ Result<ScriptCatalogue> ScriptCatalogue::parse(std::string_view catalogue, std::
     try {
         for (const json& group : in.at("groups")) out.groups_.push_back(group.get<std::string>());
         for (const json& t : in.at("game_triggers")) out.triggers_.push_back({t.at(0), t.at(1), t.at(2)});
+        at = "classes";
+        for (const auto& [trait, name] : {std::pair(ClassTrait::gone, "gone"), std::pair(ClassTrait::no_use, "no_use"), std::pair(ClassTrait::needs_player, "needs_player"), std::pair(ClassTrait::passes_on, "passes_on")}) {
+            for (const json& c : in.at("classes").at(name)) out.traits_[static_cast<std::size_t>(trait)].insert(c.get<std::string>());
+        }
+        out.fields_ = in.at("fields").get<std::vector<std::string>>();
         for (const auto& [name, e] : in.at("events").items()) {
             at = name;
             EventInfo event;
@@ -154,6 +176,7 @@ Result<ScriptCatalogue> ScriptCatalogue::parse(std::string_view catalogue, std::
             event.text = e.at("text");
             event.example = e.at("example");
             event.never = e.value("never", false);
+            if (e.contains("only")) event.only = e["only"].get<std::vector<std::string>>();
             if (e.contains("param")) event.has_param = true, event.param = read_arg(e["param"]);
             event.original = games.at("et260b").at("events").contains(name);
             event.legacy = games.at("etlegacy").at("events").contains(name);

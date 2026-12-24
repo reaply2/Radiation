@@ -133,6 +133,24 @@ TEST_CASE("Mistakes in a script can be repaired with one click", "[script][assis
     CHECK(w.fix("no action 'gotomaker'") == "Change to \"gotomarker\"");
     CHECK(w.graph.find(w.last)->name == "gotomarker");
 
+    // The same value twice: only the wrong one changes.
+    w.graph.change(w.last)->name = "startanimation";
+    w.graph.change(w.last)->args = {"0", "0", "15"};
+    CHECK(w.fix("does not work for count") == "Change to \"20\"");
+    CHECK(w.graph.find(w.last)->args == std::vector<std::string>{"0", "20", "15"});
+    // Fog as older versions wrote it.
+    w.graph.change(w.last)->name = "setglobalfog";
+    w.graph.change(w.last)->args = {"0", "1000", "0.5", "0.4", "0.3", "4096"};
+    CHECK(w.fix("in brackets") == "Add the brackets");
+    CHECK(w.graph.find(w.last)->args == std::vector<std::string>{"0", "1000", "(", "0.5", "0.4", "0.3", ")", "4096"});
+    // A thing that this action does not switch.
+    w.graph.change(w.last)->name = "enablespeaker";
+    w.graph.change(w.last)->args = {"siren"};
+    CHECK(w.fix("is a target_speaker") == "Change to \"alertentity\"");
+    CHECK(w.graph.find(w.last)->name == "alertentity");
+    w.graph.change(w.last)->name = "gotomarker";
+    w.graph.change(w.last)->args = {"gate_top", "100", "wait"};
+
     // An event that nobody has.
     for (const auto& n : w.graph.nodes) {
         if (n->name == "trigger" && n->kind == NodeKind::action) {

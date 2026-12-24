@@ -1528,7 +1528,7 @@ TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
     }
     // What players would do, one after the other.
     if (!only) REQUIRE(editor.script.edit("Try it", [](Graph& g) {
-        add_script_text(g, "game_manager\n{\n\ttrigger try\n\t{\n\t\twait 2000\n\t\talertentity old_wall_1\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 axis_capture\n"
+        add_script_text(g, "game_manager\n{\n\ttrigger try\n\t{\n\t\twait 2000\n\t\tsetglobalfog 0 1000 ( 0.5 0.5 0.5 ) 4096\n\t\twait 1100\n\t\tsetglobalfog 1 1000\n\t\talertentity old_wall_1\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 axis_capture\n"
                            "\t\ttrigger bridge_1 \"built final\"\n\t\ttrigger truck_1 go1\n\t\twait 7000\n\t\ttrigger truck_1 go2\n\t\twait 7000\n\t\ttrigger game_manager allies_objective_done\n\t\twait 1000\n\t}\n}\nhelper\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\ttrigger game_manager try\n\t}\n}\n");
         return Status{};
     }));
@@ -1555,9 +1555,21 @@ TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
     // Another map in its place, to see what the game does on its own.
     if (const char* other = std::getenv("SPLINE_OTHER_MAP")) std::replace(a.begin(), a.end(), std::string("untitled"), std::string(other));
     std::string output;
-    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(only ? 8 : 35);
-    static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
-    std::printf("---- the game\n%s\n", output.c_str());
+    // This server sometimes crashes in its first second, also with maps of the game: with a message, or
+    // without a word before the map has started.
+    const auto lived = [&] { return output.find("Received signal 11") == std::string::npos && output.find("Game Initialization completed") != std::string::npos; };
+    for (int run = 0; run < 6; ++run) {
+        output.clear();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(only ? 8 : 35);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+        std::printf("---- the game\n%s\n", output.c_str());
+        if (lived()) break;
+    }
+    CHECK(lived());
+    if (!only && !std::getenv("SPLINE_OTHER_MAP")) {
+        CHECK(output.find("GScript Action: setglobalfog 1 1000") != std::string::npos);
+        CHECK(output.find("GScript Action: accum 0 set 4") != std::string::npos); // the truck arrived
+    }
 }
 
 TEST_CASE("Waypoints are generated, changed with the mouse, undone and saved", "[window][bots]") {

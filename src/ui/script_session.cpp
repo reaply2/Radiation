@@ -46,6 +46,7 @@ ScriptCheck ScriptSession::check_with(const MapNames* map) const {
     with.catalogue = catalogue.get();
     with.game = editor_.game();
     with.map = map;
+    if (const auto classes = editor_.catalogue; classes && !classes->empty()) with.class_exists = [classes](std::string_view name) { return classes->find(name) != nullptr; };
     if (const AssetsPtr files = editor_.assets) {
         with.sound_exists = [files](std::string_view name) {
             const std::string plain = normalize_asset_name(name);
@@ -71,6 +72,8 @@ void ScriptSession::update() {
         ScriptCheck with;
         std::shared_ptr<const ScriptCatalogue> catalogue;
         MapContent map;
+        AssetsPtr files;
+        std::string speaker_file;
         std::shared_ptr<Checked> out = std::make_shared<Checked>();
         std::shared_ptr<MapNames> names = std::make_shared<MapNames>();
     };
@@ -78,10 +81,16 @@ void ScriptSession::update() {
     work->with = check_with(nullptr);
     work->catalogue = catalogue;
     work->map = editor_.document().content();
+    work->files = editor_.assets;
+    if (!editor_.path().empty()) work->speaker_file = "sound/maps/" + ascii_lower(path_to_utf8(editor_.path().stem())) + ".sps";
     work->out->graph = graph();
     work->out->version = document_.version();
     job_ = editor_.jobs.submit("Check script", [this, work, &back = editor_.jobs](Job&) {
         *work->names = MapNames::from(work->map);
+        if (work->files && !work->speaker_file.empty()) {
+            const auto text = work->files->vfs->contains(work->speaker_file) ? work->files->vfs->read(work->speaker_file) : Result<std::string>(std::string());
+            if (text) work->names->read_speakers(*text);
+        }
         work->with.map = work->names.get();
         Checked& out = *work->out;
         if (!work->catalogue->empty()) {

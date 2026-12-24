@@ -289,8 +289,9 @@ private:
         if (place_.names) {
             for (const auto& n : place_.names->targetnames) {
                 know(n.name, ArgType::entity), know(n.name, ArgType::marker);
-                if (n.classname == "target_speaker") know(n.name, ArgType::speaker);
             }
+            for (const auto& n : place_.names->speakers) know(n.name, ArgType::speaker);
+            for (const auto& n : place_.names->objectives) know(n.name, ArgType::goal);
             for (const auto& n : place_.names->scriptnames) know(n.name, ArgType::scriptname);
             for (const auto& n : place_.names->splines) know(n.name, ArgType::spline);
             for (const auto& n : place_.names->spawn_areas) know(n.name, ArgType::spawnarea);
@@ -527,17 +528,21 @@ Words events_for(std::string_view classname, std::string_view block) {
     if (iequals(block, "game_manager")) return {"spawn", "player_spawned", "every", "after", "number_becomes", "trigger"};
     if (iequals(block, "player") || iequals(block, map_event_block)) return {"player_spawned", "player_near", "thing_used", "every", "after", "number_becomes"};
     if (is("func_constructible")) return {"spawn", "built", "destroyed", "buildstart", "decayed", "trigger"};
-    if (is("func_explosive")) return {"spawn", "death", "trigger"};
-    if (is("trigger_objective_info")) return {"spawn", "dynamited", "defused", "destroyed", "death", "trigger"};
-    if (is("script_mover")) return {"spawn", "trigger", "death", "pain", "rebirth", "activate"};
-    if (is("func_button") || is("func_invisible_user") || is("trigger_multiple") || is("func_door") || is("func_door_rotating")) return {"activate", "spawn", "trigger"};
-    if (is("misc_mg42") || is("misc_aagun")) return {"mg42", "spawn", "trigger"};
+    if (is("func_explosive")) return {"spawn", "death", "defused", "trigger"};
+    if (is("trigger_objective_info")) return {"spawn", "dynamited", "destroyed", "death", "trigger"};
+    if (is("script_mover")) return {"spawn", "trigger", "death", "pain", "rebirth", "mg42"};
+    // Only these get activate, see multi_trigger in g_trigger.c and use_invisible_user in g_mover.c.
+    if (is("func_invisible_user") || is("trigger_multiple") || is("trigger_once")) return {"activate", "spawn", "trigger"};
+    if (is("trigger_flagonly") || is("trigger_flagonly_multiple")) return {"death", "spawn", "trigger"};
+    if (is("func_button")) return {"thing_used", "spawn", "trigger"};
+    if (is("func_door") || is("func_door_rotating")) return {"spawn", "trigger", "thing_used"};
+    if (is("misc_mg42") || is("misc_aagun")) return {"spawn", "death", "trigger"};
     if (is("team_WOLF_checkpoint")) return {"trigger axis_capture", "trigger allied_capture", "spawn"};
     if (is("team_CTF_redflag") || is("team_CTF_blueflag")) return {"trigger stolen", "trigger returned", "trigger captured", "trigger dropped", "spawn"};
-    return {"spawn", "player_spawned", "player_near", "trigger", "activate", "death"};
+    return {"spawn", "player_spawned", "player_near", "trigger", "thing_used", "death"};
 }
 
-bool can_be_empty(ArgType type) { return type != ArgType::entity && type != ArgType::marker && type != ArgType::scriptname && type != ArgType::trigger && type != ArgType::spline && type != ArgType::speaker && type != ArgType::spawnarea && type != ArgType::variable && type != ArgType::sound; }
+bool can_be_empty(ArgType type) { return type != ArgType::entity && type != ArgType::marker && type != ArgType::scriptname && type != ArgType::trigger && type != ArgType::spline && type != ArgType::speaker && type != ArgType::spawnarea && type != ArgType::goal && type != ArgType::variable && type != ArgType::sound; }
 
 } // namespace
 
@@ -652,7 +657,10 @@ void fill_in(NodeOffer& offer, const AssistPlace& place) {
             const auto only = [&](const std::vector<MapNames::Named>& list, std::string_view classname = {}) {
                 std::set<std::string> names;
                 for (const auto& n : list) {
-                    if (classname.empty() || iequals(n.classname, classname)) names.insert(n.name);
+                    if (!classname.empty() && !iequals(n.classname, classname)) continue;
+                    // Never fill in what stops the game.
+                    if (&list == &place.names->targetnames && offer.kind == NodeKind::action && unfit(*place.catalogue, *place.names, offer.name, n.name)) continue;
+                    names.insert(n.name);
                 }
                 if (value.empty() && names.size() == 1) value = *names.begin();
             };
@@ -661,7 +669,8 @@ void fill_in(NodeOffer& offer, const AssistPlace& place) {
                 if (arg.type == ArgType::entity) only(place.names->targetnames);
                 if (arg.type == ArgType::spline) only(place.names->splines);
                 if (arg.type == ArgType::spawnarea) only(place.names->spawn_areas);
-                if (arg.type == ArgType::speaker) only(place.names->targetnames, "target_speaker");
+                if (arg.type == ArgType::speaker) only(place.names->speakers);
+                if (arg.type == ArgType::goal) only(place.names->objectives);
             }
             if (arg.type == ArgType::trigger) {
                 std::set<std::string> heard, told;
@@ -697,6 +706,7 @@ std::string fix_label(const GraphProblem& p) {
     case Kind::remove_value: return p.node ? "Remove \"" + p.fix.from + "\"" : "";
     case Kind::add_event: return "Add that event";
     case Kind::wait_before: return p.node ? "Wait a second before it" : "";
+    case Kind::add_brackets: return p.node ? "Add the brackets" : "";
     case Kind::add_wait: return p.fix_node ? "Let the move before wait" : "";
     case Kind::remove_node: return p.node ? "Delete it" : "";
     case Kind::add_number: return "Make the number \"" + p.fix.to + "\"";
@@ -723,7 +733,9 @@ Result<NodeId> apply_fix(Graph& graph, const GraphProblem& p) {
     case Kind::value:
     case Kind::remove_value: {
         if (!node) return refuse();
-        const auto at = std::find_if(node->args.begin(), node->args.end(), [&](const std::string& a) { return iequals(a, p.fix.from); });
+        auto at = std::find_if(node->args.begin(), node->args.end(), [&](const std::string& a) { return iequals(a, p.fix.from); });
+        // The same value may stand in more than one place.
+        if (p.fix.arg >= 0 && static_cast<std::size_t>(p.fix.arg) < node->args.size() && iequals(node->args[static_cast<std::size_t>(p.fix.arg)], p.fix.from)) at = node->args.begin() + p.fix.arg;
         if (at == node->args.end()) return refuse();
         const std::ptrdiff_t i = at - node->args.begin();
         Words& args = graph.change(p.node)->args;
@@ -762,6 +774,13 @@ Result<NodeId> apply_fix(Graph& graph, const GraphProblem& p) {
         }
         graph.wires.push_back({made, p.node, 0, 0});
         return made;
+    }
+    case Kind::add_brackets: {
+        if (!node || node->args.size() < 6 || node->args[2] == "(") return refuse();
+        Words& args = graph.change(p.node)->args;
+        args.insert(args.begin() + 5, ")");
+        args.insert(args.begin() + 2, "(");
+        return p.node;
     }
     case Kind::add_wait: {
         const GraphNode* before = graph.find(p.fix_node);

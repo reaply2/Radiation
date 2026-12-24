@@ -1174,7 +1174,31 @@ std::vector<GraphProblem> check_graph(const Graph& graph, const CompiledGraph& c
         for (const MapHelper& h : compiled.helpers) {
             for (const auto& [key, value] : h.keys) {
                 if (key == "scriptname") names.scriptnames.push_back({ascii_lower(value), h.classname, 0});
-                else if (key == "targetname") names.targetnames.push_back({ascii_lower(value), h.classname, 0});
+                else if (key == "targetname") {
+                    MapNames::Named thing{ascii_lower(value), ascii_lower(h.classname), 0};
+                    for (const auto& [k, v] : h.keys) {
+                        if (k == "target") thing.target = ascii_lower(v);
+                        else if (k == "spawnflags") parse_int(v, thing.flags);
+                    }
+                    names.targetnames.push_back(std::move(thing));
+                }
+            }
+            if (h.kind == MapHelper::Kind::fired && !h.at.empty()) {
+                // G_UseTargets is never called for these.
+                auto things = MapNames::all(with.map->targetnames, h.at);
+                if (things.empty()) things = MapNames::all(with.map->scriptnames, h.at);
+                const auto still = [&](const MapNames::Named& t) {
+                    const std::string& c = t.classname;
+                    return c == "script_mover" || c.starts_with("misc_") || c.starts_with("info_") || c.starts_with("path_corner") || with.catalogue->is(ClassTrait::gone, c);
+                };
+                if (!things.empty() && std::all_of(things.begin(), things.end(), still)) {
+                    GraphProblem g;
+                    g.severity = Severity::warning;
+                    g.message = "'" + h.at + "' is a " + things[0].classname + ", which does not notice that a player uses it. This never runs.";
+                    g.hint = "Put a func_invisible_user or a trigger_multiple around it, and choose that.";
+                    g.node = h.node;
+                    out.push_back(std::move(g));
+                }
             }
             if (h.at.empty() || MapNames::has(with.map->targetnames, h.at) || MapNames::has(with.map->scriptnames, h.at)) continue;
             GraphProblem g;

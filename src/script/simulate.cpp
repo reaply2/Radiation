@@ -297,7 +297,7 @@ private:
                 if (status.change_time + most < time_) return true;
                 const int steps = static_cast<int>(static_cast<float>(wrap(static_cast<long long>(most) - least)) * 0.02f);
                 if (steps == 0) {
-                    fail(b, "The longest time must be at least 50 more than the shortest. The game divides by zero here.");
+                    fail(b, "The longest time must be more than 50 above the shortest. The game divides by zero here.");
                     return true;
                 }
                 return next_random(steps) == 0;

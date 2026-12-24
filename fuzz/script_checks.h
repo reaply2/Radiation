@@ -34,6 +34,10 @@ inline void check_script_text(std::string_view text) {
     const CompiledGraph same = compile_graph(graph, catalogue, GameKind::etlegacy);
     must(same.text == text, "import and export changed the text:", std::string(text) + "\n--- now ---\n" + same.text);
     static_cast<void>(check_graph(graph, same, {&catalogue, GameKind::et260b, nullptr, {}, {}, {}}));
+    // The list of speakers is a text file of the map too.
+    MapNames names;
+    names.read_speakers(text);
+    static_cast<void>(check_script(parsed.script, {&catalogue, GameKind::etlegacy, &names, {}, {}, {}}));
     const auto file = read_graph_file(write_graph_file(graph, text));
     must(static_cast<bool>(file), "the graph file was not read back");
     must(file->script == text && compile_graph(file->graph, catalogue, GameKind::etlegacy).text == text, "the graph file changed the script");

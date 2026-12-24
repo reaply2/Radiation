@@ -3,7 +3,9 @@
 #include "script/catalogue.h"
 
 #include <functional>
+#include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -14,14 +16,27 @@ struct MapNames {
     struct Named {
         std::string name, classname;
         ObjectId object = 0;
+        std::string target = {}; // small letters, only for targetnames
+        int flags = 0;
     };
     std::vector<Named> targetnames, scriptnames, splines, spawn_areas, objectives; // sorted by name, a name may repeat
     std::vector<Named> triggers; // names that target_script_trigger entities send, with the script name in classname
+    std::vector<Named> speakers; // of the speaker file (.sps), which speaker actions work on
+    bool speakers_known = false;
     std::vector<std::pair<std::string, Vec3>> places; // by targetname or script name, for the simulator
 
     static MapNames from(const MapContent& map);
     static bool has(const std::vector<Named>& list, std::string_view name);
+    static std::span<const Named> all(const std::vector<Named>& list, std::string_view name); // as they stand in the map
+    void read_speakers(std::string_view file); // the text of sound/maps/<map>.sps, or nothing when there is none
 };
+
+// Why an action does not work with the things of this name, though they exist.
+struct Unfit {
+    Severity severity = Severity::warning;
+    std::string why, hint;
+};
+std::optional<Unfit> unfit(const ScriptCatalogue& catalogue, const MapNames& map, std::string_view action, std::string_view name);
 
 struct ScriptPlace { // in a Script
     std::uint32_t block = UINT32_MAX, handler = UINT32_MAX;
@@ -38,6 +53,7 @@ struct ScriptFix {
         remove_value, // the setting `from` goes
         add_event,    // `to` gets an event `from`, with a name for it after a space
         wait_before,  // a wait of one second in front of it
+        add_brackets, // around the colour of the fog
         add_wait,     // the node at `place` gets the word wait
         remove_node,
         add_number,   // a number called `to`
@@ -45,6 +61,7 @@ struct ScriptFix {
     } kind = Kind::none;
     std::string from, to;
     ScriptPlace place;
+    std::int32_t arg = -1; // where `from` stands, or -1 for the first one
 };
 
 struct ScriptProblem {
@@ -61,7 +78,11 @@ struct ScriptCheck {
     const MapNames* map = nullptr; // null when there is no map to compare with
     // Is there such a file? Empty when the game files are not known.
     std::function<bool(std::string_view)> sound_exists{}, model_exists{}, shader_exists{};
+    std::function<bool(std::string_view)> class_exists{};
 };
+
+// Some words of a choice are only in one of the games.
+bool word_in(GameKind game, std::string_view action, std::string_view word);
 
 std::vector<ScriptProblem> check_script(const Script& script, const ScriptCheck& with);
 

@@ -21,6 +21,7 @@ Date: 2026-12-23. Status: accepted.
   - Every such event has its own script, so it does not cut short other events. The same is true for At the same time and Now and later.
   - Adding or comparing two numbers goes through twelve bits, because a script can only add what is written in it. That is why they reach from 0 to 4095.
   - A `script_multiplayer` is added when the script has a block `game_manager` and the map has none.
+- **The checks know the map** (2026-12-24). The lists in `script.json` say which things are gone after the start, which cannot be used, which need a player, and which event reaches which thing. They come from the code of both games. A test runs the checks on six maps of the installed game with their real entities, and no error may appear there. An error means that the game stops or that the action can never work, a warning that something does nothing.
 
 ## Consequences
 

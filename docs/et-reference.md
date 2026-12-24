@@ -12,7 +12,7 @@ From `gScriptEvents[]` in `src/game/g_script.c`. All 18 exist in ET: Legacy. The
 | `trigger` | name, required | something triggers this script block by name |
 | `pain` | health value | damage takes health down across this value |
 | `death` | none | the entity dies, or a carried item is captured |
-| `activate` | `axis` or `allies`, optional | a player uses it or touches the trigger |
+| `activate` | `axis` or `allies`, optional | a player touches a `trigger_multiple` or `trigger_once`, or uses a `func_invisible_user`. Nothing else sends it. The original game sends no team for triggers, so `activate allies` never runs there (`multi_trigger` in `g_trigger.c`) |
 | `playerstart` | none | a player spawns |
 | `built` | `stage1` `stage2` `stage3` `final` | construction of that stage finishes |
 | `buildstart` | `stage1` `stage2` `stage3` `final` | construction of that stage begins |
@@ -22,7 +22,7 @@ From `gScriptEvents[]` in `src/game/g_script.c`. All 18 exist in ET: Legacy. The
 | `failed` | none | a construction attempt fails |
 | `dynamited` | ignored by the matcher | dynamite is armed on it |
 | `defused` | ignored by the matcher | dynamite on it is defused |
-| `mg42` | `mount` or `unmount` | someone mounts or leaves the gun |
+| `mg42` | `mount` or `unmount` | someone mounts or leaves the gun of a tank (`script_mover`). A `misc_mg42` does not send it |
 | `exploded` | none | an explosive entity goes off. ET: Legacy only, in builds with Omni-bot support, and only when its construct XP bonus is 5 (`g_mover.c`) |
 | `stopcam` | none | **no code in either source tree fires this** |
 | `message` | name | **no code in either source tree fires this** |
@@ -58,6 +58,17 @@ From `gScriptActions[]`. ET: Legacy has 86. Get exact arguments from each `G_Scr
 - Only in the original source: `aiscriptname` `startcam` `SetInitialCamera` `stopcam` `removebot` `botgebugging` `spawnbot` `setbotgoalstate` `setbotgoalpriority` `setaasstate`. Keep these spellings and mark them as unsupported in ET: Legacy.
 
 **Subcommands** of `accum`, `globalaccum` and `cvar`: `inc` `set` `random` `bitset` `bitreset` `abort_if_less_than` `abort_if_greater_than` `abort_if_equal` `abort_if_not_equal` (also `abort_if_not_equals`) `abort_if_bitset` `abort_if_not_bitset` `trigger_if_equal` `wait_while_equal`. Only `accum` has `set_to_dynamitecount`. Only `cvar` also accepts `abort_if_equals`.
+
+**What stops the game while a map runs** (`g_script_actions.c`, `q_shared.c`)
+- `setglobalfog 0` needs brackets around the colour: `setglobalfog 0 1000 ( 0.5 0.5 0.5 ) 4096`.
+- An empty text in quotes ends the settings of an action, so the rest of the line is read as actions.
+- `wait random` divides by zero when the two times are 50 ms or less apart.
+- A respawn time of 0 or with a decimal point.
+- `alertentity` has no player to give, so things like `target_kill`, `target_give` and `target_print` for one player crash, also behind a relay.
+
+**Other traps**
+- `togglespeaker`, `enablespeaker` and `disablespeaker` know only the speakers in `sound/maps/<map>.sps`, not a `target_speaker`. Use `alertentity` for that.
+- `wm_set_main_objective` does nothing in the original game.
 
 **Special `trigger` targets:** `self`, `global`, `player`, `activator`.
 

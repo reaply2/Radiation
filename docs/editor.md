@@ -196,6 +196,10 @@ Below the nodes are three pages:
 - **Script text** is what the game reads. Click a line to go to its node. **Edit as text** lets you write it yourself, and nodes that you did not touch stay as they are.
 - **Test run** plays the script without the game. Press **Let something happen...** to send an event, and drag the time to see what ran, what waits, and all numbers. A red dot on a node stops the run there. This is a simulation of the script only, without players and physics.
 - **Problems** lists mistakes. The game does not start a map with an unknown action, so look here first. Many have a button that repairs them: it corrects a misspelled name, adds the event that is missing, or puts in a wait. The settings of the node have the same button.
+  - It knows what stops the game while a map runs, such as an empty message, a speed of 0, a colour of the fog without brackets, or a wait at random between two times that are too close.
+  - It knows what the things in your map can do. A light, for example, is gone when the map starts, so no script can find it. The lists of names leave out what does not fit the node.
+  - It checks for the game that you chose, because the original game and ET: Legacy differ.
+  - An empty list means that no known mistake is in the script. It cannot tell whether the script does what you had in mind, so try it with **Test run** and in the game.
 
 **One rule surprises everybody:** a thing runs only one event at a time. If a second one comes while the first waits, and the second waits too, the rest of the first never runs. Problems tells you where this can happen, and the test run shows it.
 

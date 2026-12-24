@@ -191,7 +191,7 @@ TEST_CASE("The catalogue has every event and action of both games", "[script][ca
         const std::set<std::string> elsewhere{"self", "global", "player", "activator", "gototime", "forever", "untilreachmarker", "classname", "classname_nospawn", "targetname", "trigger_objective_info", "origin", "func_static", "misc_mg42", "abort_if_equals", "yes", "on"};
         for (const std::string& w : known) CHECK((ours.contains(w) || elsewhere.contains(w) || (UNSCOPED_INFO("the game knows " << w), false)));
         for (const std::string& w : ours) {
-            const bool value = w.find_first_not_of("-0123456789") == std::string::npos || w == "no" || w == "off" || w.starts_with("sys_");
+            const bool value = w.find_first_not_of("-0123456789()") == std::string::npos || w == "no" || w == "off" || w.starts_with("sys_");
             CHECK((value || known.contains(w) || (UNSCOPED_INFO("the game does not know " << w), false)));
         }
     }
@@ -255,6 +255,40 @@ TEST_CASE("Real map scripts survive", "[script][real]") {
     }
     if (files.empty()) SKIP("SPLINE_REFS and SPLINE_GAME are not set");
     WARN(files.size() << " scripts");
+    // The maps of the game run, so the checks may find no error in them.
+    if (const char* game = std::getenv("SPLINE_GAME")) {
+        GameProfile profile;
+        profile.base_path = path_from_utf8(game);
+        const auto vfs = Vfs::mount(profile);
+        REQUIRE(vfs);
+        for (const std::string& name : (*vfs)->names()) {
+            if (!name.starts_with("maps/") || !name.ends_with(".bsp")) continue;
+            const std::string base = name.substr(5, name.size() - 9);
+            if (!(*vfs)->contains("maps/" + base + ".script")) continue;
+            const auto bsp = (*vfs)->read(name), text = (*vfs)->read("maps/" + base + ".script");
+            REQUIRE(bsp);
+            REQUIRE(text);
+            // dheader_t in qfiles.h: the first lump holds the entities.
+            std::uint32_t place = 0, size = 0;
+            REQUIRE(bsp->size() > 16);
+            std::memcpy(&place, bsp->data() + 8, 4), std::memcpy(&size, bsp->data() + 12, 4);
+            REQUIRE((place <= bsp->size() && size <= bsp->size() - place));
+            std::string entities = bsp->substr(place, size);
+            while (!entities.empty() && entities.back() == '\0') entities.pop_back();
+            const auto map = parse_map(entities);
+            REQUIRE(map);
+            MapNames names = MapNames::from(map->map);
+            const std::string speakers = "sound/maps/" + base + ".sps";
+            const auto file = (*vfs)->contains(speakers) ? (*vfs)->read(speakers) : Result<std::string>(std::string());
+            REQUIRE(file);
+            names.read_speakers(*file);
+            WARN(base << ": " << map->map.entities.size() << " entities, " << names.speakers.size() << " named speakers");
+            for (const ScriptProblem& p : check_script(parse_script(*text).script, {&catalogue(), GameKind::etlegacy, &names, {}, {}, {}})) {
+                if (std::getenv("SPLINE_SHOW")) WARN(base << " " << p.line << " " << to_string(p.severity) << ": " << p.message);
+                CHECK((p.severity != Severity::error || (UNSCOPED_INFO(base << " line " << p.line << ": " << p.message), false)));
+            }
+        }
+    }
     for (const auto& [file, text] : files) {
         INFO(file);
         ParsedScript parsed = parse_script(text);
@@ -357,6 +391,124 @@ TEST_CASE("Checks compare a script with its map", "[script][check]") {
     CHECK(wrong.find("2 error: The map has no marker or entity 'bottom'") != std::string::npos);
     CHECK(wrong.find("3 error: The map has no entity with the targetname 'wall'") != std::string::npos);
     CHECK(wrong.find("4 error: The map has no spline 'top'") != std::string::npos);
+}
+
+TEST_CASE("Values that stop the game are found", "[script][check]") {
+    // As in a graph, where a setting can be empty: a file loses it when it is read.
+    const auto empty = [](const std::string& name, std::vector<std::string> args, const char* part) {
+        Script script = parse_script(in_spawn("remapshaderflush")).script;
+        ScriptAction& action = script.blocks.at(0).handlers.at(0).actions.at(0);
+        action.name = name, action.args = std::move(args);
+        std::string found;
+        for (const ScriptProblem& p : check_script(script, {&catalogue(), GameKind::etlegacy, nullptr, {}, {}, {}})) found += std::string(to_string(p.severity)) + ": " + p.message + "\n";
+        INFO(name << "\n" << found);
+        CHECK(found.find(part) != std::string::npos);
+    };
+    empty("wm_announce", {""}, "error: This message is empty");
+    empty("wm_announce_icon", {"5", ""}, "error: This message is empty");
+    empty("setstate", {"", "invisible"}, "and it is empty");
+    empty("print", {"//hello"}, "error: The game takes '//hello' for a remark");
+    empty("create", {"classname", "misc_mg42", "origin", ""}, "'origin' has an empty value");
+    const auto finds = [](const std::string& action, const char* part, GameKind game = GameKind::etlegacy) {
+        const std::string found = problems_of(in_spawn(action), game);
+        INFO(action << "\n" << found);
+        CHECK(found.find(part) != std::string::npos);
+        CHECK(found.find("error: ") != std::string::npos);
+    };
+    const auto fine = [](const std::string& action, GameKind game = GameKind::etlegacy) {
+        const std::string found = problems_of(in_spawn(action), game);
+        INFO(action << "\n" << found);
+        CHECK((found.find("error") == std::string::npos && found.find("warning") == std::string::npos));
+    };
+    for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+        finds("wm_announce \"\"", "needs a setting: text", game);
+        finds("wm_announce_icon 15 hello", "'15' is not possible", game);
+        finds("wait random 1000 1050", "divides by zero", game);
+        finds("wait random 5000 1000", "divides by zero", game);
+        fine("wait random 1000 1051", game);
+        finds("startanimation 0 0 15", "at least 1", game);
+        finds("startanimation 0 20 0", "at least 1", game);
+        finds("fadeallsounds down 0", "at least 1", game);
+        finds("mu_fade 1 1000", "less than 1", game);
+        finds("mu_fade -0.5 1000", "at least 0", game);
+        finds("mu_fade 0.5 -1", "at least 0", game);
+        fine("mu_fade 0 1000", game);
+        finds("gotomarker a 0", "more than 0", game);
+        finds("followspline 0 a -5 wait", "more than 0", game);
+        finds("followpath 0 a 0 wait", "more than 0", game);
+        finds("faceangles 0 90 0 0 accel", "divides by it", game);
+        fine("faceangles 0 90 0 gototime accel", game);
+        finds("setglobalfog 0 1000 0.5 0.5 0.5 4096", "in brackets", game);
+        fine("setglobalfog 0 1000 ( 0.5 0.5 0.5 ) 4096", game);
+        fine("setglobalfog 1 1000", game);
+        finds("constructible_health 0", "at least 1", game);
+        finds("constructible_duration -1", "at least 0", game);
+        finds("constructible_class 4", "'4' is not possible", game);
+        finds("wm_axis_respawntime 0", "at least 1", game);
+        finds("wm_allied_respawntime 2.5", "whole seconds", game);
+        finds("wm_setwinner 2", "'2' is not possible", game);
+        finds("wm_objective_status 9 0 1", "outside 1 to 8", game);
+        finds("setstate " + std::string(64, 'a') + " default", "cuts it after 63", game);
+    }
+    finds("wm_announce_icon 8 hello", "only the pictures 0 to 7", GameKind::et260b);
+    fine("wm_announce_icon 8 hello");
+    finds("wm_voiceannounce 0 SYS_NeedLT", "no message SYS_NeedLT");
+    finds("wm_voiceannounce 0 SYS_NeedFieldops", "no message SYS_NeedFieldops", GameKind::et260b);
+    fine("wm_voiceannounce 0 SYS_NeedLT", GameKind::et260b);
+    finds("delete\n{\n targetnam a\n }", "cannot look for the key 'targetnam'");
+    finds("create\n{\n origin \"0 0 0\"\n }", "no classname");
+    finds("create\n{\n classname misc_mg42\n origin \"\"\n }", "empty value");
+    fine("create\n{\n classname misc_mg42\n origin \"0 0 0\"\n }");
+    CHECK(problems_of(in_spawn("create\n{\n classname light\n }")).find("removes a light") != std::string::npos);
+    CHECK(problems_of(in_spawn("setchargetimefactor 0 medic 2")).find("takes 1 instead") != std::string::npos);
+}
+
+TEST_CASE("Checks know what the things in the map can do", "[script][check]") {
+    std::string map = "{\n\"classname\" \"worldspawn\"\n}\n";
+    const auto thing = [&](const char* classname, const char* name, const std::string& more = {}) { map += std::string("{\n\"classname\" \"") + classname + "\"\n\"targetname\" \"" + name + "\"\n\"scriptname\" \"" + name + "\"\n" + more + "}\n"; };
+    thing("light", "lamp"), thing("trigger_objective_info", "goal", "\"target\" \"wall\"\n"), thing("func_explosive", "wall"), thing("target_kill", "killer");
+    thing("target_relay", "relay", "\"target\" \"killer\"\n"), thing("target_relay", "good_relay", "\"target\" \"wall\"\n"), thing("target_print", "one_player", "\"spawnflags\" \"4\"\n"), thing("target_print", "all_players");
+    thing("func_constructible", "bridge"), thing("func_static", "crate"), thing("script_mover", "tank"), thing("func_brushmodel", "shape"), thing("misc_mg42", "gun"), thing("path_corner", "spot"), thing("path_corner_2", "bend");
+    thing("target_speaker", "siren"), thing("trigger_multiple", "zone"), thing("func_button", "knob"), thing("func_debris", "rubble"), thing("script_multiplayer", "game_manager");
+    MapNames names = MapNames::from(parse_map(map)->map);
+    names.read_speakers("speakerScript\n{\n\tspeakerDef {\n\t\tnoise \"sound/a.wav\"\n\t\ttargetname \"Alarm\" // the loud one\n\t}\n}\n");
+    CHECK(names.speakers.size() == 1);
+    const auto says = [&](const std::string& script, GameKind game = GameKind::etlegacy) { return problems_of(script, game, &names); };
+    const auto finds = [&](const std::string& script, const char* part, GameKind game = GameKind::etlegacy) {
+        const std::string found = says(script, game);
+        INFO(script << "\n" << found);
+        CHECK(found.find(part) != std::string::npos);
+    };
+    const auto tank = [](const std::string& action) { return "tank { spawn {\n" + action + "\n} }"; };
+    for (const char* good : {"alertentity wall", "alertentity good_relay", "alertentity all_players", "alertentity siren", "alertentity crate", "construct bridge", "settankammo tank 5", "repairmg42 gun", "setmodelfrombrushmodel shape", "gotomarker spot 50", "gotomarker bend 50", "spawnrubble rubble", "enablespeaker alarm", "wm_set_main_objective wall 0", "setstate crate invisible"}) {
+        INFO(good);
+        CHECK(says(tank(good)).empty());
+    }
+    finds(tank("alertentity goal"), "error: 'goal' is a trigger_objective_info, which nobody can use");
+    finds(tank("alertentity killer"), "error: 'killer' is a target_kill. It works on the player");
+    finds(tank("alertentity relay"), "error: 'relay' sets off 'killer', which is a target_kill");
+    finds(tank("alertentity one_player"), "error: 'one_player' is a target_print");
+    finds(tank("alertentity lamp"), "error: The game removes a light");
+    finds(tank("setstate lamp invisible"), "warning: The game removes a light");
+    finds(tank("gotomarker lamp 50"), "error: The game removes a light");
+    finds(tank("construct crate"), "error: 'crate' is a func_static, and only a func_constructible");
+    finds(tank("settankammo crate 5"), "warning: 'crate' is a func_static and no tank");
+    finds(tank("settankammo goal 5"), "error: 'goal' is a trigger_objective_info and no tank");
+    finds(tank("repairmg42 crate"), "warning: 'crate' is a func_static");
+    finds(tank("setmodelfrombrushmodel crate"), "error: 'crate' is a func_static");
+    finds(tank("spawnrubble crate"), "warning: 'crate' is a func_static");
+    finds(tank("enablespeaker siren"), "warning: 'siren' is a target_speaker");
+    finds(tank("enablespeaker alam"), "warning: The map has no speaker 'alam'");
+    finds("lamp { spawn {\nremapshaderflush\n} }", "the game runs no script for that");
+    finds("knob { activate { } }", "never sends 'activate' to a func_button");
+    finds("crate { built final { } }", "never sends 'built' to a func_static");
+    finds("gun { mg42 mount { } }", "never sends 'mg42' to a misc_mg42");
+    finds("goal { defused { } }", "never sends 'defused' to a trigger_objective_info");
+    finds("game_manager { death { } }", "Nothing can damage a script_multiplayer");
+    finds("zone { activate allies { } }", "does not say which team", GameKind::et260b);
+    CHECK(says("zone { activate allies { } }").empty());
+    CHECK(says("zone { activate { } }", GameKind::et260b).empty());
+    CHECK(says("tank { mg42 mount { } death { } }\nwall { death { } defused { } }\ngoal { dynamited { } destroyed { } death { } }\nbridge { built final { } }").empty());
 }
 
 // ---- Simulator
@@ -805,7 +957,7 @@ TEST_CASE("Every event and action can be written and is accepted", "[script][gra
                 Builder b;
                 std::vector<std::string> args;
                 for (const ScriptArg& arg : form.args) args.push_back(arg.preset.empty() ? "x" : arg.preset);
-                if (action.keys) args = {"targetname", "x"};
+                if (action.keys) args = {name == "create" ? "classname" : "targetname", "misc_mg42"};
                 b.add(b.event("x", "spawn"), 0, NodeKind::action, name, args);
                 const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
                 CHECK(c.problems.empty());
@@ -952,10 +1104,16 @@ TEST_CASE("The attackers win when all objectives that count are done", "[script]
     CHECK_FALSE(has_step(b.run({{1000, "old_wall_1", "death", ""}}), "wm_endround"));
     const std::vector<SimEvent> ride{{1000, "old_wall_1", "death", ""}, {2000, "truck_1_stop1", "activate", "allies"}, {2500, "truck_1_stop1", "activate", "allies"}, {20000, "truck_1_stop2", "activate", "allies"}};
     CHECK(has_step(b.run(ride), "wm_endround"));
-    // Axis standing beside it do not move it.
-    auto axis = ride;
-    axis[1].param = axis[2].param = "axis";
-    CHECK_FALSE(has_step(b.run(axis), "wm_endround"));
+    // Axis standing beside it do not move it. The trigger itself keeps them out (Touch_Multi in
+    // g_trigger.c), because the original game does not tell the script which team it was.
+    int stops = 0;
+    for (const Entity& e : b.map.content().entities) {
+        const std::string* name = e.find("scriptname");
+        if (!name || !name->starts_with("truck_1_stop")) continue;
+        ++stops;
+        CHECK((e.find("spawnflags") && *e.find("spawnflags") == "2"));
+    }
+    CHECK(stops == 2);
     for (int i = 0; i < 6; ++i) REQUIRE(b.add(wall));
     CHECK_FALSE(b.add(wall)); // the game lists eight
 }

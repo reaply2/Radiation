@@ -408,7 +408,6 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         const std::string stage = base + "_stage";
         graph.variables.push_back({stage, base, 0, "0 at the first stop, 1 driving, 2 at the second stop, 3 driving, 4 arrived"});
         words["stage"] = "$" + stage;
-        words["part"] = attackers ? "allies" : "axis";
         script(R"(@x@
 {
 	trigger go1
@@ -435,7 +434,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
 
 @x@_stop1
 {
-	activate @part@
+	activate
 	{
 		trigger @x@ go1
 	}
@@ -443,7 +442,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
 
 @x@_stop2
 {
-	activate @part@
+	activate
 	{
 		trigger @x@ go2
 	}

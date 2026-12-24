@@ -114,7 +114,8 @@ std::vector<NodeOffer> node_offers(const ScriptCatalogue& catalogue, const Graph
                 NodeOffer o;
                 o.name = name, o.title = with_place(form.title, "a number"), o.group = a.group, o.text = a.text, o.example = a.example, o.settings = form.args, o.args = preset(form.args), o.original = a.original, o.legacy = a.legacy;
                 if (o.title.empty()) o.title = name;
-                if (a.keys) o.args.clear();
+                // With the keys it cannot do without.
+                if (a.keys) o.args = name == "create" ? std::vector<std::string>{"classname", "", "origin", "0 0 0"} : name == "delete" ? std::vector<std::string>{"targetname", ""} : std::vector<std::string>();
                 out.push_back(std::move(o));
             }
         }

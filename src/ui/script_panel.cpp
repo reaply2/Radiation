@@ -1137,16 +1137,21 @@ bool ScriptPanel::field(const char* id, const ScriptArg& arg, std::string& value
     switch (arg.type) {
     case ArgType::choice: {
         Choices choices;
-        for (const std::string& w : arg.words) choices.emplace_back(w, w);
+        for (const std::string& w : arg.words) {
+            if (node.kind != NodeKind::action || word_in(editor_.game(), node.name, w)) choices.emplace_back(w, w);
+        }
         return combo(choices);
     }
     case ArgType::team: return combo({{"0", "Axis"}, {"1", "Allies"}});
     case ArgType::boolean: return combo({{"0", "no"}, {"1", "yes"}});
-    case ArgType::entity: return with_pick(named(names.targetnames));
+    case ArgType::entity:
     case ArgType::marker: {
         Choices all = named(names.targetnames);
+        // Only what works with this action.
+        if (node.kind == NodeKind::action) std::erase_if(all, [&](const auto& c) { return unfit(*editor_.script.catalogue, names, node.name, c.first).has_value(); });
         return with_pick(all);
     }
+    case ArgType::goal: return choose_from(id, value, named(names.objectives));
     case ArgType::scriptname: {
         Choices all{{"self", "this one"}};
         for (auto& c : named(names.scriptnames)) all.push_back(std::move(c));
@@ -1154,11 +1159,7 @@ bool ScriptPanel::field(const char* id, const ScriptArg& arg, std::string& value
     }
     case ArgType::spline: return with_pick(named(names.splines));
     case ArgType::spawnarea: return choose_from(id, value, named(names.spawn_areas));
-    case ArgType::speaker: {
-        Choices all = named(names.targetnames);
-        std::erase_if(all, [](const auto& c) { return c.second != "target_speaker"; });
-        return with_pick(all);
-    }
+    case ArgType::speaker: return choose_from(id, value, named(names.speakers));
     case ArgType::trigger: {
         // What the script that is told listens for.
         std::string who = node.kind == NodeKind::action && !node.args.empty() ? node.args[0] : "";
@@ -1337,9 +1338,30 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
                 ImGui::InputText("##key", &key);
                 if (ImGui::IsItemDeactivatedAfterEdit()) change("Change key", [&](GraphNode& g) { g.args[i] = key; });
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth(-unit * 2);
-                ImGui::InputText("##value", &value);
-                if (ImGui::IsItemDeactivatedAfterEdit()) change("Change key", [&](GraphNode& g) { g.args.resize(std::max(g.args.size(), i + 2)); g.args[i + 1] = value; });
+                // What the map or the game has, for the keys that need a name.
+                std::vector<std::pair<std::string, std::string>> known;
+                if (iequals(key, "classname") && editor_.catalogue) {
+                    if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+                        for (const auto& [name, c] : editor_.catalogue->classes()) {
+                            if (c.in(editor_.game()) && !catalogue.is(ClassTrait::gone, name)) known.emplace_back(c.name, "");
+                        }
+                    }
+                } else if (iequals(key, "targetname") || iequals(key, "target") || iequals(key, "scriptname")) {
+                    for (const auto& thing : iequals(key, "scriptname") ? editor_.script.names->scriptnames : editor_.script.names->targetnames) {
+                        if (known.empty() || known.back().first != thing.name) known.emplace_back(thing.name, thing.classname);
+                    }
+                }
+                bool changed = false;
+                if (!known.empty() || iequals(key, "classname")) {
+                    ImGui::BeginChild("##known", {-unit * 2, ImGui::GetFrameHeight()}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+                    changed = choose_from("##value", value, known);
+                    ImGui::EndChild();
+                } else {
+                    ImGui::SetNextItemWidth(-unit * 2);
+                    ImGui::InputText("##value", &value);
+                    changed = ImGui::IsItemDeactivatedAfterEdit();
+                }
+                if (changed) change("Change key", [&](GraphNode& g) { g.args.resize(std::max(g.args.size(), i + 2)); g.args[i + 1] = value; });
                 ImGui::SameLine();
                 if (ImGui::SmallButton("x")) change("Remove key", [&](GraphNode& g) { g.args.erase(g.args.begin() + static_cast<std::ptrdiff_t>(i), g.args.begin() + static_cast<std::ptrdiff_t>(std::min(g.args.size(), i + 2))); });
                 ImGui::PopID();
