@@ -304,6 +304,10 @@ private:
             }
             return static_cast<long long>(status.change_time) + number(args, 0) < time_;
         }
+        if (name == "create" && time_ > 0) { // G_SpawnStringExt in g_spawn.c
+            fail(b, "The game can only create something while the map starts. It stops here.");
+            return true;
+        }
         if (name == "trigger") {
             if (args.size() < 2) {
                 fail(b, "trigger must have a name and an identifier. The game stops here.");

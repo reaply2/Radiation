@@ -66,7 +66,12 @@ From `gScriptActions[]`. ET: Legacy has 86. Get exact arguments from each `G_Scr
 - A respawn time of 0 or with a decimal point.
 - `alertentity` has no player to give, so things like `target_kill`, `target_give` and `target_print` for one player crash, also behind a relay.
 
+- `create` works only while the map is loaded, so in `spawn` before any wait (`G_SpawnStringExt` in `g_spawn.c`). Seen in 2.83.2.
+- `wm_announce_icon 14` stops 2.83.2. The newest source has that picture.
+
 **Other traps**
+- `exploded` needs `constructible_constructxpbonus 5` in the script of the same `func_explosive`. A key does not set it.
+- A `trigger_objective_info` gets `destroyed` without a stage, and only in ET: Legacy.
 - `togglespeaker`, `enablespeaker` and `disablespeaker` know only the speakers in `sound/maps/<map>.sps`, not a `target_speaker`. Use `alertentity` for that.
 - `wm_set_main_objective` does nothing in the original game.
 

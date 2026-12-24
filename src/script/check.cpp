@@ -190,6 +190,7 @@ public:
             }
         }
         find_rounds();
+        find_start();
         std::set<std::string> blocks;
         for (std::uint32_t b = 0; b < script_.blocks.size(); ++b) {
             place_ = {b, UINT32_MAX, -1};
@@ -260,6 +261,10 @@ private:
                     std::find(info->param.words.begin(), info->param.words.end(), param) == info->param.words.end())
                     add(Severity::warning, "'" + handler.event + "' is never sent with '" + handler.param() + "', so this never runs.", "It can have: " + join(info->param.words) + ".", closest(handler.param(), info->param.words));
                 check_sender(handler, *info);
+                // func_explosive_explode compares the bonus with 5, and no key of a func_explosive sets it.
+                const auto is_five = [](const ScriptAction& a) { return iequals(a.name, "constructible_constructxpbonus") && !a.args.empty() && to_int(a.args[0]) == 5; };
+                if (info->name == "exploded" && std::none_of(block.handlers.begin(), block.handlers.end(), [&](const ScriptHandler& h) { return std::any_of(h.actions.begin(), h.actions.end(), is_five); }))
+                    add(Severity::warning, "The game sends 'exploded' only after 'constructible_constructxpbonus 5' of the same thing, so this never runs.", "Put 'Set the XP for building' with 5 under 'When the map starts', or use 'When it is destroyed or dies'.");
                 // G_Script_GetEventIndex takes the first one that fits.
                 const bool matches = info->has_param && info->param.type != ArgType::ignored && !iequals(handler.event, "pain");
                 for (const auto& [other, line] : seen[info->name]) {
@@ -286,6 +291,10 @@ private:
         if (!info.only.empty() && std::none_of(things_.begin(), things_.end(), fits)) {
             add(Severity::warning, "The game never sends '" + info.name + "' to " + what + ", so this never runs.",
                 info.name == "activate" ? "For a button or an item use 'When something is used' of the group Events." : "Only this gets it: " + join(info.only) + ".");
+        } else if (info.name == "destroyed" && std::all_of(things_.begin(), things_.end(), [](const auto& t) { return t.classname == "trigger_objective_info"; })) {
+            // Only G_ExplodeMissile of ET: Legacy sends it there, and without a stage.
+            if (with_.game == GameKind::et260b) add(Severity::warning, "The original game does not send 'destroyed' to a trigger_objective_info, so this never runs.", "Use 'When it is destroyed or dies' of the wall itself.");
+            else if (!handler.params.empty()) add(Severity::warning, "A trigger_objective_info gets this without a stage, so this never runs.", "Leave out the stage.", {Kind::remove_value, handler.params[0], {}, {}});
         } else if (info.name == "activate" && with_.game == GameKind::et260b && !handler.params.empty() && std::none_of(things_.begin(), things_.end(), [](const auto& t) { return t.classname == "func_invisible_user"; })) {
             // multi_trigger in g_trigger.c of the original game sends no team.
             add(Severity::warning, "The original game does not say which team walks into a trigger, so this never runs.", "Leave out the team, and use the keys of the trigger to let in only one team.", {Kind::remove_value, handler.params[0], {}, {}});
@@ -303,7 +312,7 @@ private:
     void check_actions(const ScriptBlock& block, const ScriptHandler& handler) {
         bool ended = false;
         std::int32_t moving = -1; // a move that goes on while the script does too
-        bool waited = false;
+        bool waited = false, paused = false;
         for (std::size_t a = 0; a < handler.actions.size(); ++a) {
             const ScriptAction& action = handler.actions[a];
             place_.action = static_cast<std::int32_t>(a);
@@ -321,6 +330,10 @@ private:
             arg_ = -1;
             check_args(block, action, *info);
             arg_ = -1;
+            // G_SpawnGEntityFromSpawnVars reads keys, and G_SpawnStringExt in g_spawn.c allows that only while the map is loaded.
+            if (info->name == "create" && (paused || !starting_.contains({place_.block, place_.handler})))
+                add(Severity::error, "The game can only create something while the map starts. Here it stops with an error.", "Put this directly under 'When the map starts', before any wait. For something that appears later, place it in the map and use 'Show, hide or switch off'.");
+            if (can_wait(*info, action)) paused = true;
             if (info->name == "abortifnotsingleplayer") ended = a + 1 < handler.actions.size();
             if (rounds_.contains({place_.block, place_.handler, place_.action})) add(Severity::error, "This event runs itself again at once, without a wait. The game stops with a crash.", "Put a wait before it.", {Kind::wait_before, {}, {}, {}});
             // G_ScriptAction_GotoMarker: a move that begins while another one still goes on is
@@ -378,6 +391,36 @@ private:
                 const Edge& edge = edges[at][next++];
                 if (state[edge.to] == 1) rounds_.insert({edge.from.block, edge.from.handler, edge.from.action});
                 else if (state[edge.to] == 0) state[edge.to] = 1, way.emplace_back(edge.to, 0);
+            }
+        }
+    }
+
+    // Events that run while the map is still being loaded: spawn, and what it starts before it waits.
+    void find_start() {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> open;
+        const auto reach = [&](std::uint32_t b, std::uint32_t h) {
+            if (starting_.insert({b, h}).second) open.emplace_back(b, h);
+        };
+        for (std::uint32_t b = 0; b < script_.blocks.size(); ++b) {
+            for (std::uint32_t h = 0; h < script_.blocks[b].handlers.size(); ++h) {
+                if (iequals(script_.blocks[b].handlers[h].event, "spawn")) reach(b, h);
+            }
+        }
+        while (!open.empty()) {
+            const auto [b, h] = open.back();
+            open.pop_back();
+            for (const ScriptAction& action : script_.blocks[b].handlers[h].actions) {
+                const ActionInfo* info = cat_.action(action.name);
+                if (!info) continue;
+                if (can_wait(*info, action)) break;
+                if (info->name != "trigger" || action.args.size() < 2) continue;
+                for (std::uint32_t to = 0; to < script_.blocks.size(); ++to) {
+                    if (!iequals(action.args[0], "global") && !(iequals(action.args[0], "self") ? to == b : iequals(script_.blocks[to].name, action.args[0]))) continue;
+                    for (std::uint32_t t = 0; t < script_.blocks[to].handlers.size(); ++t) {
+                        const ScriptHandler& other = script_.blocks[to].handlers[t];
+                        if (iequals(other.event, "trigger") && (other.params.empty() || iequals(other.param(), action.args[1]))) reach(to, t);
+                    }
+                }
             }
         }
     }
@@ -709,6 +752,7 @@ private:
     std::vector<ScriptProblem> out_;
     std::map<std::string, std::set<std::string>> heard_;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::int32_t>> rounds_;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> starting_; // block and event
     std::set<std::string> made_;
     bool made_ready_ = false, used_ = true;
     std::span<const MapNames::Named> things_; // what has the script name of this block

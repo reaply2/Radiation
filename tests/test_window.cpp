@@ -1555,10 +1555,10 @@ TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
     // Another map in its place, to see what the game does on its own.
     if (const char* other = std::getenv("SPLINE_OTHER_MAP")) std::replace(a.begin(), a.end(), std::string("untitled"), std::string(other));
     std::string output;
-    // This server sometimes crashes in its first second, also with maps of the game: with a message, or
-    // without a word before the map has started.
+    // CON_Show in con_win32.c of this server often crashes when the output is a pipe instead of a window,
+    // also with maps of the game: with a message, or without a word before the map has started.
     const auto lived = [&] { return output.find("Received signal 11") == std::string::npos && output.find("Game Initialization completed") != std::string::npos; };
-    for (int run = 0; run < 6; ++run) {
+    for (int run = 0; run < 25; ++run) {
         output.clear();
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(only ? 8 : 35);
         static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
@@ -1805,4 +1805,318 @@ TEST_CASE("The real game shows a message when somebody spawns", "[.][realspawn]"
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
     std::printf("---- the game\n%s\n", output.c_str());
+}
+
+// Every node in every form, with each of its options and choices, on a thing of its own that fits it.
+// The real game must run it, and must come out of the same outputs as our simulation.
+TEST_CASE("The real game runs every node", "[.][everynode]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "everynode";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.edit("Larger", [&](MapEdit& e) -> Status {
+        std::vector<ObjectId> room;
+        for (const PrimitivePtr& p : editor.document().content().entities[0].primitives) room.push_back(p->id);
+        for (const Entity& entity : editor.document().content().entities) {
+            if (iequals(entity.classname(), "func_group")) room.push_back(entity.id);
+        }
+        if (auto s = resize(editor.document(), e, room, 0, true, 1600, false); !s) return s;
+        return resize(editor.document(), e, room, 1, true, 1400, false);
+    }));
+    int row = 0;
+    for (const TemplateInfo& t : script_templates()) {
+        TemplateOptions options;
+        options.id = t.id, options.name = t.subject;
+        options.place = {500.0 + (row % 2) * 700, -100.0 + (row / 2) * 420, 0};
+        ++row;
+        REQUIRE(editor.add_objective(options));
+    }
+
+    const ScriptCatalogue& catalogue = *editor.script.catalogue;
+    struct Try {
+        NodeKind kind;
+        std::string name, host, title;
+        std::vector<std::string> args;
+        bool random = false, last = false;
+    };
+    std::vector<Try> tries;
+    const auto value_of = [&](const std::string& action, const ScriptArg& a) -> std::string {
+        if (a.type == ArgType::variable) return a.name == "than" || a.name == "by" ? "$other" : "$amount";
+        if (a.type == ArgType::goal) return "old_wall_1";
+        if (a.type == ArgType::scriptname && a.preset.empty()) return "listener";
+        if (!a.preset.empty()) return a.preset;
+        switch (a.type) {
+        case ArgType::entity: return action == "kill" ? "victim" : action == "setdamagable" ? "old_wall_1" : action == "construct" ? "bridge_1" : action == "settankammo" || action == "addtankammo" || action == "attachtotag" || action == "attatchtotrain" ? "tank" : action == "repairmg42" ? "gun" : action == "setmodelfrombrushmodel" ? "shape" : action == "spawnrubble" ? "rubble" : action == "accum" ? "old_wall_1" : action == "alertentity" ? "bell" : "box";
+        case ArgType::marker: return "spot";
+        case ArgType::trigger: return "hear";
+        case ArgType::spline: return "truck_1_path1";
+        case ArgType::spawnarea: return "Forward Flag";
+        case ArgType::speaker: return "alarm";
+        case ArgType::sound: return action.starts_with("mu_") ? "sound/music/allies_win.wav" : "sound/world/alarm_01.wav";
+        case ArgType::model: return "models/mapobjects/tanks_sd/churchhill_broken.md3";
+        case ArgType::shader: return a.name == "old" ? "textures/castle_wall/castle_c09_2" : "textures/castle_wall/castle_c17";
+        default: return "hello";
+        }
+    };
+    const auto variants = [&](Try base, const std::vector<ScriptArg>& settings) {
+        base.args.clear();
+        for (const ScriptArg& a : settings) base.args.push_back(value_of(base.name, a));
+        tries.push_back(base);
+        for (std::size_t i = 0; i < settings.size(); ++i) {
+            std::vector<std::string> words = settings[i].type == ArgType::choice ? settings[i].words : settings[i].type == ArgType::team || settings[i].type == ArgType::boolean ? std::vector<std::string>{"0", "1"} : std::vector<std::string>();
+            for (const std::string& word : words) {
+                if (word == base.args[i] || (base.kind == NodeKind::action && !word_in(GameKind::etlegacy, base.name, word))) continue;
+                Try t = base;
+                t.args[i] = word;
+                tries.push_back(std::move(t));
+            }
+        }
+    };
+    for (const FlowNode& f : flow_nodes()) {
+        Try t{NodeKind::flow, f.name, "", f.title, {}, f.name == "random" || f.name == "chance", f.name == "win"};
+        variants(t, f.settings);
+        if (f.name == "until") t.args = {"$amount", "==", "0", "500"}, tries.push_back(t);
+        if (f.name == "switch") t.args = {"$amount", "0 1"}, tries.push_back(t);
+    }
+    for (const auto& [name, a] : catalogue.actions()) {
+        if (!a.legacy) continue;
+        for (const ScriptForm& form : a.forms) {
+            Try t{NodeKind::action, name, "", form.title, {}, false, name == "wm_endround"};
+            if (a.group == "Movement" || a.group == "Appearance") t.host = "mover";
+            if (a.group == "Building" && name != "construct") t.host = "bridge_1";
+            if (a.group == "Tank") t.host = "tank";
+            if (a.keys) {
+                t.args = name == "create" ? std::vector<std::string>{"classname", "misc_mg42", "origin", "0 0 64"} : name == "delete" ? std::vector<std::string>{"targetname", "old_gun"} : std::vector<std::string>{"origin", "0 0 72"};
+                tries.push_back(t);
+                continue;
+            }
+            const std::size_t before = tries.size();
+            variants(t, form.args);
+            // Below 1 is always 0, so that both can be compared.
+            if (form.args.size() > 1 && tries[before].args[tries[before].args.size() - 2] == "random" && a.group == "Variables") tries[before].args.back() = "1";
+            const std::vector<std::string> plain = [&] {
+                std::vector<std::string> out;
+                for (const ScriptArg& s : form.args) out.push_back(value_of(name, s));
+                return out;
+            }();
+            for (const ScriptOption& o : a.options) {
+                t.args = plain;
+                t.args.push_back(o.word);
+                for (const ScriptArg& s : o.args) t.args.push_back(value_of(name, s));
+                tries.push_back(t);
+                if (o.word != "wait" && a.option("wait")) t.args.push_back("wait"), tries.push_back(t);
+            }
+            if (form.waits == "always" && !form.args.empty() && a.group == "Variables") t.args = plain, t.args.back() = "5", tries.push_back(t);
+        }
+    }
+    tries.push_back({NodeKind::call, "speak", "", "A function", {"hello"}});
+    std::stable_sort(tries.begin(), tries.end(), [](const Try& a, const Try& b) { return a.last < b.last; });
+
+    // The things that the nodes work on.
+    std::vector<std::string> movers;
+    for (std::size_t i = 0; i < tries.size(); ++i) {
+        if (tries[i].host == "mover") tries[i].host = "n" + std::to_string(i), movers.push_back(tries[i].host);
+        else if (tries[i].host.empty()) tries[i].host = "n" + std::to_string(i);
+    }
+    REQUIRE(editor.edit("Things", [&](MapEdit& e) -> Status {
+        using Keys = std::vector<std::pair<std::string, std::string>>;
+        const auto point = [&](const char* classname, const char* origin, const Keys& keys) -> Status {
+            const auto id = e.add_entity(classname);
+            if (!id) return id.error();
+            if (auto s = e.set_key(*id, "origin", origin); !s) return s;
+            for (const auto& [k, v] : keys) if (auto s = e.set_key(*id, k, v); !s) return s;
+            return {};
+        };
+        const auto solid = [&](const char* classname, Vec3 at, const Keys& keys, Vec3 size = {16, 16, 16}) -> Status {
+            ShapeSpec spec;
+            spec.box = {at, at + size};
+            const auto shape = add_shape(editor.document(), e, spec, {"textures/castle_wall/castle_c09_2", "textures/castle_wall/castle_c09_2", "textures/castle_wall/castle_c09_2"});
+            if (!shape) return shape.error();
+            const auto id = make_entity(editor.document(), e, *shape, classname);
+            if (!id) return id.error();
+            for (const auto& [k, v] : keys) if (auto s = e.set_key(*id, k, v); !s) return s;
+            return {};
+        };
+        Status s;
+        int n = 0;
+        for (const std::string& m : movers) {
+            if (s = solid("script_mover", {500.0 + (n % 20) * 40, 900.0 + (n / 20) * 40, 160}, {{"scriptname", m}, {"targetname", m}}); !s) return s;
+            ++n;
+        }
+        for (const Try& t : tries) {
+            if (t.host[0] != 'n' || std::find(movers.begin(), movers.end(), t.host) != movers.end()) continue;
+            if (s = point("info_notnull", "0 0 64", {{"scriptname", t.host}}); !s) return s;
+        }
+        if (s = solid("script_mover", {300, 900, 64}, {{"scriptname", "tank"}, {"targetname", "tank"}, {"spawnflags", "4"}, {"health", "100000"}, {"model2", "models/mapobjects/tanks_sd/churchhill.md3"}}); !s) return s;
+        if (s = solid("trigger_multiple", {-200, -200, 8}, {{"targetname", "mat"}}, {400, 400, 80}); !s) return s;
+        if (s = solid("func_explosive", {300, 1000, 64}, {{"targetname", "victim"}, {"health", "10"}}); !s) return s;
+        // Dies, and comes back to life. This bonus makes the other one send its event to bots.
+        if (s = solid("script_mover", {300, 1200, 64}, {{"scriptname", "wreck"}, {"targetname", "wreck"}, {"spawnflags", "8"}, {"health", "50"}}); !s) return s;
+        if (s = solid("func_explosive", {300, 1300, 64}, {{"scriptname", "blast"}, {"targetname", "blast"}, {"health", "10"}}); !s) return s;
+        if (s = solid("func_brushmodel", {300, 1100, 64}, {{"targetname", "shape"}}); !s) return s;
+        if (s = solid("func_debris", {360, 1100, 64}, {{"targetname", "rubble"}, {"target", "spot"}}); !s) return s;
+        for (const auto& [classname, name] : std::vector<std::pair<const char*, const char*>>{{"info_notnull", "box"}, {"info_notnull", "listener"}, {"path_corner", "spot"}, {"path_corner", "goal"}, {"misc_mg42", "gun"}, {"misc_mg42", "old_gun"}, {"target_speaker", "bell"}, {"info_notnull", "driver"}}) {
+            Keys keys{{"targetname", name}, {"scriptname", name}};
+            if (std::string_view(classname) == "target_speaker") keys.emplace_back("noise", "sound/world/alarm_01.wav"), keys.emplace_back("spawnflags", "4");
+            if (s = point(classname, std::string_view(name) == "goal" ? "600 1000 200" : std::string_view(name) == "spot" ? "560 960 200" : "64 64 64", keys); !s) return s;
+        }
+        for (int i = 0; i < 12; ++i) if (s = point("info_notnull", "0 0 64", {{"scriptname", "driver" + std::to_string(i)}}); !s) return s;
+        return {};
+    }));
+
+    const auto mark = [](std::size_t i, int pin) { return "OK_" + std::to_string(i) + "_" + std::to_string(pin) + "_"; };
+    std::vector<std::string> events_seen;
+    REQUIRE(editor.script.edit("Every node", [&](Graph& g) {
+        g.variables.push_back({"amount", "", 0, ""}), g.variables.push_back({"other", "", 3, ""});
+        g.functions.push_back({"speak", "", {"word"}});
+        const auto add = [&](NodeId after, int pin, int to, NodeKind kind, const std::string& name, std::vector<std::string> args, const std::string& block = {}) {
+            GraphNode n;
+            n.kind = kind, n.name = name, n.args = std::move(args), n.block = block;
+            const NodeId id = g.add(std::move(n));
+            if (after) static_cast<void>(g.connect({after, id, static_cast<std::uint8_t>(pin), static_cast<std::uint8_t>(to)}));
+            return id;
+        };
+        const NodeId entry = add(0, 0, 0, NodeKind::entry, "speak", {});
+        const NodeId said = add(entry, 0, 0, NodeKind::action, "print", {"$word"});
+        g.change(entry)->function = "speak", g.change(said)->function = "speak";
+        add(add(0, 0, 0, NodeKind::event, "trigger", {"hear"}, "listener"), 0, 0, NodeKind::action, "print", {"heard"});
+        std::string driver;
+        std::size_t part = 0, lines = 0;
+        bool ending = false;
+        const auto flush = [&] {
+            if (lines) add_script_text(g, "driver" + std::to_string(part) + "\n{\n\tspawn\n\t{\n\t\twait " + std::to_string(1500 + part * 8000) + "\n" + driver + "\t}\n}\n"), ++part;
+            driver.clear(), lines = 0;
+        };
+        for (std::size_t i = 0; i < tries.size(); ++i) {
+            const Try& t = tries[i];
+            const std::string number = std::to_string(i);
+            GraphNode n;
+            n.kind = t.kind, n.name = t.name, n.args = t.args;
+            const NodeId node = g.add(n);
+            const int inputs = t.kind == NodeKind::flow ? std::max(1, input_count(n)) : 1, outputs = t.kind == NodeKind::flow ? output_count(n) : 1;
+            for (int in = 0; in < inputs; ++in) {
+                // The game can only create something while the map starts.
+                const bool at_start = t.name == "create";
+                const NodeId event = add(0, 0, 0, NodeKind::event, at_start ? "spawn" : "trigger", at_start ? std::vector<std::string>() : std::vector<std::string>{"t" + number + "_" + std::to_string(in)}, t.host);
+                const NodeId before = add(event, 0, 0, NodeKind::action, "print", {"IN_" + number + "_" + std::to_string(in) + "_"});
+                static_cast<void>(g.connect({before, node, 0, static_cast<std::uint8_t>(in)}));
+            }
+            for (int out = 0; out < outputs; ++out) add(node, out, 0, NodeKind::action, "print", {mark(i, out)});
+            if (t.last) {
+                if (lines) flush();
+                add_script_text(g, "driver11\n{\n\ttrigger x" + number + "\n\t{\n\t}\n\tspawn\n\t{\n" + (ending ? "" : "\t\twait 80000\n") + "\t\ttrigger " + t.host + " t" + number + "_0\n\t}\n}\n");
+                ending = true;
+                continue;
+            }
+            const int times = t.kind == NodeKind::flow ? 4 : t.name == "create" ? 0 : 1;
+            for (int k = 0; k < times; ++k) {
+                for (int in = 0; in < inputs; ++in) driver += "\t\ttrigger " + t.host + " t" + number + "_" + std::to_string(in) + "\n\t\twait 100\n", ++lines;
+            }
+            if (lines > 70) flush();
+        }
+        flush();
+        std::printf("%zu tries, %zu drivers\n", tries.size(), part);
+        add_script_text(g, "wreck\n{\n\tspawn\n\t{\n\t\twait 3000\n\t\tkill wreck\n\t}\n\tdeath\n\t{\n\t\tprint EVENT_death_\n\t\twait 500\n\t\talertentity wreck\n\t}\n\trebirth\n\t{\n\t\tprint EVENT_rebirth_\n\t}\n}\n"
+                           "blast\n{\n\tspawn\n\t{\n\t\tconstructible_constructxpbonus 5\n\t\twait 2000\n\t\talertentity blast\n\t}\n\texploded\n\t{\n\t\tprint EVENT_exploded_\n\t}\n}\n");
+        for (const char* e : {"death", "rebirth", "exploded"}) events_seen.push_back(e);
+        // The events that the game itself does not send to scripts.
+        for (const FlowNode& f : map_events()) {
+            std::vector<std::string> args;
+            for (const ScriptArg& a : f.settings) args.push_back(a.type == ArgType::entity ? (f.name == "thing_used" ? "mat" : "box") : a.type == ArgType::variable ? "$amount" : a.name == "seconds" ? "5" : a.name == "distance" ? "3000" : a.name == "value" ? "1" : a.preset);
+            add(add(0, 0, 0, NodeKind::event, f.name, args, map_event_block), 0, 0, NodeKind::action, "print", {"EVENT_" + f.name + "_"});
+            events_seen.push_back(f.name);
+        }
+        return Status{};
+    }));
+    script_settle(w);
+    const auto& checked = editor.script.checked();
+    for (const GraphProblem& p : checked.problems) {
+        if (p.severity != Severity::info) std::printf("PROBLEM %s: %s\n", to_string(p.severity), p.message.c_str());
+    }
+    w.run("bots.generate");
+    REQUIRE(w.app->settle(60));
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    INFO(play.verdict());
+    if (!play.good()) for (const std::string& line : play.log()) std::printf("%s\n", line.c_str());
+    REQUIRE(play.good());
+
+    const auto count = [](std::string_view text, const std::string& word) {
+        int n = 0;
+        for (std::size_t at = text.find(word); at != std::string_view::npos; at = text.find(word, at + 1)) ++n;
+        return n;
+    };
+    SimOptions options;
+    const MapNames names = MapNames::from(editor.document().content());
+    options.with.catalogue = &catalogue;
+    options.with.map = &names;
+    options.end = 79000;
+    options.max_steps = 200000;
+    options.cvars = {{"g_gametype", 2}};
+    std::string simulated;
+    for (const SimStep& s : simulate_script(checked.compiled.script, options).steps) {
+        if (s.kind == SimStep::Kind::action && s.text.starts_with("print")) simulated += s.text + "\n";
+        if (s.kind == SimStep::Kind::error) std::printf("SIMULATION %s\n", s.text.c_str());
+    }
+
+    const auto installed = install_bots(editor.bots.data(), editor.bots.opened().script, "untitled", profile, 4, path_from_utf8(folder) / "omni-bot");
+    if (!installed) FAIL(installed.error().text());
+    profile.omnibot_path = *installed;
+    editor.settings.play.bots = 4;
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1", "+set", "g_warmup", "5"});
+    std::filesystem::create_directories(home / "etmain/sound/maps");
+    REQUIRE(save_file(home / "etmain/sound/maps/untitled.sps", "speakerScript\n{\n\tspeakerDef\n\t{\n\t\tnoise \"sound/world/alarm_01.wav\"\n\t\torigin 0 0 64\n\t\ttargetname \"alarm\"\n\t\tlooped \"off\"\n\t}\n}\n", {.backups = 0}));
+    std::string output;
+    // CON_Show in con_win32.c often crashes when the output is a pipe instead of a window.
+    for (int run = 0; run < 25; ++run) {
+        output.clear();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(140);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+        if (count(output, "-> IN_") > 0 && output.find("Received signal 11") == std::string::npos) break;
+    }
+    static_cast<void>(save_file(path_from_utf8(folder) / "everynode_game.txt", output, {.backups = 0}));
+    static_cast<void>(save_file(path_from_utf8(folder) / "everynode.script", checked.compiled.text, {.backups = 0}));
+    // The round after the warmup, up to its end.
+    std::string round;
+    for (std::size_t at = 0; at < output.size();) {
+        const std::size_t next = std::min(output.find("Enable spawning!", at + 1), output.size());
+        if (count(std::string_view(output).substr(at, next - at), "-> ") > count(round, "-> ")) round = output.substr(at, next - at);
+        at = next;
+    }
+    int good = 0;
+    for (std::size_t i = 0; i < tries.size(); ++i) {
+        const Try& t = tries[i];
+        std::string text = t.name;
+        for (const std::string& v : t.args) text += " " + v;
+        std::string game_says, we_say;
+        int sum = 0;
+        for (int pin = 0; pin < 8; ++pin) {
+            const int g = count(round, "-> " + mark(i, pin)), s = count(simulated, mark(i, pin));
+            game_says += std::to_string(g) + " ", we_say += std::to_string(s) + " ", sum += g;
+        }
+        const bool ran = count(round, "-> IN_" + std::to_string(i) + "_") > 0;
+        const bool ok = ran && (t.last || (t.random ? sum > 0 : game_says == we_say));
+        good += ok;
+        std::printf("%s %zu %s | game %s| simulation %s\n", ok ? "good" : ran ? "DIFFERENT" : "NOT RUN", i, text.c_str(), game_says.c_str(), we_say.c_str());
+        CHECK(ok);
+    }
+    for (const std::string& e : events_seen) {
+        const int n = count(round, "EVENT_" + e + "_");
+        std::printf("%s event %s %d times\n", n ? "good" : "NOT RUN", e.c_str(), n);
+        CHECK(n > 0);
+    }
+    std::printf("%d of %zu\n", good, tries.size());
+    CHECK(output.find("Received signal 11") == std::string::npos);
 }

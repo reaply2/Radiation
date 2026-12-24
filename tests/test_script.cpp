@@ -456,6 +456,10 @@ TEST_CASE("Values that stop the game are found", "[script][check]") {
     finds("wm_voiceannounce 0 SYS_NeedFieldops", "no message SYS_NeedFieldops", GameKind::et260b);
     fine("wm_voiceannounce 0 SYS_NeedLT", GameKind::et260b);
     finds("delete\n{\n targetnam a\n }", "cannot look for the key 'targetnam'");
+    finds("wait 50\ncreate\n{\n classname misc_mg42\n }", "only create something while the map starts");
+    CHECK(problems_of("a\n{\n trigger x\n {\n create\n {\n classname misc_mg42\n }\n }\n}\n").find("only create something while the map starts") != std::string::npos);
+    CHECK(problems_of("a\n{\n spawn\n {\n trigger self x\n }\n trigger x\n {\n create\n {\n classname misc_mg42\n }\n }\n}\n").find("while the map starts") == std::string::npos);
+    finds("wm_announce_icon 14 hello", "'14' is not possible"); // newer than the released 2.83.2
     finds("create\n{\n origin \"0 0 0\"\n }", "no classname");
     finds("create\n{\n classname misc_mg42\n origin \"\"\n }", "empty value");
     fine("create\n{\n classname misc_mg42\n origin \"0 0 0\"\n }");
@@ -503,6 +507,10 @@ TEST_CASE("Checks know what the things in the map can do", "[script][check]") {
     finds("knob { activate { } }", "never sends 'activate' to a func_button");
     finds("crate { built final { } }", "never sends 'built' to a func_static");
     finds("gun { mg42 mount { } }", "never sends 'mg42' to a misc_mg42");
+    finds("wall { exploded { } }", "constructible_constructxpbonus 5");
+    CHECK(says("wall { spawn { constructible_constructxpbonus 5\n } exploded { } }").empty());
+    finds("goal { destroyed final { } }", "gets this without a stage");
+    finds("goal { destroyed { } }", "does not send 'destroyed'", GameKind::et260b);
     finds("goal { defused { } }", "never sends 'defused' to a trigger_objective_info");
     finds("game_manager { death { } }", "Nothing can damage a script_multiplayer");
     finds("zone { activate allies { } }", "does not say which team", GameKind::et260b);
