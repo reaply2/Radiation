@@ -23,6 +23,8 @@ Then press the green **Play** button, or F9. The next part explains it.
 
 You normally see into rooms from outside, because their outer sides are caulk and drawn as lines only. The button **Look into rooms** changes that.
 
+**Help > Your first map** shows the way from an empty map to playing it with bots, one step after the other, and notices what is done. The button is also at the top of **Tools** until the map has a name.
+
 ## Play your map
 
 **Play** (F9) saves the map, compiles it, and starts the game in it. The **Compile** panel shows how far it is, and the whole log.
@@ -47,6 +49,15 @@ Under **Options** in the same panel:
 | The exact commands | What the editor runs |
 
 The finished map goes to `etmain/maps` in the home folder of your game, such as `Documents/ETLegacy`. You can choose another one in **File > Game folders...**. The editor warns you when a pk3 file there hides your new map.
+
+### Look at the compiled map
+
+Choose **Compiled light** in the list of view modes, or press 6. The 3D view then shows the light that the compiler made, without textures. It is that of the last compile, so later changes are missing.
+
+- **Play > Show portals** draws the openings between the parts into which the compiler cut the map. Those of the part where the camera is are brighter. Many small ones slow everything down. Then make small things detail.
+- **Play > Only what the game draws from here** leaves out what the game would. The line at the top says how much that is.
+
+The light is only in the picture when the compiler puts it into the map, as the three presets do. With `-external` or a larger `-lightmapsize` in your own preset the view shows the colours of the corners instead.
 
 ### The compiler
 
@@ -84,6 +95,27 @@ A click instead of a drag makes a thing of a standard size. While you drag you c
 A right click on something shows what you can do with it. In the 3D view that is a short click. Holding the button looks around.
 
 The first spawn point brings two more things that the game needs: a spawn area for its team, and the view that spectators start with. If a map has none, **Problems** shows a button that adds it.
+
+### Ground
+
+**Ground** (M) makes hills and valleys.
+
+1. Drag on the grid for its size, or click for a large piece. It gets the current texture, a hidden floor below, and a box of sky around it, so that the map is closed.
+2. Choose **Raise**, **Lower**, **Smooth** or **Flatten** above the map, and hold the mouse button on the ground. **Size** and **Strength** change the brush. Shift turns raising into lowering.
+3. For a path or rocks, click another texture in **Assets**, choose **Paint**, and draw. **Erase paint** brings the first one back.
+
+One stroke is one step of undo. Each piece of the ground (8 by 8 cells) can have one second texture. In the editor the border between the two looks grainy, in the game it is smooth. The paint is kept as a comment in the `.map` file, so it is lost when NetRadiant saves the map. The hills stay.
+
+### Prefabs
+
+A prefab is a part of a map that you use many times, such as a bunker or a lamp.
+
+- Select the parts and choose **Change > Make prefab...**. It goes into the folder `prefabs` beside your settings, with a picture.
+- In **Assets**, choose **Prefabs**, and drag one into the map or double-click it.
+- The first click selects the whole copy, the second one a single part.
+- When you have changed one copy, **Update prefab** makes the file and all other copies like it. **Refresh prefabs** brings changed files into the map. **Unlink prefab** makes one copy independent.
+
+NetRadiant and the game see ordinary brushes and entities.
 
 ## Objectives
 
@@ -124,6 +156,10 @@ Below the nodes are three pages:
 
 If you open a map that has a script already, it becomes nodes. Comments and everything you do not change stay in the file as they were. The places of the nodes, flow nodes and names are in `<map>.script.graph`, which the game does not need. If another program changes the script, a bar asks what to do: **Merge** takes over the events that changed, **Use the file** forgets your nodes, and **Keep mine** replaces the file at the next save.
 
+### Watch the script in the game
+
+Tick **Watch in the game** in the Script window before you press Play. While the game runs, each node lights up when the game runs it, and the list **In the game** below shows every event and action with its time. A click on a line goes to the node. The game shows its messages about it in its own console too, so turn it off when you only want to play.
+
 ## Bots
 
 Omni-bot plays on a map when it knows where it can walk (waypoints) and what there is to do (goals). It comes with ET: Legacy.
@@ -149,6 +185,16 @@ The **Waypoints** tool (N, or the button on the left) works on them in the map: 
 All are saved with the map. Play uses a copy of Omni-bot in the folder of the editor, made on the first use (about 80 MB), so the game folder does not change. A folder outside of the game that you set in the game settings is used directly.
 
 **A wall from an older version of this editor** has the key `health` 0, and bots leave it alone. Generating waypoints tells you. Set `health` to 100.
+
+## Release your map
+
+**File > Make a release...** puts everything that players need into one pk3 file.
+
+1. Write the names and texts that players see, the game modes, and the time limit.
+2. Take the picture for the loading screen from where the camera is, and the command map from above.
+3. Press **Compile and make the pk3**. Choose the preset Final first.
+
+The file goes into the folder `release` beside your map. The window lists what is in it. It also says what the map asks for but nobody has, and what comes from other people's archives. Files of the game itself are left out. Play it once with a game that has only this file before you give it away.
 
 ## Changing things
 
@@ -189,7 +235,7 @@ The bar at the bottom always shows what the mouse can do at that place.
 | Ctrl+A, Ctrl+I | Select all, Invert selection |
 | Ctrl+G, Ctrl+Shift+G | Group, Ungroup |
 | Ctrl+H, Ctrl+Shift+H, Shift+H | Hide, Hide everything else, Show everything |
-| 1 to 5 | Textured, Lit preview, Wireframe, Flat colours, Overdraw |
+| 1 to 6 | Textured, Lit preview, Wireframe, Flat colours, Overdraw, Compiled light |
 | V | One view or four |
 | G, [ and ] | Grid on or off, smaller, larger |
 | T, I | Show or hide tool surfaces such as caulk and clip, look into rooms |
@@ -220,6 +266,10 @@ The **Problems** panel lists what is wrong with the map, and textures and models
 - **Shaders** show one picture with its transparency, movement and sky. Several layers over each other are not mixed.
 - **Fog** is a plain tint.
 - **Models** in ASE and OBJ format are not read yet. They appear as boxes.
+
+## Easier to see and use
+
+**Edit > Preferences** has a text size up to 36, **High contrast**, **Colours for colour-blind people**, and **Less movement**. All panels work with the keyboard: Ctrl+Tab changes the window, the arrows move, Space presses, and Ctrl+P finds any command. Drawing in the map needs a mouse. Sizes and places can be typed in the Inspector.
 
 ## Your settings
 

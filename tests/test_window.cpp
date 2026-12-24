@@ -5,7 +5,9 @@
 #include "core/local_socket.h"
 #include "core/platform.h"
 #include "mcp/transport.h"
+#include "map/terrain.h"
 #include "temp_dir.h"
+#include "ui/theme.h"
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -794,6 +796,66 @@ TEST_CASE("Compiling from the editor shows holes and copies the map to the game"
 
 // Starts the server of the real game, which has no window. It only listens on
 // this computer.
+TEST_CASE("A tour of the ground, the compiled light and the guide", "[.][tour7]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.brightness = 1.4;
+    editor.settings.grid = true;
+    editor.settings.profiles[0].home_path = path_from_utf8(folder) / "tour7_home";
+    const auto keep = [&](const char* name) {
+        w.app->settle(30);
+        w.keep((std::string(folder) + "/tour7_" + name + ".png").c_str());
+    };
+    editor.settings.texture = "temperate_sd/grass_dense1";
+    w.look({-1100, -1100, 1000}, 45, -35);
+    w.run("tool.terrain");
+    TerrainTool& tool = w.app->workbench().views().tools().terrain;
+    w.click(w.at({0, 0, 0}));
+    CHECK(tool.mode == GroundMode::raise);
+    REQUIRE(editor.document().content().entities.size() == 3);
+    const auto stroke = [&](Vec3 at, int frames) {
+        w.mouse(w.at(at));
+        w.mouse(w.at(at), SDL_BUTTON_LEFT, true);
+        for (int i = 0; i < frames; ++i) w.app->draw_frame(1, 0.05f), SDL_Delay(15);
+        w.mouse(w.at(at), SDL_BUTTON_LEFT, false);
+    };
+    tool.radius = 400, tool.strength = 400;
+    const std::size_t before = editor.document().history().position();
+    stroke({300, 300, 0}, 40);
+    CHECK(editor.document().history().position() == before + 1);
+    stroke({-300, 500, 0}, 30);
+    keep("raised");
+    editor.settings.texture = "temperate_sd/rock_ugly_brown";
+    tool.mode = GroundMode::paint;
+    tool.radius = 260;
+    stroke({-200, -200, 0}, 3);
+    keep("painted");
+    REQUIRE(std::any_of(editor.document().content().entities[1].primitives.begin(), editor.document().content().entities[1].primitives.end(), [](const PrimitivePtr& p) { return p->patch() && blend_of(*p->patch()); }));
+    w.run("place.allies");
+    w.click(w.at({-500, -100, 0}));
+    w.app->workbench().actions().run("play.compile");
+    REQUIRE(w.app->settle(180));
+    for (const std::string& line : w.app->workbench().play().log()) std::printf("%s\n", line.c_str());
+    INFO(w.app->workbench().play().verdict());
+    CHECK(w.app->workbench().play().good());
+    editor.settings.view_mode = "lightmap";
+    w.look({-500, -900, 200}, 60, 0);
+    keep("light");
+    w.app->workbench().actions().run("play.portals");
+    w.app->workbench().actions().run("play.visible");
+    keep("portals");
+    editor.settings.view_mode = "textured";
+    w.app->workbench().actions().run("play.portals");
+    editor.settings.high_contrast = true;
+    apply_theme(18, 1, {true, true, true});
+    w.app->workbench().actions().run("help.first_map");
+    w.run("file.release");
+    keep("guide");
+}
+
 TEST_CASE("The real game loads a room from the editor", "[.][realgame]") {
     const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
     if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");

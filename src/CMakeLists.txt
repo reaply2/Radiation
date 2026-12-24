@@ -11,17 +11,17 @@ target_link_libraries(spline_vfs PUBLIC spline_core
     PRIVATE nlohmann_json::nlohmann_json $<IF:$<TARGET_EXISTS:libdeflate::libdeflate_static>,libdeflate::libdeflate_static,libdeflate::libdeflate_shared>)
 
 add_library(spline_map STATIC
-    map/asset_check.cpp map/brush_geometry.cpp map/building.cpp map/bvh.cpp map/catalogue.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/io.cpp map/links.cpp
-    map/mesh.cpp map/parser.cpp map/scene.cpp map/shapes.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
+    map/asset_check.cpp map/brush_geometry.cpp map/bsp.cpp map/building.cpp map/bvh.cpp map/catalogue.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/io.cpp map/links.cpp
+    map/mesh.cpp map/parser.cpp map/prefab.cpp map/scene.cpp map/shapes.cpp map/terrain.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(spline_script STATIC script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/node_list.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp)
+add_library(spline_script STATIC script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/node_list.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
 target_link_libraries(spline_script PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_bots STATIC bots/bot_files.cpp bots/bot_script.cpp bots/goals.cpp bots/nav_generate.cpp bots/nav_world.cpp bots/routes.cpp bots/suggest.cpp bots/way.cpp)
 target_link_libraries(spline_bots PUBLIC spline_script PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(spline_build STATIC build/bot_install.cpp build/compile.cpp build/compile_log.cpp build/launch.cpp)
+add_library(spline_build STATIC build/blend.cpp build/bot_install.cpp build/compile.cpp build/compile_log.cpp build/launch.cpp build/package.cpp)
 target_link_libraries(spline_build PUBLIC spline_bots PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_mcp_lib STATIC
@@ -46,7 +46,7 @@ if(SPLINE_EDITOR)
     target_link_libraries(spline_render PUBLIC spline_map)
 
     add_library(spline_ui STATIC
-        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/bot_panel.cpp ui/bot_session.cpp ui/bot_tools.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/play.cpp ui/script_panel.cpp ui/script_session.cpp ui/settings.cpp ui/theme.cpp ui/tools.cpp
+        ui/actions.cpp ui/asset_browser.cpp ui/audio.cpp ui/bot_panel.cpp ui/bot_session.cpp ui/bot_tools.cpp ui/editing.cpp ui/editor.cpp ui/game_setup.cpp ui/inspector.cpp ui/outliner.cpp ui/play.cpp ui/prefabs.cpp ui/release_panel.cpp ui/script_panel.cpp ui/script_session.cpp ui/compiled_view.cpp ui/guide.cpp ui/settings.cpp ui/terrain_tool.cpp ui/theme.cpp ui/tools.cpp
         ui/viewport.cpp ui/workbench.cpp)
     target_include_directories(spline_ui SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${MINIAUDIO_INCLUDE_DIR})
     target_link_libraries(spline_ui PUBLIC spline_build spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})

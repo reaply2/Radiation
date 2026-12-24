@@ -1,0 +1,61 @@
+# What a user gets. On Windows a folder, a .zip and an installer, on Linux a
+# .tar.gz and a .deb:
+#   cmake --build --preset windows-release --target package_all
+if(NOT SPLINE_EDITOR)
+    return()
+endif()
+if(WIN32)
+    set(app_folder .)
+else()
+    include(GNUInstallDirs)
+    set(app_folder ${CMAKE_INSTALL_LIBDIR}/splineeditor)
+endif()
+install(TARGETS SplineEditor spline-mcp RUNTIME DESTINATION ${app_folder} COMPONENT app)
+install(DIRECTORY data DESTINATION ${app_folder} COMPONENT app)
+install(DIRECTORY docs/ DESTINATION ${app_folder}/docs COMPONENT app FILES_MATCHING PATTERN "editor.md" PATTERN "mcp.md")
+install(FILES LICENSE THIRD_PARTY.md README.md DESTINATION ${app_folder} COMPONENT app)
+# The map compiler, when tools/q3map2 was built.
+install(PROGRAMS ${PROJECT_SOURCE_DIR}/build/q3map2/q3map2${CMAKE_EXECUTABLE_SUFFIX} DESTINATION ${app_folder} COMPONENT app OPTIONAL)
+
+set(CPACK_PACKAGE_NAME SplineEditor)
+set(CPACK_PACKAGE_VENDOR SplineEditor)
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Map editor for Wolfenstein: Enemy Territory")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DIRECTORY ${PROJECT_BINARY_DIR}/packages)
+set(CPACK_COMPONENTS_ALL app)
+set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)
+set(CPACK_COMPONENTS_GROUPING ALL_COMPONENTS_IN_ONE)
+if(WIN32)
+    set(CPACK_GENERATOR ZIP)
+    # The C++ runtime of Microsoft beside the programs, as their licence allows.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT app)
+    set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
+    include(InstallRequiredSystemLibraries)
+    add_executable(spline_setup tools/setup/setup.cpp)
+    target_compile_options(spline_setup PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+    target_compile_features(spline_setup PRIVATE cxx_std_20)
+    target_compile_definitions(spline_setup PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    set_target_properties(spline_setup PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_link_options(spline_setup PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup)
+    # An own folder for each version, because nothing here deletes old files.
+    set(stage ${PROJECT_BINARY_DIR}/packages/SplineEditor-${PROJECT_VERSION})
+    add_custom_target(package_all
+        COMMAND ${CMAKE_COMMAND} --install ${PROJECT_BINARY_DIR} --config $<CONFIG> --component app --prefix ${stage}
+        COMMAND spline_setup --make ${stage} ${PROJECT_VERSION} ${stage}-setup.exe
+        COMMAND ${CMAKE_CPACK_COMMAND} -G ZIP -C $<CONFIG>
+        WORKING_DIRECTORY ${PROJECT_BINARY_DIR} VERBATIM)
+    add_dependencies(package_all SplineEditor spline-mcp spline_setup)
+else()
+    set(CPACK_GENERATOR TGZ DEB)
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "SplineEditor")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEB_COMPONENT_INSTALL OFF)
+    install(FILES cmake/linux/splineeditor.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT app)
+    file(MAKE_DIRECTORY ${PROJECT_BINARY_DIR}/links)
+    file(CREATE_LINK ../${app_folder}/SplineEditor ${PROJECT_BINARY_DIR}/links/splineeditor SYMBOLIC)
+    install(FILES ${PROJECT_BINARY_DIR}/links/splineeditor DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT app)
+    add_custom_target(package_all COMMAND ${CMAKE_CPACK_COMMAND} WORKING_DIRECTORY ${PROJECT_BINARY_DIR} VERBATIM)
+    add_dependencies(package_all SplineEditor spline-mcp)
+endif()
+include(CPack)

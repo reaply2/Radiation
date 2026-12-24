@@ -13,6 +13,8 @@
 
 namespace spline {
 
+class ShaderIndex;
+
 // The options of each stage as one would type them. An empty stage is left out.
 struct CompilePreset {
     std::string name, bsp = "-meta", vis, light;
@@ -28,6 +30,7 @@ std::string map_name(const std::filesystem::path& file);
 std::filesystem::path find_compiler(const GameProfile& profile, const std::filesystem::path& program_folder);
 
 struct CompileRequest {
+    bool smooth = false; // light goes smoothly from one part of the ground to the next. add_blends sets it.
     MapContent map; // a snapshot
     std::string name;
     GameProfile profile;
@@ -66,6 +69,11 @@ struct CompileResult {
 // to `output` in pieces, and to a log file in the work folder.
 Result<CompileResult> compile_map(const CompileRequest& request, Job& job, const std::function<void(std::string_view)>& output);
 std::vector<ProcessOptions> compile_commands(const CompileRequest& request); // the same, only to look at
+
+// For patches with two textures: changes the map of the request, and writes the
+// pictures and shaders that the compiler and the game need. Without `vfs` it
+// reads the game files itself. Call it before compile_map. Returns notes for people.
+std::vector<std::string> add_blends(CompileRequest& request, std::shared_ptr<const Vfs> vfs = nullptr, const ShaderIndex* shaders = nullptr);
 
 // Is this place in the open part of a compiled map? Input is hostile. A damaged
 // file gives false.

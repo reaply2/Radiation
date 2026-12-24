@@ -169,4 +169,39 @@ std::string encode_png(const Image& image) {
     return out;
 }
 
+
+std::string encode_tga(const Image& image) {
+    std::string out(18, '\0');
+    out[2] = 2; // colours, not packed
+    out[12] = static_cast<char>(image.width & 255), out[13] = static_cast<char>(image.width >> 8);
+    out[14] = static_cast<char>(image.height & 255), out[15] = static_cast<char>(image.height >> 8);
+    out[16] = 24;
+    // From the bottom up, because the original game ignores the flag for the other order (LoadTGA in tr_image.c).
+    const auto row = static_cast<std::size_t>(image.width) * 4;
+    for (int y = image.height - 1; y >= 0; --y) {
+        const std::uint8_t* p = image.rgba.data() + static_cast<std::size_t>(y) * row;
+        for (int x = 0; x < image.width; ++x, p += 4) out += {static_cast<char>(p[2]), static_cast<char>(p[1]), static_cast<char>(p[0])};
+    }
+    return out;
+}
+
+Image stretch(const Image& image, int width, int height) {
+    Image out;
+    out.width = width, out.height = height;
+    out.rgba.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+    for (int y = 0; y < height; ++y) {
+        const int y0 = y * image.height / height, y1 = std::max(y0 + 1, (y + 1) * image.height / height);
+        for (int x = 0; x < width; ++x) {
+            const int x0 = x * image.width / width, x1 = std::max(x0 + 1, (x + 1) * image.width / width);
+            for (std::size_t c = 0; c < 4; ++c) {
+                int sum = 0;
+                for (int sy = y0; sy < y1; ++sy)
+                    for (int sx = x0; sx < x1; ++sx) sum += image.rgba[(static_cast<std::size_t>(sy) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(sx)) * 4 + c];
+                out.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4 + c] = static_cast<std::uint8_t>(sum / ((y1 - y0) * (x1 - x0)));
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace spline

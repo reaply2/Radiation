@@ -1,5 +1,7 @@
 #include "build/compile.h"
 
+#include "build/blend.h"
+
 #include "core/file_io.h"
 #include "core/log.h"
 #include "core/platform.h"
@@ -125,8 +127,8 @@ std::vector<ProcessOptions> compile_commands(const CompileRequest& r) {
         out.push_back(std::move(command));
     };
     stage("", r.preset.bsp.empty() ? "-meta" : r.preset.bsp);
-    if (!r.preset.vis.empty()) stage("-vis", r.preset.vis);
-    if (!r.preset.light.empty()) stage("-light", r.preset.light);
+    if (!r.preset.vis.empty()) stage("-vis", "-saveprt " + r.preset.vis); // keeps the portals for the view
+    if (!r.preset.light.empty()) stage("-light", (r.smooth ? "-shade " : "") + r.preset.light);
     return out;
 }
 
@@ -173,6 +175,9 @@ CompileState describe(const CompileRequest& r) {
             if (base.empty() || mod.empty()) continue;
             for (fs::directory_iterator at(base / mod / "scripts", ec), end; !ec && at != end; at.increment(ec)) {
                 std::error_code own;
+                const std::string own_name = path_to_utf8(at->path().filename());
+                // The editor writes these itself, and what they say follows from the map.
+                if (own_name.starts_with("spline_") || own_name.starts_with("q3map2_") || own_name.starts_with("levelshots_")) continue;
                 if (iequals(path_to_utf8(at->path().extension()), ".shader")) put(options, path_to_utf8(at->path()) + std::to_string(at->file_size(own)) + std::to_string(at->last_write_time(own).time_since_epoch().count()));
             }
         }
@@ -231,6 +236,47 @@ bool open_place(std::string_view bsp, Vec3 place) {
     }
     const std::size_t leaf = static_cast<std::size_t>(-(static_cast<std::int64_t>(at) + 1));
     return leaf < leafs.count && number(leafs.from + leaf * leafs.record) >= 0;
+}
+
+std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs> vfs, const ShaderIndex* shaders) {
+    const bool any = std::any_of(r.map.entities.begin(), r.map.entities.end(), [](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), [](const PrimitivePtr& p) { return p->patch() && blend_of(*p->patch()); }); });
+    std::optional<ShaderIndex> own;
+    if (any && (!vfs || !shaders)) {
+        if (auto mounted = Vfs::mount(r.profile)) {
+            vfs = *mounted;
+            own = ShaderIndex::build(*vfs, r.profile.kind);
+            shaders = &*own;
+        }
+    }
+    BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
+    const fs::path game = r.work_folder / "etmain", script = game / "scripts" / ("spline_" + r.name + ".shader");
+    // The compiler reads only the shader files that some shaderlist.txt names, or
+    // all when there is none (LoadShaderInfo in shaders.cpp). Ours adds to the
+    // others, and names all files, so that nothing is lost where ours is the only one.
+    const fs::path list = game / "scripts" / "shaderlist.txt";
+    std::error_code ec;
+    if (files.shader.empty()) {
+        fs::remove(script, ec);
+        fs::remove(list, ec);
+        return std::move(files.notes);
+    }
+    fs::create_directories(game / "scripts", ec);
+    fs::create_directories(game / "spline", ec);
+    std::string names = "spline_" + r.name + "\n";
+    if (vfs) {
+        for (const std::string_view name : vfs->list("scripts/", ".shader")) {
+            const std::string file(name.substr(name.rfind('/') + 1));
+            if (file.find_first_of(" \t") == std::string::npos) names += file.substr(0, file.size() - 7) + "\n";
+        }
+    }
+    r.smooth = true;
+    Status s = save_file(script, files.shader, {.backups = 0});
+    if (s) s = save_file(list, names, {.backups = 0});
+    for (const auto& [name, data] : files.pictures) {
+        if (s) s = save_file(game / name, data, {.backups = 0});
+    }
+    if (!s) files.notes.push_back(s.error().text());
+    return std::move(files.notes);
 }
 
 Result<CompileResult> compile_map(const CompileRequest& r, Job& job, const std::function<void(std::string_view)>& output) {

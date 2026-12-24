@@ -40,6 +40,7 @@ Result<json> compile(Workspace& ws, const json& args) {
         std::string log;
         std::vector<std::string> warnings;
         if (play) warnings = make_playable(r.map, {0, 0, 64}, 0);
+        for (std::string& note : add_blends(r)) warnings.push_back(std::move(note));
         const auto result = compile_map(r, job, [&](std::string_view text) { log += text; });
         if (!result) return result.error();
         json items = json::array(), line = json::array();

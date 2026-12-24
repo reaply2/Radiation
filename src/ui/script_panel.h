@@ -3,6 +3,7 @@
 // script as text, and a test run without the game.
 #include "script/node_list.h"
 #include "ui/editor.h"
+#include "ui/play.h"
 
 #include <imgui.h>
 
@@ -24,6 +25,7 @@ public:
     bool focused() const { return focused_; }
     bool picking() const { return pick_.has_value(); }
     std::function<void()> on_open, on_pick; // bring this window, or the map, to the front
+    const Play* play = nullptr; // to show what the script does in the running game
 
     // From a right click in the map. Gives the thing a script name when it has none.
     void add_script(ObjectId object);
@@ -75,6 +77,7 @@ private:
     void draw_bottom();
     void draw_text();
     void draw_test();
+    void draw_live();
     void draw_problems();
     void draw_search();
     void draw_canvas_menu();

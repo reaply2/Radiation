@@ -1,0 +1,295 @@
+// What is needed to finish a map: ground, prefabs, the compiled map, the
+// running script, and the release.
+#include "build/blend.h"
+#include "build/compile.h"
+#include "build/package.h"
+#include "map/bsp.h"
+#include "map/io.h"
+#include "map/prefab.h"
+#include "map/scene.h"
+#include "map/terrain.h"
+#include "script/trace.h"
+#include "temp_dir.h"
+#include "vfs/pk3.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstring>
+#include <random>
+
+using namespace spline;
+namespace fs = std::filesystem;
+extern fs::path test_program; // main.cpp
+
+namespace {
+
+struct Ground {
+    MapDocument document;
+    std::vector<ObjectId> patches;
+    explicit Ground(const TerrainSpec& spec) {
+        MapEdit edit(document, "Add ground");
+        const auto made = add_terrain(document, edit, spec);
+        REQUIRE(made);
+        edit.commit();
+        const auto at = document.locate(made->front());
+        for (const PrimitivePtr& p : document.content().entities[at.entity].primitives) {
+            if (p->patch()) patches.push_back(p->id);
+        }
+    }
+    const Patch& patch(std::size_t i) const {
+        const auto at = document.locate(patches[i]);
+        return *document.content().entities[at.entity].primitives[at.primitive]->patch();
+    }
+};
+
+} // namespace
+
+TEST_CASE("Ground is made of small patches that stay joined", "[terrain]") {
+    Ground g({0, 0, 1024, 1024, 0, 64, "test/grass"});
+    REQUIRE(g.patches.size() == 4);
+    CHECK(g.patch(0).width == 9);
+    std::map<ObjectId, Patch> work;
+    for (std::size_t i = 0; i < 4; ++i) work[g.patches[i]] = g.patch(i);
+    sculpt(work, {SculptMode::raise, {512, 512, 0}, 300, 100});
+    sculpt(work, {SculptMode::smooth, {512, 480, 0}, 200, 0.5});
+    sculpt(work, {SculptMode::lower, {100, 100, 0}, 200, 5000, -200});
+    std::map<std::pair<double, double>, double> heights;
+    double top = 0, low = 0;
+    for (const auto& [id, p] : work) {
+        for (const PatchPoint& point : p.points) {
+            const auto [it, fresh] = heights.emplace(std::pair(point.position.x, point.position.y), point.position.z);
+            CHECK(it->second == Catch::Approx(point.position.z).margin(1e-9));
+            top = std::max(top, point.position.z), low = std::min(low, point.position.z);
+        }
+    }
+    CHECK(top > 50);
+    CHECK(low == -200);
+    CHECK(heights.size() == 17 * 17);
+}
+
+TEST_CASE("Paint on the ground is kept in the file and becomes shaders for the compiler", "[terrain][build]") {
+    Ground g({0, 0, 512, 512, 0, 64, "test/grass"});
+    Patch p = g.patch(0);
+    CHECK_FALSE(blend_of(p));
+    CHECK(paint_blend(p, {0, 0, 0}, 100, "test/rock", true));
+    CHECK_FALSE(paint_blend(p, {0, 0, 0}, 100, "test/sand", true));
+    const auto blend = blend_of(p);
+    REQUIRE(blend);
+    CHECK(std::count(blend->on.begin(), blend->on.end(), 1) == 4);
+    MapContent map = g.document.content();
+    for (Entity& e : map.entities) {
+        for (PrimitivePtr& q : e.primitives) {
+            if (!q->patch()) continue;
+            auto fresh = std::make_shared<Primitive>(*q);
+            fresh->data = p, fresh->raw = {};
+            q = fresh;
+        }
+    }
+    const auto again = parse_map(write_map(map));
+    REQUIRE(again);
+    MapContent read = again->map;
+    const BlendFiles files = prepare_blends(read, [](const std::string& t) { return BlendSource{"textures/" + t + ".tga", {"grasssteps"}}; });
+    REQUIRE(files.pictures.size() == 1);
+    CHECK(files.notes.empty());
+    CHECK(files.shader.find("q3map_indexed") != std::string::npos);
+    CHECK(files.shader.find("_0to1") != std::string::npos);
+    CHECK(files.shader.find("surfaceparm grasssteps") != std::string::npos);
+    const Entity& own = read.entities.back();
+    CHECK(own.primitives.size() == 1);
+    REQUIRE(own.find("_indexmap"));
+    CHECK(files.pictures.contains(*own.find("_indexmap")));
+    CHECK(own.primitives[0]->patch()->comments.empty());
+    // Erasing all of it leaves nothing behind.
+    CHECK(paint_blend(p, {0, 0, 0}, 5000, "", false));
+    CHECK(p.comments.empty());
+}
+
+TEST_CASE("The compiled ground can be read with its light, portals and visibility", "[terrain][build][q3map2]") {
+    fs::path compiler = test_program.parent_path().parent_path().parent_path() / "q3map2" / "q3map2.exe";
+    if (!fs::exists(compiler)) SKIP("There is no q3map2. tools/q3map2 builds one.");
+    TempDir dir;
+    std::string picture("\0\0\2\0\0\0\0\0\0\0\0\0\x10\0\x10\0\x18\x00", 18);
+    picture += std::string(768, '\x70');
+    for (const char* name : {"grass", "rock", "sky"}) dir.write("game/etmain/textures/test/" + std::string(name) + ".tga", picture);
+    dir.write("game/etmain/scripts/test.shader", "textures/test/sky\n{\n surfaceparm sky\n surfaceparm noimpact\n surfaceparm nolightmap\n q3map_skylight 200 3\n}\n");
+    dir.write("game/etmain/scripts/shaderlist.txt", "test\n");
+    Ground g({0, 0, 1024, 1024, 0, 64, "test/grass", 256, true, "test/sky", 512});
+    CompileRequest r;
+    r.map = g.document.content();
+    for (Entity& e : r.map.entities) {
+        for (PrimitivePtr& q : e.primitives) {
+            if (!q->patch()) continue;
+            auto fresh = std::make_shared<Primitive>(*q);
+            paint_blend(std::get<Patch>(fresh->data), {512, 512, 0}, 300, "test/rock", true);
+            fresh->raw = {};
+            q = fresh;
+        }
+    }
+    Entity spawn;
+    spawn.id = r.map.next_id++;
+    for (const auto& [k, v] : {std::pair("classname", "team_CTF_bluespawn"), std::pair("origin", "512 512 64"), std::pair("spawnflags", "2")}) spawn.keys.push_back({k, v, {}, {}, {}});
+    r.map.entities.push_back(spawn);
+    r.name = "ground";
+    r.compiler = compiler;
+    r.profile.base_path = dir / "game";
+    r.work_folder = dir / "work";
+    r.preset = standard_presets()[0];
+    CHECK(add_blends(r).empty());
+    std::string printed;
+    JobSystem jobs(2);
+    std::optional<Result<CompileResult>> out;
+    jobs.submit("compile", [&](Job& own) { out = compile_map(r, own, [&](std::string_view text) { printed += text; }); })->wait();
+    INFO(printed);
+    REQUIRE(*out);
+    CHECK_FALSE((*out)->leaked);
+    CHECK(printed.find("Couldn't find image for shader textures/spline") == std::string::npos);
+    const auto data = read_file((*out)->bsp, 1 << 28);
+    REQUIRE(data);
+    CHECK(data->find("_0to1") != std::string::npos);
+    const auto bsp = parse_bsp(*data);
+    REQUIRE(bsp);
+    CHECK(bsp->indices.size() > 1000);
+    CHECK(bsp->light_count > 0);
+    CHECK(bsp->cluster_at({512, 512, 100}) >= 0);
+    CHECK(bsp->cluster_at({5000, 0, 0}) == -1);
+    if (bsp->clusters > 0) {
+        const int here = bsp->cluster_at({512, 512, 100});
+        CHECK(bsp->sees(here, here));
+        CHECK(bsp->visible_indices(here).size() <= bsp->indices.size());
+        const auto text = read_file(fs::path((*out)->bsp).replace_extension(".prt"), 1 << 24);
+        REQUIRE(text);
+        CHECK(parse_portals(*text));
+    }
+    // Damaged ones never crash.
+    std::mt19937 random(7);
+    for (int i = 0; i < 300; ++i) {
+        std::string bad = *data;
+        for (int k = 0; k < 4; ++k) {
+            const std::uint32_t v = random() % 3 ? random() : random() % 4096;
+            std::memcpy(bad.data() + (k == 0 ? random() % 140 : random() % (bad.size() - 4)), &v, 4);
+        }
+        if (random() % 4 == 0) bad.resize(random() % bad.size());
+        if (const auto read = parse_bsp(bad)) {
+            static_cast<void>(read->cluster_at({1, 2, 3}));
+            for (const int c : {-1, 0, 1, 100000}) static_cast<void>(read->visible_indices(c));
+        }
+    }
+}
+
+TEST_CASE("A damaged portal file never crashes", "[build]") {
+    const std::string good = "PRT1\n2\n1\n0\n4 0 1 0 (0 0 0 ) (64 0 0 ) (64 64 0 ) (0 64 0 ) \n";
+    const auto read = parse_portals(good);
+    REQUIRE(read);
+    REQUIRE(read->size() == 1);
+    CHECK(read->front().points[2] == Vec3{64, 64, 0});
+    std::mt19937 random(8);
+    for (int i = 0; i < 2000; ++i) {
+        std::string bad = good;
+        for (int k = 0; k < 3; ++k) bad[random() % bad.size()] = "0987654321-.() \nPe"[random() % 18];
+        static_cast<void>(parse_portals(bad));
+    }
+}
+
+TEST_CASE("A prefab is placed, changed and updated", "[prefab]") {
+    MapDocument document;
+    MapEdit first(document, "first");
+    const auto made = first.add_entity("light");
+    REQUIRE(made);
+    REQUIRE(first.set_key(*made, "origin", "100 0 0"));
+    REQUIRE(first.set_key(*made, "light", "300"));
+    first.commit();
+    const std::vector<ObjectId> ids{*made};
+    Transform at;
+    at.origin = {100, 0, 0};
+    const auto part = make_prefab(document.content(), ids, at);
+    REQUIRE(part);
+    const auto file = parse_prefab("lamp", write_map(*part));
+    REQUIRE(file);
+    MapEdit second(document, "second");
+    Transform to;
+    to.origin = {500, 0, 0};
+    REQUIRE(place_prefab(second, *file, to));
+    second.commit();
+    REQUIRE(find_prefabs(document.content()).size() == 1);
+    CHECK(*document.content().entities.back().find("origin") == "500 0 0");
+    std::string text = write_map(*part);
+    text.replace(text.find("300"), 3, "700");
+    const auto newer = parse_prefab("lamp", text);
+    REQUIRE(newer);
+    MapEdit third(document, "third");
+    const auto count = update_prefabs(third, *newer);
+    REQUIRE(count);
+    CHECK(*count == 1);
+    third.commit();
+    CHECK(*document.content().entities.back().find("light") == "700");
+    CHECK(*document.content().entities.back().find("origin") == "500 0 0");
+    const auto read = parse_map(write_map(document.content()));
+    REQUIRE(read);
+    CHECK(find_prefabs(read->map).size() == 1);
+}
+
+TEST_CASE("The log of the game leads back to the script", "[script][trace]") {
+    const Script script = parse_script("game_manager\n{\n\tspawn\n\t{\n\t\tglobalaccum 1 set 0\n\t\twait 500\n\t\twm_announce \"Hello there!\"\n\t}\n\ttrigger go\n\t{\n\t\twait 500\n\t\twm_announce \"Gone\"\n\t}\n}\n").script;
+    ScriptTrace trace(script);
+    auto steps = trace.add("   100 ^71000 : (^5game_manager^7) ^9GScript Event: ^5spawn \n   100 ^71000 : (^5game_manager^7) ^9GScript Action: ^dglobalaccum 1 set 0\nnoise\n   1");
+    REQUIRE(steps.size() == 2);
+    CHECK(steps[0].place == ScriptPlace{0, 0, -1});
+    CHECK(steps[1].place == ScriptPlace{0, 0, 0});
+    CHECK(steps[1].time == 1000);
+    steps = trace.add("00 ^72000 : (^5game_manager^7) ^9GScript Event: ^5trigger go\n 9 ^72000 : (^5game_manager^7) ^9GScript Action: ^dwait 500\n 9 ^72000 : (^5game_manager^7) ^9GScript Action: ^dwm_announce \"Hello there!\"\n 9 ^72000 : (^5door^7) ^3GScript Event Not Handled: death \n");
+    REQUIRE(steps.size() == 4);
+    CHECK(steps[0].place == ScriptPlace{0, 1, -1});
+    CHECK(steps[1].place == ScriptPlace{0, 1, 0});
+    CHECK(steps[2].place == ScriptPlace{0, 0, 2}); // the first event goes on
+    CHECK_FALSE(steps[3].handled);
+    CHECK_FALSE(steps[3].place);
+}
+
+TEST_CASE("A release holds what the map needs, and tells what is missing", "[package]") {
+    TempDir dir;
+    ArenaInfo info = new_arena("beach");
+    CHECK(info.get("map") == "beach");
+    const auto again = parse_arena(write_arena(info));
+    REQUIRE(again);
+    CHECK(*again == info);
+    dir.write("beach.map", "{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"target_speaker\"\n\"noise\" \"sound/beach/wave.wav\"\n}\n{\n\"classname\" \"target_speaker\"\n\"noise\" \"sound/beach/gone.wav\"\n}\n");
+    dir.write("home/etmain/scripts/beach.arena", write_arena(info));
+    dir.write("beach.script", "game_manager\n{\n}\n");
+    // Only the entities, which are the first part.
+    const std::string entities = "{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"target_speaker\"\n\"noise\" \"sound/beach/wave.wav\"\n}\n{\n\"classname\" \"target_speaker\"\n\"noise\" \"sound/beach/gone.wav\"\n}\n";
+    std::string ground = "textures/spline/ab_0to1"; // painted ground, whose shader the editor wrote
+    ground.resize(72);
+    std::string bsp = std::string("IBSP\x2f\0\0\0", 8) + std::string(136, '\0') + ground + entities;
+    bsp[8] = static_cast<char>(144 + 72), bsp[12] = static_cast<char>(entities.size()), bsp[16] = static_cast<char>(144), bsp[20] = 72;
+    dir.write("home/etmain/scripts/spline_beach.shader", "textures/spline/ab_0to1\n{\n{\nmap textures/beach/sand.tga\n}\n{\nmap textures/beach/rock.tga\nblendFunc blend\nalphaGen vertex\n}\n}\n");
+    dir.write("home/etmain/textures/beach/sand.tga", "x");
+    dir.write("home/etmain/maps/beach.bsp", bsp);
+    dir.write("home/etmain/maps/beach.script", "game_manager\n{\n}\n");
+    dir.write("home/etmain/sound/beach/wave.wav", "RIFF");
+    dir.write("game/etmain/pak0.pk3", "");
+    PackageRequest r;
+    r.name = "beach";
+    r.source_map = dir / "beach.map";
+    r.home = dir / "home";
+    r.profile.base_path = dir / "game";
+    r.profile.home_path = dir / "home";
+    r.to = dir / "release/beach.pk3";
+    const auto made = make_package(r);
+    REQUIRE(made);
+    const auto pk3 = Pk3::open(r.to);
+    REQUIRE(pk3);
+    const auto has = [&](const char* name) { return std::any_of((*pk3)->entries().begin(), (*pk3)->entries().end(), [&](const Pk3Entry& e) { return e.name == name; }); };
+    CHECK(has("maps/beach.bsp"));
+    CHECK(has("maps/beach.script"));
+    CHECK(has("scripts/beach.arena"));
+    CHECK(has("scripts/spline_beach.shader"));
+    CHECK(has("textures/beach/sand.tga"));
+    std::string missing;
+    for (const std::string& m : made->missing) missing += m + "\n";
+    INFO(missing);
+    CHECK(missing.find("sound/beach/gone") != std::string::npos);
+    CHECK(missing.find("textures/beach/rock") != std::string::npos);
+    CHECK(missing.find("sound/beach/wave") == std::string::npos);
+}

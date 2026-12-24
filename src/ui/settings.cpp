@@ -29,10 +29,10 @@ SettingsFiles write_settings(const Settings& s) {
     json presets = json::array();
     for (const CompilePreset& p : s.presets) presets.push_back({{"name", p.name}, {"bsp", p.bsp}, {"vis", p.vis}, {"light", p.light}});
     const LaunchOptions& l = s.play;
-    const json play{{"screen", static_cast<int>(l.screen)}, {"width", l.width}, {"height", l.height}, {"team", l.team}, {"class", l.player_class}, {"bots", l.bots}, {"arguments", l.arguments}};
+    const json play{{"screen", static_cast<int>(l.screen)}, {"width", l.width}, {"height", l.height}, {"team", l.team}, {"class", l.player_class}, {"bots", l.bots}, {"watch_script", l.watch_script}, {"arguments", l.arguments}};
     const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
-                   {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"brightness", s.brightness},
+                   {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
                    {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"texture", s.texture}, {"floor_texture", s.floor_texture},
                    {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}, {"allow_tools", s.allow_tools}, {"tools_launch", s.tools_launch}};
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
@@ -79,6 +79,9 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("mouse_speed", s.mouse_speed);
     get("brightness", s.brightness);
     get("text_size", s.text_size);
+    get("high_contrast", s.high_contrast);
+    get("safe_colors", s.safe_colors);
+    get("calm", s.calm);
     get("look_inside", s.look_inside);
     get("show_bots", s.show_bots);
     get("texture_lock", s.texture_lock);
@@ -107,6 +110,7 @@ Result<Settings> load_settings(const fs::path& folder) {
         l.team = std::clamp(play.value("team", l.team), 0, 2);
         l.player_class = std::clamp(play.value("class", l.player_class), 0, 4);
         l.bots = std::clamp(play.value("bots", l.bots), 0, 63);
+        l.watch_script = play.value("watch_script", l.watch_script);
         l.arguments = play.value("arguments", l.arguments);
     } catch (const json::exception&) {
     }

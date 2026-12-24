@@ -1,6 +1,6 @@
 include(Catch)
 add_executable(spline_tests main.cpp
-    test_assets.cpp test_bots.cpp test_build.cpp test_building.cpp test_core.cpp test_file_io.cpp test_fuzz_smoke.cpp test_game_files.cpp test_map.cpp test_map_edit.cpp test_mcp.cpp test_scene.cpp test_script.cpp test_shapes.cpp test_vfs.cpp)
+    test_assets.cpp test_bots.cpp test_build.cpp test_building.cpp test_core.cpp test_file_io.cpp test_fuzz_smoke.cpp test_game_files.cpp test_map.cpp test_map_edit.cpp test_mcp.cpp test_release.cpp test_scene.cpp test_script.cpp test_shapes.cpp test_vfs.cpp)
 target_include_directories(spline_tests PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(spline_tests PRIVATE spline_mcp_lib Catch2::Catch2)
 target_compile_definitions(spline_tests PRIVATE SPLINE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data" SPLINE_DATA="${PROJECT_SOURCE_DIR}/data")

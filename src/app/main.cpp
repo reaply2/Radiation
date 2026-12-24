@@ -37,7 +37,7 @@ constexpr const char* usage =
     "  --version\n"
     "Without a visible window:\n"
     "  --screenshot <file>   save a picture of the window as PNG and stop\n"
-    "    --view <mode>       textured, lit, wireframe, flat or overdraw\n"
+    "    --view <mode>       textured, lit, lightmap, wireframe, flat or overdraw\n"
     "    --four              four views\n"
     "    --camera <x,y,z,yaw,pitch>\n"
     "    --assets <kind> <search>  textures, shaders, models or sounds\n"

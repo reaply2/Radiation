@@ -20,6 +20,7 @@ struct LaunchOptions {
     int team = 0;         // 0 lets the player choose, 1 Axis, 2 Allies
     int player_class = 0; // 0 soldier, 1 medic, 2 engineer, 3 field ops, 4 covert ops
     int bots = 0;
+    bool watch_script = false; // the game prints what its script does, for the editor to show
     std::string arguments; // more, as one would type them
     friend bool operator==(const LaunchOptions&, const LaunchOptions&) = default;
 };

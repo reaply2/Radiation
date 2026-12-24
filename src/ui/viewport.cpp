@@ -13,6 +13,7 @@ namespace {
 
 constexpr std::pair<DrawMode, std::pair<const char*, const char*>> modes[] = {{DrawMode::textured, {"textured", "Textured"}},
                                                                               {DrawMode::lit, {"lit", "Lit preview"}},
+                                                                              {DrawMode::lightmap, {"lightmap", "Compiled light"}},
                                                                               {DrawMode::wireframe, {"wireframe", "Wireframe"}},
                                                                               {DrawMode::flat, {"flat", "Flat colours"}},
                                                                               {DrawMode::overdraw, {"overdraw", "Overdraw"}}};
@@ -54,7 +55,7 @@ DrawMode draw_mode_from(std::string_view id) {
     return DrawMode::textured;
 }
 
-Viewports::Viewports(Editor& editor, MapRenderer& renderer, Materials& materials) : editor_(editor), renderer_(renderer), materials_(materials), tools_(editor) {
+Viewports::Viewports(Editor& editor, MapRenderer& renderer, Materials& materials) : compiled(editor, renderer), editor_(editor), renderer_(renderer), materials_(materials), tools_(editor) {
     panes_[0].perspective = true;
     panes_[1].flat.kind = ViewKind::top;
     panes_[2].flat.kind = ViewKind::front;
@@ -71,10 +72,21 @@ DrawOptions Viewports::options(double seconds) const {
     o.tool_surfaces = s.tool_surfaces;
     o.look_inside = s.look_inside;
     o.entities = s.entities;
-    o.overlay = s.show_bots || tools_.tool() == Tool::bots;
+    o.overlay = s.show_bots || tools_.tool() == Tool::bots || compiled.portals;
     o.brightness = s.brightness;
-    o.seconds = s.animate ? seconds : 0;
+    o.seconds = s.animate && !s.calm ? seconds : 0;
     return o;
+}
+
+Image Viewports::picture(const View& view, DrawOptions o) {
+    ViewTarget target;
+    target.resize(view.width, view.height);
+    o.grid = o.edges = o.overlay = o.tool_surfaces = false;
+    o.look_inside = true;
+    renderer_.select({});
+    renderer_.draw(editor_.scene(), view, o, materials_, target);
+    drawn_selection_ = UINT64_MAX; // comes back with the next picture
+    return target.read();
 }
 
 void Viewports::frame_all() {
@@ -253,15 +265,24 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
         drawn_selection_ = editor_.selection_version;
     }
     DrawOptions o = options(seconds);
+    if (pane.perspective && (o.mode == DrawMode::lightmap || compiled.portals)) compiled.look_from(view.eye);
     if (o.overlay) {
         bool changed = false;
+        const bool bots = editor_.settings.show_bots || tools_.tool() == Tool::bots;
         const auto& lines = tools_.bots.lines(changed);
-        if (changed) renderer_.set_overlay(lines), ++overlay_version_;
+        const std::uint64_t portals = (compiled.portals ? compiled.version * 2 : 0) + (bots ? 1 : 0);
+        if (changed || portals != lines_compiled_) {
+            lines_compiled_ = portals;
+            lines_.clear();
+            if (bots) lines_ = lines;
+            compiled.add_portals(lines_);
+            renderer_.set_overlay(lines_), ++overlay_version_;
+        }
     }
     if (!pane.perspective) o.mode = DrawMode::wireframe; // solid surfaces would hide the map
-    std::array<double, 22> now{view.eye.x, view.eye.y, view.eye.z, view.forward.x, view.forward.y, view.forward.z, view.center.x, view.center.y, view.center.z, view.scale,
+    std::array<double, 23> now{view.eye.x, view.eye.y, view.eye.z, view.forward.x, view.forward.y, view.forward.z, view.center.x, view.center.y, view.center.z, view.scale,
                                static_cast<double>(o.mode), static_cast<double>(o.edges), static_cast<double>(o.grid), o.grid_size, static_cast<double>(o.tool_surfaces), static_cast<double>(o.entities) + (o.look_inside ? 2 : 0), o.seconds,
-                               o.brightness, static_cast<double>(scene_version_), static_cast<double>(materials_version_), static_cast<double>(editor_.selection_version), o.overlay ? static_cast<double>(overlay_version_) : -1};
+                               o.brightness, static_cast<double>(scene_version_), static_cast<double>(materials_version_), static_cast<double>(editor_.selection_version), o.overlay ? static_cast<double>(overlay_version_) : -1, o.mode == DrawMode::lightmap ? static_cast<double>(compiled.version) : 0};
     if (resized || pane.drawn.size() != now.size() || !std::equal(now.begin(), now.end(), pane.drawn.begin())) {
         renderer_.draw(editor_.scene(), view, o, materials_, pane.target);
         pane.drawn.assign(now.begin(), now.end());
@@ -277,7 +298,7 @@ void Viewports::draw_pane(Pane& pane, float width, float height, double seconds,
     }
     if (!flying_) tools_.draw(input, list);
     list->PopClipRect();
-    list->AddText({corner.x + unit * 0.5f, corner.y + unit * 0.4f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), pane.perspective ? to_string(o.mode) : view_name(kind));
+    list->AddText({corner.x + unit * 0.5f, corner.y + unit * 0.4f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), pane.perspective ? (o.mode == DrawMode::lightmap || compiled.portals ? to_string(o.mode) + std::string(". ") + compiled.text() : std::string(to_string(o.mode))).c_str() : view_name(kind));
 }
 
 void Viewports::draw(double seconds, float seconds_passed) {

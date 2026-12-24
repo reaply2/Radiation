@@ -2,12 +2,14 @@
 // Compiles the open map and starts the game in it. All of it runs in jobs.
 #include "build/compile.h"
 #include "build/launch.h"
+#include "script/trace.h"
 #include "ui/editor.h"
 
 #include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace spline {
@@ -47,6 +49,17 @@ public:
     std::uint32_t game_id() const { return game_ ? game_->id() : 0; }
     void stop_game();
 
+    // What the script does in the running game, when LaunchOptions::watch_script was on.
+    struct Live {
+        std::unordered_map<NodeId, std::chrono::steady_clock::time_point> nodes; // when each ran last
+        std::vector<TraceStep> steps; // newest last
+        std::vector<NodeId> step_nodes;
+        std::uint64_t dropped = 0; // from the front of the list
+        bool on = false;
+    };
+    const Live& live() const { return live_; }
+    static constexpr std::chrono::milliseconds glow{2000}; // how long a node stays lit
+
     // Notices the end of the game. Call it once per frame.
     void update();
     double seconds_to_update() const; // negative when nothing waits
@@ -54,6 +67,9 @@ public:
     std::vector<CompilePreset> presets() const; // the standard ones and the user's
     CompilePreset preset() const;               // the chosen one
     std::filesystem::path compiler() const;
+    // The newest .bsp of the open map, or empty. The name alone, as it need not exist.
+    std::filesystem::path compiled_file() const;
+    std::uint64_t runs = 0; // finished ones
     std::filesystem::path output() const; // the home folder of the game
     std::filesystem::path own_folder() const; // for files of the editor
     std::vector<std::string> commands() const; // of the chosen preset, for people
@@ -68,6 +84,7 @@ private:
     CompileRequest request() const;
     void take_text();
     void read_game_log();
+    void read_steps();
 
     Editor& editor_;
     const std::filesystem::path program_folder_;
@@ -82,6 +99,11 @@ private:
     std::unique_ptr<Process> game_;
     std::chrono::steady_clock::time_point game_start_{}, look_at_{};
     std::filesystem::path game_log_;
+    Live live_;
+    std::shared_ptr<ScriptTrace> trace_;
+    CompiledGraph traced_;
+    std::uint64_t log_read_ = 0;
+    JobPtr log_job_;
 };
 
 } // namespace spline

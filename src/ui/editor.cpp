@@ -172,6 +172,7 @@ void Editor::mount() {
             for (const SceneObject& object : scene_.objects()) {
                 if (!object.model.empty()) load_model(object.model);
             }
+            find_prefab_files();
             if (on_assets) on_assets();
             script.check_soon();
             bots.map_changed(); // water and ladders come from the shaders
@@ -322,6 +323,7 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
                 return;
             }
             use_document(std::move(ready->document), std::move(ready->scene), path, ready->stamp);
+            look_for_old_prefabs();
             script.use(std::move(ready->script));
             script.watch(path);
             bots.use(std::move(ready->bots));
@@ -645,6 +647,7 @@ void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) 
     for (int i = 0; i < 3; ++i) place[i] = std::round(place[i] / step_size) * step_size;
     char origin[96];
     std::snprintf(origin, sizeof origin, "%.10g %.10g %.10g", place.x + 0.0, place.y + 0.0, place.z + 0.0);
+    if (asset.kind == AssetKind::prefab) return place_prefab(asset.name, place);
     ObjectId made = 0;
     // SP_misc_model in g_misc.c, SP_target_speaker in g_target.c
     const bool model = asset.kind == AssetKind::model;

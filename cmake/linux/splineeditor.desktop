@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SplineEditor
+Comment=Map editor for Wolfenstein: Enemy Territory
+Exec=splineeditor %f
+Terminal=false
+Categories=Development;Graphics;3DGraphics;

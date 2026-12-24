@@ -230,6 +230,16 @@ Result<std::string> read_file(const fs::path& path, std::uint64_t max_size) {
     return out;
 }
 
+Result<std::string> read_file_from(const fs::path& path, std::uint64_t from, std::uint64_t max_size) {
+    auto file = RandomAccessFile::open(path);
+    if (!file) return file.error();
+    const std::uint64_t size = (*file)->size();
+    if (size <= from) return std::string();
+    std::string out(static_cast<std::size_t>(std::min(size - from, max_size)), '\0');
+    if (auto s = (*file)->read(from, {reinterpret_cast<unsigned char*>(out.data()), out.size()}); !s) return s.error();
+    return out;
+}
+
 FileStamp stamp_of(std::string_view contents) { return {true, contents.size(), hash64(contents)}; }
 
 Result<FileStamp> stamp_file(const fs::path& path, std::uint64_t max_size) {

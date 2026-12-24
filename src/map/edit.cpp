@@ -11,6 +11,7 @@
 #include <unordered_set>
 
 namespace spline {
+std::optional<std::string> moved_prefab_place(const std::string& old, const Transform& change); // prefab.cpp
 
 class MapCommand final : public Command {
 public:
@@ -472,6 +473,11 @@ Status MapEdit::translate(std::span<const ObjectId> ids, Vec3 offset) {
         const auto at = document_.locate(id);
         if (!at.found()) return no_object(id, "object");
         if (at.is_primitive() || at.entity == 0) continue;
+        if (const std::string* place = document_.content_.entities[at.entity].find("_prefab_at")) {
+            if (const auto now = moved_prefab_place(*place, Transform::move(offset))) {
+                if (auto s = set_key(id, "_prefab_at", *now); !s) return s;
+            }
+        }
         const std::string* text = document_.content_.entities[at.entity].find("origin");
         if (!text) continue;
         Vec3 origin;
@@ -586,6 +592,11 @@ Status MapEdit::transform(std::span<const ObjectId> ids, const Transform& change
         const auto at = document_.locate(id);
         if (!at.found()) return no_object(id, "object");
         if (at.is_primitive() || at.entity == 0) continue;
+        if (const std::string* place = document_.content_.entities[at.entity].find("_prefab_at")) {
+            if (const auto now = moved_prefab_place(*place, change)) {
+                if (auto s = set_key(id, "_prefab_at", *now); !s) return s;
+            }
+        }
         const Entity& entity = document_.content_.entities[at.entity];
         const std::string* text = entity.find("origin");
         if (!text) continue;
@@ -673,6 +684,10 @@ Status MapEdit::remove_layer(int layer) {
 
 // ---- Copies
 
+bool is_link_key(std::string_view key) {
+    return (key.starts_with("target") && key != "targetname" && key != "targetShaderName" && key != "targetShaderNewName" && key != "targetshadername" && key != "targetshadernewname") || key.starts_with("control");
+}
+
 MapContent copy_objects(const MapContent& map, std::span<const ObjectId> ids) {
     MapContent out;
     out.text = map.text; // the copies point into it
@@ -710,7 +725,7 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
     MapContent& map = document_.content_;
     std::vector<ObjectId> made;
     // Names used on both ends inside the copy.
-    const auto is_link = [](std::string_view key) { return key.starts_with("target") && key != "targetname" && key != "targetShaderName" && key != "targetShaderNewName" && key != "targetshadername" && key != "targetshadernewname"; };
+    const auto& is_link = is_link_key;
     std::unordered_set<std::string_view> defined, taken;
     std::unordered_map<std::string, std::string> renamed;
     for (const Entity& entity : other.entities) {
@@ -722,7 +737,7 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
     std::unordered_set<std::string> fresh;
     for (const Entity& entity : other.entities) {
         for (const KeyValue& kv : entity.keys) {
-            if (!(is_link(kv.key) || kv.key.starts_with("control")) || !defined.contains(kv.value) || !taken.contains(kv.value) || renamed.contains(kv.value)) continue;
+            if (!(is_link(kv.key)) || !defined.contains(kv.value) || !taken.contains(kv.value) || renamed.contains(kv.value)) continue;
             std::string base = kv.value;
             if (const std::size_t digits = base.find_last_not_of("0123456789"); digits != std::string::npos && digits + 1 < base.size() && base[digits] == '_') base.resize(digits);
             std::string name;
@@ -733,6 +748,20 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
             fresh.insert(name);
             renamed[kv.value] = name;
         }
+    }
+    // The copy of a prefab is a copy of its own.
+    std::unordered_set<std::string> prefabs;
+    std::unordered_map<std::string, std::string> new_prefabs;
+    for (const Entity& entity : map.entities) {
+        if (const std::string* id = entity.find("_prefab_id")) prefabs.insert(*id);
+    }
+    for (const Entity& entity : other.entities) {
+        const std::string* id = entity.find("_prefab_id");
+        if (!id || new_prefabs.contains(*id)) continue;
+        std::string fresh_id = *id;
+        for (std::size_t n = prefabs.size() + 1; prefabs.contains(fresh_id); ++n) fresh_id = std::to_string(n);
+        prefabs.insert(fresh_id);
+        new_prefabs[*id] = fresh_id;
     }
     std::vector<ShaderId> shaders(other.shaders.size());
     for (ShaderId i = 0; i < shaders.size(); ++i) shaders[i] = shader(other.shaders.name(i));
@@ -763,7 +792,11 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
             owner = *id;
             for (const KeyValue& kv : entity.keys) {
                 const auto it = renamed.find(kv.value);
-                const bool rename = it != renamed.end() && (kv.key == "targetname" || is_link(kv.key) || kv.key.starts_with("control"));
+                const bool rename = it != renamed.end() && (kv.key == "targetname" || is_link(kv.key));
+                if (kv.key == "_prefab_id") {
+                    if (auto s = set_key(owner, kv.key, new_prefabs[kv.value]); !s) return s.error();
+                    continue;
+                }
                 if (auto s = set_key(owner, kv.key, rename ? it->second : kv.value); !s) return s.error();
             }
             made.push_back(owner);

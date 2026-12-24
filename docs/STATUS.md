@@ -1,12 +1,19 @@
 # Status
 
-Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map), 4 (Play a map), 5 (Script a map) and 6 (Bots) are built and tested on Windows. A room from the editor, and a map with all ready-made objectives and their script, run in ET: Legacy 2.83.2. **Linux and the original game 2.60b have never been tried.** The project is local only, without a remote repository.
+Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map), 4 (Play a map), 5 (Script a map), 6 (Bots) and 7 (Polish and release) are built and tested on Windows. Milestone 7 was tested less than the others, because the user asked for speed. A room from the editor, and a map with all ready-made objectives and their script, run in ET: Legacy 2.83.2. **Linux and the original game 2.60b have never been tried.** The project is local only, without a remote repository.
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
-- **Build:** debug, release and address sanitizer presets build without warnings, and the 177 tests pass in debug and release. The address sanitizer ran 176 of them, and after the last changes only those for building and bots. The one that needs the scripts of the real game was only run in debug. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
+- **Build:** debug, release and address sanitizer presets build without warnings, and the 184 tests pass in debug and release, except two that need real files. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
 - **Building** (see [editor.md](editor.md)): room, block, ramp, stairs, cylinder, cone, arch, curves, doors and windows, cut, hollow, cut out, join, corners and edges, rotate, mirror, painting, texture fit and shift with texture lock, typed sizes, copy and paste, groups. All of it is on visible buttons, in menus and in the command palette.
 - **Entities:** spawn points, lights, models, sounds and all 234 classes from the source of both games, with their settings explained. Links and paths are drawn, and a path can be played.
+- **Ground** (see [editor.md](editor.md) and [ADR 12](adr/0012-finishing-a-map.md)): made, raised, smoothed, flattened and painted with a second texture in the hidden window, with textures of the installed game. The real q3map2 compiled it without a hole, and the compiled map holds the blended surfaces.
+- **Compiled map in the view:** light, portals and what can be seen from a place, read from the map that q3map2 made. The pictures were looked at.
+- **Prefabs:** saving, placing, changing the file and updating the copies, in unit tests.
+- **Release:** a pk3 with the needed files, with a list of missing ones, in a unit test with a made-up map, and also with the shader and pictures of painted ground.
+- **Watching a script:** a unit test reads the lines that the game writes with `g_scriptDebug 1`.
+- **Your first map, larger text, high contrast, safe colours, no animations:** looked at in the hidden window.
+- **Windows installer:** `package_all` makes a setup of 9 MB and a zip. The setup was installed twice into a test folder with a space and an accent, the installed editor started, and removing it kept a file that was not ours. This was without the start menu, the desktop and the registry.
 - **Around it:** inspector, outliner with layers and sets, hide and lock, history, problem list with safe fixes, autosave and recovery, changeable shortcuts with a NetRadiant choice.
 - **Faces:** sides can be selected one by one or by sweeping, pushed, and textured. The arrows can be grabbed from any distance.
 - **Scripts** (see [editor.md](editor.md) and [ADR 10](adr/0010-script-graph.md)): a node graph with search in plain words, settings with explanations and pickers, flow nodes, named numbers, functions, text view, test run with breakpoints and a time line, problems, separate undo, saving with the map, crash copies, and a bar when another program changed the file.
@@ -26,15 +33,19 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 - **Random mixes** of 60 building steps, eight times: all brushes stay valid, undo leads back to the exact start and redo to the exact end.
 - **Assets, pictures of the map, map files:** as in milestones 1 and 2.
 - **spline-mcp:** without a window, and in the open editor. `run_self_test` covers every tool. Five tools for scripts and four for bots work in both ways.
+- **Fuzzing of compiled maps, portal files, arena files and game logs** with the address sanitizer, one minute, no crash.
 - **Fuzzing of scripts and graph files** with the address sanitizer, four minutes in two runs, no crash.
 - **Fuzzing** with the address sanitizer, two minutes each for compiler output, leak files, game logs, and assets including compiled maps, no crash. Maps, the entity list and sounds were fuzzed before and did not change.
 
 ## Not verified
 
+- **Milestone 7 in the real game:** painted ground, a release pk3 and watching a script were never tried in a running game. Nobody has loaded a released map from a server.
+- **Installer:** the start menu entry, the desktop link and the entry in the Windows list of apps were not tried, because that would have changed the user's account. The program is not signed, so Windows may warn about it. The Linux package was never built.
+- **Accessibility:** no screen reader support, because Dear ImGui has none. Nobody who needs large text or other colours has tried it.
+- **AI assistants** have no tools for ground, prefabs or releases yet.
 - **Bots:** no bot was seen to blow the wall up completely, because the Axis bots defused the dynamite each time. Building, checkpoints, vehicles, routes, and reactions to announcements were not seen in the game. Waypoints for water, ladders and jumps were only tested in our own maps. Nobody has looked at how well bots play on a large map.
 - **By hand:** no person has used the new tools yet. Whether they are easy is for a person to say.
 - **Objectives with players:** bots planted dynamite and carried documents, but nobody built the bridge or the command post, or walked beside the truck. Messages, sounds and the command map were not seen.
-- **Live view of the script of a running game** does not exist. The plan calls it optional.
 - **In the game:** nobody walked through a map by hand. Whether Play here starts exactly at the camera was only checked in the copy of the map, not in the game. Doors, sounds and other entities were not tried in the game.
 - **Large maps in q3map2:** only small rooms were compiled. The presets Normal and Final were not timed on a real map.
 - **Attached mode on Linux**, and whether another user is really refused on Windows.
@@ -47,32 +58,32 @@ Last update: 2026-12-23. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 
 ## Benchmarks
 
-Release build, the new rows are from milestone 6 and the others from milestone 5, AMD Ryzen 9 8945HS, 32 GB, GeForce RTX 4070 Laptop (driver 610.62), Windows 11, milliseconds. This laptop is faster than the mid-range desktop that the targets are meant for.
+Release build of milestone 7, plugged in, AMD Ryzen 9 8945HS, 32 GB, GeForce RTX 4070 Laptop (driver 610.62), Windows 11, milliseconds. This laptop is faster than the mid-range desktop that the targets are meant for.
 
-With a window of 1920x1080, hidden, waiting for the graphics card after each picture (`SplineEditor --bench`). The table shows the second of three runs:
+With a window of 1920x1080, hidden, waiting for the graphics card after each picture (`SplineEditor --bench`). The table shows the last of three runs:
 
 | Benchmark | Median | p99 | Samples | Target |
 |---|---|---|---|---|
-| Start until the first picture | 326 | 342 | 20 | 1500 |
-| Open map L until it is on screen | 206 | 230 | 15 | 2000 |
-| Fly through map L, textured | 1.1 | 2.9 | 1200 | 8 |
-| The same with the lit preview | 1.0 | 2.7 | 600 | |
-| The same as wireframe | 0.7 | 1.1 | 600 | |
-| The same with four views | 1.2 | 2.6 | 600 | |
-| Drag one brush, with the picture | 2.0 | 4.1 | 300 | 16 |
-| Drag 1,000 brushes, with the picture | 9.1 | 14.4 | 200 | 16 |
-| Draw a new room | 6.7 | 11.6 | 200 | 16 |
-| Everything selected | 8.6 | 14.3 | 100 | 16 |
-| Processor time in an idle second | 0 | 6.2 | 6 | 10 |
-| Move over a script with 2,000 nodes | 1.1 | 3.5 | 400 | 8 |
-| The same, so far away that all nodes show | 0.8 | 1.3 | 400 | 8 |
-| Drag 20 nodes of it | 1.9 | 3.3 | 300 | 8 |
-| Fly over map L with 10,000 waypoints | 0.7 | 3.9 | 600 | 8 |
-| Move one of them (on battery) | 7.5 | 12.5 | 200 | 16 |
+| Start until the first picture | 307 | 313 | 20 | 1500 |
+| Open map L until it is on screen | 196 | 205 | 15 | 2000 |
+| Fly through map L, textured | 0.9 | 2.9 | 1200 | 8 |
+| The same with the lit preview | 0.9 | 1.5 | 600 | |
+| The same as wireframe | 0.6 | 1.1 | 600 | |
+| The same with four views | 1.1 | 1.7 | 600 | |
+| Drag one brush, with the picture | 2.0 | 3.7 | 300 | 16 |
+| Drag 1,000 brushes, with the picture | 8.6 | 12.7 | 200 | 16 |
+| Draw a new room | 4.4 | 7.9 | 200 | 16 |
+| Everything selected | 8.1 | 13.8 | 100 | 16 |
+| Processor time in an idle second | 0 | 3.1 | 6 | 10 |
+| Move over a script with 2,000 nodes | 0.5 | 0.9 | 400 | 8 |
+| The same, so far away that all nodes show | 0.6 | 1.0 | 400 | 8 |
+| Drag 20 nodes of it | 1.7 | 2.8 | 300 | 8 |
+| Fly over map L with 10,000 waypoints | 0.7 | 3.8 | 600 | 8 |
+| Move one of them | 3.8 | 6.1 | 200 | 16 |
 
-**At the limit:** in earlier runs of the same build, the p99 of dragging 1,000 brushes was once 16.4, over its target of 16, and the idle second once 12.5, over its target of 10. Milestone 4 did the same (16.6 and 18.7 in two of three runs today).
+**At the limit:** runs of earlier milestones once gave a p99 of 16.4 for dragging 1,000 brushes, over its target of 16, and up to 18.7 for the idle second, over its target of 10. That did not happen in the last three runs, where the idle second reached 9.4.
 
-**Against milestone 5:** the two versions ran in turns, three times each, first plugged in and then on battery. Plugged in, the medians are flying 0.92 before and 0.84 now, dragging 1,000 brushes 8.9 and 8.9, drawing a room 6.3 and 4.7, everything selected 8.5 and 8.1. In one series on battery dragging one brush seemed 15% slower (4.9 and 5.6). Three more pairs in the other order gave 1.9 and 1.9, so that was noise.
+**Against milestone 5:** the versions ran in turns, and the medians are about the same (flying 0.92 before and 0.91 now, dragging 1,000 brushes 8.6 and 8.6). The first measurement of milestone 7 was a third slower in every picture. The view of the compiled map asked the disk each time. Now it only does so after a change.
 
 **On battery** everything takes about twice as long. Dragging 1,000 brushes is then over its target of 16, with 18 in both versions and a p99 of 25.
 
@@ -80,29 +91,27 @@ Without a window (`spline_bench`):
 
 | Benchmark | Median | p99 | Samples | Target |
 |---|---|---|---|---|
-| Open map M | 66 | 78 | 30 | |
-| Open map L | 110 | 135 | 30 | 2000 |
-| Save map L, with verification | 157 | 192 | 20 | |
-| Check map L | 32 | 42 | 20 | |
-| Drag 1,000 brushes, map L, without drawing | 2.0 | 3.7 | 100 | 16 |
-| Undo or redo moving all world brushes, map L | 0.09 | 0.12 | 100 | 16 |
-| Read the list of 50,000 assets | 38 | 43 | 15 | |
-| Search 50,000 assets | 1.0 | 2.4 | 100 | 50 |
-| Turn a graph with 2,000 nodes into a script | 2.0 | 3.0 | 200 | 50 |
-| Find its problems | 1.9 | 2.8 | 100 | |
-| Read script and graph file | 7.4 | 12.1 | 100 | |
-| Test run of one minute | 0.1 | 0.4 | 50 | |
-| Make waypoints for map M with a ground of 16,384 units | 568 | 599 | 5 | 10000 |
-| Check 10,000 waypoints | 11 | 15 | 20 | |
-
-Saving map L was 140 in milestone 4. Three runs now gave 167, 157 and 143. That code did not change, and it depends on the disk.
+| Open map M | 65 | 80 | 30 | |
+| Open map L | 109 | 121 | 30 | 2000 |
+| Save map L, with verification | 145 | 162 | 20 | |
+| Check map L | 31 | 39 | 20 | |
+| Drag 1,000 brushes, map L, without drawing | 2.0 | 2.8 | 100 | 16 |
+| Undo or redo moving all world brushes, map L | 0.09 | 0.1 | 100 | 16 |
+| Read the list of 50,000 assets | 37 | 49 | 15 | |
+| Search 50,000 assets | 1.0 | 2.3 | 100 | 50 |
+| Turn a graph with 2,000 nodes into a script | 1.9 | 2.2 | 200 | 50 |
+| Find its problems | 1.9 | 2.9 | 100 | |
+| Read script and graph file | 7.2 | 10.1 | 100 | |
+| Test run of one minute | 0.1 | 0.2 | 50 | |
+| Make waypoints for map M with a ground of 16,384 units | 583 | 611 | 5 | 10000 |
+| Check 10,000 waypoints | 10 | 13 | 20 | |
 
 
 ## Known gaps
 
 - ASE and OBJ models and `.sps` files are not read.
 - The lit preview has no shadows, spotlights or sky light. Shaders show one layer. Fog is a tint.
-- Prefabs and terrain belong to milestone 7.
+- Painted ground is mixed in dots in the editor, and smoothly in the compiled map.
 - A wall that an earlier version made has health 0, and bots leave it alone. Generating waypoints says so.
 - Bots in the original game were never tried, because no install was there. The editor looks for Omni-bot in the same places.
 - The vehicle has no health and cannot be damaged or repaired, unlike the tanks of the stock maps.
@@ -113,4 +122,4 @@ Saving map L was 140 in milestone 4. Three runs now gave 167, 157 and 143. That 
 
 ## Next
 
-Milestone 7 in `PROMPT.md`.
+All seven milestones of `PROMPT.md` are built. What is left is under "Not verified": first a map played by people in the real game, then Linux and 2.60b.

@@ -20,7 +20,7 @@ namespace spline {
     X(DebugMessageCallback, DEBUGMESSAGECALLBACK) X(DebugMessageControl, DEBUGMESSAGECONTROL) X(DeleteBuffers, DELETEBUFFERS)              \
     X(DeleteFramebuffers, DELETEFRAMEBUFFERS) X(DeleteProgram, DELETEPROGRAM) X(DeleteRenderbuffers, DELETERENDERBUFFERS)                  \
     X(DeleteShader, DELETESHADER) X(DeleteSync, DELETESYNC) X(DeleteTextures, DELETETEXTURES) X(DeleteVertexArrays, DELETEVERTEXARRAYS)    \
-    X(DepthFunc, DEPTHFUNC) X(DepthMask, DEPTHMASK) X(Disable, DISABLE) X(DrawArrays, DRAWARRAYS) X(Enable, ENABLE)                        \
+    X(DepthFunc, DEPTHFUNC) X(DepthMask, DEPTHMASK) X(Disable, DISABLE) X(DrawArrays, DRAWARRAYS) X(DrawElements, DRAWELEMENTS) X(Enable, ENABLE)                        \
     X(EnableVertexArrayAttrib, ENABLEVERTEXARRAYATTRIB) X(FenceSync, FENCESYNC) X(Finish, FINISH)                                          \
     X(GenerateTextureMipmap, GENERATETEXTUREMIPMAP) X(GetError, GETERROR) X(GetFloatv, GETFLOATV) X(GetIntegerv, GETINTEGERV)                                    \
     X(GetProgramInfoLog, GETPROGRAMINFOLOG) X(GetProgramiv, GETPROGRAMIV) X(GetShaderInfoLog, GETSHADERINFOLOG)                            \

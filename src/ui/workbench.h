@@ -6,7 +6,9 @@
 #include "ui/game_setup.h"
 #include "ui/inspector.h"
 #include "ui/outliner.h"
+#include "ui/guide.h"
 #include "ui/play.h"
+#include "ui/release_panel.h"
 #include "ui/script_panel.h"
 #include "ui/viewport.h"
 
@@ -28,6 +30,7 @@ public:
     Play& play() { return play_; }
     ScriptPanel& script() { return script_; }
     BotPanel& bots() { return bots_; }
+    ReleasePanel& release() { return release_; }
     void show_bots() { show_bots_ = focus_bots_ = true; }
     void show_script() { show_script_ = focus_script_ = true; }
     std::string tools_note; // about the connection for AI assistants, shown in the preferences
@@ -45,6 +48,8 @@ private:
     void draw_context_menu();
     void draw_objective();
     void draw_recovery();
+    void draw_prefab_question();
+    void picture_of_prefab(const std::string& name);
     void place_entity(const char* classname);
     void draw_status_bar();
     void draw_problems();
@@ -72,10 +77,16 @@ private:
     Outliner outliner_;
     Play play_;
     ScriptPanel script_;
+    Guide guide_;
+    bool look_changed_ = false;
     BotPanel bots_;
+    ReleasePanel release_;
     TemplateOptions objective_; // what the window for a new one shows
-    bool ask_objective_ = false;
+    bool ask_objective_ = false, ask_prefab_ = false;
+    std::string prefab_text_, prefab_picture_;
     std::size_t leak_place_ = 0;
+    std::filesystem::path compiled_for_; // the map whose compiled file is shown
+    std::uint64_t compiled_runs_ = 0;
     std::uint64_t seen_log_ = 0;
     bool was_playing_ = false;
 

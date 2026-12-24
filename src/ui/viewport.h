@@ -3,6 +3,7 @@
 #include "render/map_renderer.h"
 #include "ui/actions.h"
 #include "ui/editor.h"
+#include "ui/compiled_view.h"
 #include "ui/tools.h"
 
 #include <optional>
@@ -28,7 +29,7 @@ public:
     void look_at(Vec3 place); // all views
 
     // Pictures must be drawn again without an event.
-    bool moving() const { return flying_ || editor_.settings.animate || tools_.animating(); }
+    bool moving() const { return flying_ || (editor_.settings.animate && !editor_.settings.calm) || tools_.animating(); }
     bool flying() const { return flying_; }
     Tools& tools() { return tools_; }
     const Tools& tools() const { return tools_; }
@@ -39,11 +40,13 @@ public:
     const std::string& hint() const { return hint_; }
     const std::string& place() const { return place_; } // coordinates under the mouse
     Camera& camera() { return camera_; }
+    CompiledView compiled;
     std::function<const std::vector<Vec3>&()> leak_line; // drawn in red over everything
     const FlatCamera& flat(std::size_t view) const { return panes_[view].flat; } // 1 to 3
     ImVec2 middle() const { return middle_; } // of the 3D view, on the screen
     ImVec2 size() const { return size_; }     // of the 3D view
     DrawOptions options(double seconds) const;
+    Image picture(const View& view, DrawOptions options); // without selection, grid and lines. Slow
 
 private:
     struct Pane {
@@ -71,6 +74,8 @@ private:
     std::optional<Vec3> menu_place_;
     Vec3 orbit_center_;
     double look_x_ = 0, look_y_ = 0;
+    std::vector<OverlayLine> lines_;
+    std::uint64_t lines_compiled_ = 0;
     std::string hint_, place_;
     ImVec2 middle_, size_;
 };

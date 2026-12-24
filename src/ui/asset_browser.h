@@ -53,6 +53,7 @@ public:
     Thumbnails& thumbnails() { return thumbnails_; }
     void set_search(const std::string& text); // for tests and screenshots
     void set_kind(AssetKind kind);
+    std::function<void(const std::string&)> on_place; // a double click on a prefab
     void set_map(const std::string& map);       // "" for all, "*" for the open one
     void set_folder(const std::string& folder); // "" for all
     std::size_t shown() const { return shown_->size(); }

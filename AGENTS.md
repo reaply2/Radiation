@@ -41,6 +41,7 @@ cmake --build --preset linux-debug
 ctest --preset linux-debug --output-on-failure
 ./build/linux-release/bin/spline_bench --json out/bench.json
 ./build/linux-release/bin/SplineEditor --bench --json out/window.json   # needs OpenGL 4.5, shows no window
+cmake --build --preset linux-release --target package_all   # the installer, in build/<preset>/packages
 ./build/linux-debug/bin/spline-mcp --headless --root <project>
 ./build/linux-debug/bin/spline-mcp --attach        # works in the open editor, see docs/mcp.md
 # The names of script events and actions, from copies of the game sources. A test compares them with script.json:

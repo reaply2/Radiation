@@ -1,6 +1,7 @@
 #include "map/mesh.h"
 
 #include "map/brush_geometry.h"
+#include "map/terrain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,14 +84,15 @@ void brush_mesh(const Brush& brush, Mesh& mesh) {
 struct Sample {
     Vec3 position;
     double s = 0, t = 0;
+    double on = 0; // of the second texture
 };
 
 Sample bezier(const Sample& a, const Sample& b, const Sample& c, double x) {
     const double u = (1 - x) * (1 - x), v = 2 * x * (1 - x), w = x * x;
-    return {a.position * u + b.position * v + c.position * w, a.s * u + b.s * v + c.s * w, a.t * u + b.t * v + c.t * w};
+    return {a.position * u + b.position * v + c.position * w, a.s * u + b.s * v + c.s * w, a.t * u + b.t * v + c.t * w, a.on * u + b.on * v + c.on * w};
 }
 
-void patch_mesh(const Patch& patch, Mesh& mesh) {
+void patch_mesh(const Patch& patch, Mesh& mesh, bool blends) {
     for (const PatchPoint& p : patch.points) mesh.bounds.add(p.position);
     if (patch.width < 3 || patch.height < 3 || patch.width % 2 == 0 || patch.height % 2 == 0) return;
     // Steps per curve from how far the middle point is off the straight line.
@@ -109,9 +111,10 @@ void patch_mesh(const Patch& patch, Mesh& mesh) {
     const int columns = (patch.width - 1) / 2 * sx + 1, rows = (patch.height - 1) / 2 * sy + 1;
     std::vector<Sample> grid(static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows));
     const auto cell = [&](int x, int y) -> Sample& { return grid[static_cast<std::size_t>(x) * static_cast<std::size_t>(rows) + static_cast<std::size_t>(y)]; };
+    const auto blend = blends && !patch.comments.empty() ? blend_of(patch) : std::nullopt;
     const auto control = [&](int x, int y) {
         const PatchPoint& p = patch.at(x, y);
-        return Sample{p.position, p.s, p.t};
+        return Sample{p.position, p.s, p.t, blend && blend->on[static_cast<std::size_t>(x) * static_cast<std::size_t>(patch.height) + static_cast<std::size_t>(y)] ? 1.0 : 0.0};
     };
     for (int x = 0; x < columns; ++x) {
         const int px = std::min(x / sx * 2, patch.width - 3);
@@ -147,6 +150,20 @@ void patch_mesh(const Patch& patch, Mesh& mesh) {
         }
     }
     mesh.parts.push_back({patch.shader, 0, static_cast<std::uint32_t>(mesh.indices.size())});
+    if (!blend) return;
+    // The same points again, a little higher, so that they win against the first layer.
+    const std::size_t points = mesh.vertices.size(), first = mesh.indices.size();
+    for (std::size_t i = 0; i < points; ++i) {
+        MeshVertex v = mesh.vertices[i];
+        for (std::size_t k = 0; k < 3; ++k) v.position[k] += static_cast<float>(v.normal[k]) / 32767 * 0.25f;
+        v.in_pixels = pack(-0.5 - grid[i].on / 2);
+        mesh.vertices.push_back(v);
+    }
+    for (std::size_t i = 0; i < first; i += 3) {
+        if (grid[mesh.indices[i]].on + grid[mesh.indices[i + 1]].on + grid[mesh.indices[i + 2]].on <= 0) continue;
+        for (std::size_t k = 0; k < 3; ++k) mesh.indices.push_back(mesh.indices[i + k] + static_cast<std::uint32_t>(points));
+    }
+    if (mesh.indices.size() > first) mesh.parts.push_back({blend_shader, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(mesh.indices.size() - first)});
 }
 
 } // namespace
@@ -200,10 +217,10 @@ TextureProjection texture_projection(const Face& face, FaceFormat format) {
     return out;
 }
 
-void build_mesh(const Primitive& primitive, Mesh& mesh) {
+void build_mesh(const Primitive& primitive, Mesh& mesh, bool blends) {
     mesh.clear();
     if (const Brush* brush = primitive.brush()) brush_mesh(*brush, mesh);
-    else if (const Patch* patch = primitive.patch()) patch_mesh(*patch, mesh);
+    else if (const Patch* patch = primitive.patch()) patch_mesh(*patch, mesh, blends);
 }
 
 } // namespace spline

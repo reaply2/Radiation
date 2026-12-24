@@ -7,6 +7,7 @@
 #include "map/check.h"
 #include "map/edit.h"
 #include "map/io.h"
+#include "map/prefab.h"
 #include "map/scene.h"
 #include "render/materials.h"
 #include "script/templates.h"
@@ -27,7 +28,7 @@ namespace spline {
 
 constexpr const char* objective_step = "Objective: "; // begins the undo steps that change the map and the script
 
-enum class AssetKind { texture, shader, model, sound };
+enum class AssetKind { texture, shader, model, sound, prefab };
 struct AssetItem {
     std::string name; // what the game calls it
     std::string file; // image, script, model or sound
@@ -201,6 +202,18 @@ public:
     // ---- Drops from the asset browser
     void drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view = false);
 
+    // ---- Prefabs. See map/prefab.h
+    std::filesystem::path prefab_folder() const;
+    void find_prefab_files(); // in a job, for the asset list
+    std::optional<PrefabCopy> selected_prefab() const;
+    void save_prefab(const std::string& name); // of the selection, which becomes the first copy
+    void update_prefab();   // the file and all copies become like the selected one
+    void refresh_prefabs(); // the copies become like their files
+    void unlink_selected_prefab();
+    void place_prefab(const std::string& name, Vec3 place);
+    std::function<void()> on_prefabs;                          // the list is new
+    std::function<void(const std::string&)> on_prefab_saved; // time for a picture
+
     // ---- What is wrong with the map and the files
     const std::vector<Problem>& problems() const { return problems_; }
     const std::vector<MissingAsset>& missing() const { return missing_; }
@@ -236,6 +249,9 @@ public:
 
 private:
     bool joined(bool redo) const;
+    void write_prefab(const std::string& name, std::vector<ObjectId> ids, const Transform& at, bool fresh);
+    void look_for_old_prefabs();
+    std::map<std::string, std::string> prefab_versions_;
     int objectives_ = 0;
     void use_document(std::unique_ptr<MapDocument> document, Scene scene, std::filesystem::path path, std::optional<FileStamp> stamp);
     void sync();

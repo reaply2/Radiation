@@ -84,7 +84,7 @@ Status App::start(const AppOptions& options) {
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.IniFilename = nullptr; // the layout is part of the settings
     if (!layout.empty()) ImGui::LoadIniSettingsFromMemory(layout.data(), layout.size());
-    apply_theme(static_cast<float>(settings->text_size), scale);
+    apply_theme(static_cast<float>(settings->text_size), scale, {settings->high_contrast, settings->safe_colors, settings->calm});
     const char* base = SDL_GetBasePath();
     load_font(path_from_utf8(base ? base : "") / "data");
     ImGui_ImplSDL3_InitForOpenGL(window_, context_);
@@ -121,6 +121,7 @@ Status App::start(const AppOptions& options) {
         materials_->set_assets(editor_->assets);
         workbench_->browser().assets_changed();
     };
+    editor_->find_prefab_files();
     if (editor_->settings.active()) editor_->mount();
     else if (!hidden_) workbench_->setup().open();
     if (!options.map.empty()) editor_->open(options.map);
@@ -237,7 +238,7 @@ void App::handle(const SDL_Event& event) {
         }
         break;
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-        if (!hidden_) apply_theme(static_cast<float>(editor_->settings.text_size), std::max(SDL_GetWindowDisplayScale(window_), 1.0f));
+        if (!hidden_) apply_theme(static_cast<float>(editor_->settings.text_size), std::max(SDL_GetWindowDisplayScale(window_), 1.0f), {editor_->settings.high_contrast, editor_->settings.safe_colors, editor_->settings.calm});
         break;
     default: break;
     }

@@ -28,6 +28,7 @@ struct Settings {
     double fly_speed = 640; // units per second
     double mouse_speed = 1;
     double text_size = 15;
+    bool high_contrast = false, safe_colors = false, calm = false; // see Look in theme.h
     double brightness = 1.4; // of the 3D view
     bool look_inside = true;  // caulk is not drawn, so that one sees into rooms
     bool show_bots = false;   // waypoints also while another tool is active

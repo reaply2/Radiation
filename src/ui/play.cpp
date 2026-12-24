@@ -73,6 +73,14 @@ CompileRequest Play::request() const {
     return r;
 }
 
+std::filesystem::path Play::compiled_file() const {
+    const CompileRequest r = request();
+    std::filesystem::path file = r.work_folder / "etmain" / "maps" / (r.name + ".bsp");
+    // A map without a name shares its place with earlier ones, so only what was just made counts.
+    if (editor_.path().empty() && (!result_ || result_->bsp != file)) return {};
+    return file;
+}
+
 std::vector<std::string> Play::commands() const {
     std::vector<std::string> out;
     const CompileRequest r = request();
@@ -110,6 +118,7 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
         std::vector<std::string> warnings;
         std::optional<ProcessOptions> game;
         std::optional<Error> error;
+        CompiledGraph script;
     };
     auto r = std::make_shared<CompileRequest>(request());
     r->map = open;
@@ -134,6 +143,7 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
             r->name += "_here";
         }
         if (mode != Mode::compile) out->warnings = make_playable(r->map, eye, yaw);
+        for (std::string& note : add_blends(*r, files ? files->vfs : nullptr, files ? &files->shaders : nullptr)) out->warnings.push_back(std::move(note));
         auto compiled = compile_map(*r, own, print);
         if (!compiled) {
             out->error = compiled.error();
@@ -143,7 +153,8 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
                 own.report(1, "Copying the map to the game");
                 // As it is in the editor now, also when it is not saved. A map without
                 // a file is always "untitled", and must not find the script of another one.
-                const std::string script = compile_graph(graph, *scripts, r->profile.kind).text;
+                out->script = compile_graph(graph, *scripts, r->profile.kind);
+                const std::string& script = out->script.text;
                 std::error_code ec;
                 const bool own_script = !script.empty() || (source.empty() && std::filesystem::exists(home / "etmain" / "maps" / (r->name + ".script"), ec));
                 auto installed = install_map(out->result->bsp, r->name, source, r->profile, home, own_script ? &script : nullptr);
@@ -171,11 +182,12 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
                 }
             }
         }
-        back.post_to_main([this, shared, out, r, home, mode, eye] {
+        back.post_to_main([this, shared, out, r, home, mode, eye, watch = options.watch_script] {
             if (shared != shared_) return;
             take_text();
             job_.reset();
             ++version;
+            ++runs;
             result_ = out->result;
             warnings_ = out->warnings;
             for (const std::string& w : warnings_) editor_.report(Severity::warning, w);
@@ -217,6 +229,18 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
             game_ = std::move(*started);
             game_start_ = look_at_ = std::chrono::steady_clock::now();
             game_log_ = home / (r->profile.mod.empty() ? "etmain" : r->profile.mod) / "etconsole.log";
+            live_ = {};
+            trace_.reset();
+            if (watch) {
+                live_.on = true;
+                traced_ = std::move(out->script);
+                trace_ = std::make_shared<ScriptTrace>(traced_.script);
+                log_read_ = 0;
+                std::error_code none;
+                // Until the game begins a new log, the old one is still there.
+                log_read_ = std::filesystem::file_size(game_log_, none);
+                if (none) log_read_ = 0;
+            }
             editor_.report(Severity::info, "Started the game.");
         });
     });
@@ -245,6 +269,8 @@ const std::vector<Vec3>& Play::leak_line() const {
 
 void Play::stop_game() {
     if (!game_) return;
+    trace_.reset();
+    live_.on = false, live_.nodes.clear();
     game_->stop();
     game_.reset();
     ++version;
@@ -257,14 +283,59 @@ double Play::seconds_to_update() const {
 
 void Play::update() {
     if (!game_ || std::chrono::steady_clock::now() < look_at_) return;
-    look_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    look_at_ = std::chrono::steady_clock::now() + (trace_ ? std::chrono::milliseconds(200) : std::chrono::milliseconds(1000));
+    if (trace_) {
+        read_steps();
+        const auto now = std::chrono::steady_clock::now();
+        if (std::erase_if(live_.nodes, [&](const auto& n) { return now - n.second > glow; }) > 0) ++version;
+    }
     if (game_->running()) return;
     const bool quick = std::chrono::steady_clock::now() - game_start_ < std::chrono::seconds(10);
     const int code = game_->exit_code();
+    trace_.reset();
+    live_.on = false, live_.nodes.clear();
     game_.reset();
     ++version;
     if (code != 0 && quick) editor_.report(Severity::error, "The game ended at once, with code " + std::to_string(code) + ". Start it by itself to see whether it works.");
     read_game_log();
+}
+
+void Play::read_steps() {
+    if (log_job_) return;
+    log_job_ = editor_.jobs.submit("Follow the script of the game", [this, file = game_log_, from = log_read_, trace = trace_, &back = editor_.jobs](Job&) {
+        std::error_code ec;
+        const std::uint64_t size = std::filesystem::file_size(file, ec);
+        std::uint64_t start = from;
+        if (!ec && size < start) start = 0; // a new log
+        auto steps = std::make_shared<std::vector<TraceStep>>();
+        std::uint64_t next = start;
+        if (!ec && size > start) {
+            if (const auto text = read_file_from(file, start, 4u << 20)) {
+                next = start + text->size();
+                *steps = trace->add(*text);
+            }
+        }
+        back.post_to_main([this, trace, steps, next] {
+            log_job_.reset();
+            if (trace != trace_) return;
+            log_read_ = next;
+            if (steps->empty()) return;
+            const auto now = std::chrono::steady_clock::now();
+            for (TraceStep& s : *steps) {
+                const NodeId node = s.place ? traced_.node_at(*s.place) : 0;
+                if (node) live_.nodes[node] = now;
+                live_.steps.push_back(std::move(s));
+                live_.step_nodes.push_back(node);
+            }
+            if (constexpr std::size_t most = 5000; live_.steps.size() > most) {
+                const auto extra = static_cast<std::ptrdiff_t>(live_.steps.size() - most);
+                live_.steps.erase(live_.steps.begin(), live_.steps.begin() + extra);
+                live_.step_nodes.erase(live_.step_nodes.begin(), live_.step_nodes.begin() + extra);
+                live_.dropped += static_cast<std::uint64_t>(extra);
+            }
+            ++version;
+        });
+    });
 }
 
 // The game writes its console to a file. Its errors are worth a look.

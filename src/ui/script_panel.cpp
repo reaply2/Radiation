@@ -531,6 +531,11 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
         list->AddRectFilled(a, b, IM_COL32(43, 47, 54, 250), round);
         list->AddRectFilled(a, {b.x, a.y + header * zoom_}, s.color, round, ImDrawFlags_RoundCornersTop);
         if (running.contains(n.id)) list->AddRect({a.x - 3, a.y - 3}, {b.x + 3, b.y + 3}, ImGui::GetColorU32(colors::good), round, 3);
+        if (play && play->live().nodes.contains(n.id)) {
+            const ImU32 lit = ImGui::GetColorU32(colors::accent);
+            list->AddRect({a.x - 4, a.y - 4}, {b.x + 4, b.y + 4}, lit, round, 4);
+            put({a.x, a.y - text * 1.3f}, text, lit, "Now in the game", b.x - a.x);
+        }
         const ImU32 line = on ? chosen : s.problem == static_cast<int>(Severity::error) ? ImGui::GetColorU32(colors::bad) : s.problem == static_cast<int>(Severity::warning) ? ImGui::GetColorU32(colors::warning) : IM_COL32(20, 22, 26, 255);
         list->AddRect(a, b, line, round, on || s.problem >= static_cast<int>(Severity::warning) ? 2.0f : 1.0f);
         put({a.x + edge, a.y + 5 * zoom_}, text, IM_COL32(245, 246, 248, 255), s.title, b.x - a.x - edge * (breaks_.contains(n.id) ? 4 : 2));
@@ -1608,6 +1613,29 @@ void ScriptPanel::draw_text() {
     ImGui::EndChild();
 }
 
+void ScriptPanel::draw_live() {
+    const Play::Live& live = play->live();
+    if (live.steps.empty()) return ImGui::TextDisabled("Waiting for the script in the game to do something.");
+    ImGui::BeginChild("##live");
+    ImGuiListClipper clip;
+    clip.Begin(static_cast<int>(live.steps.size()));
+    while (clip.Step()) {
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+            const TraceStep& s = live.steps[static_cast<std::size_t>(i)];
+            ImGui::PushID(i);
+            char time[32];
+            std::snprintf(time, sizeof time, "%7.1f s", s.time / 1000.0);
+            const std::string line = std::string(time) + "  " + s.name + (s.event ? s.handled ? "  event  " : "  nothing listens to  " : "      ") + s.text;
+            if (!s.handled) ImGui::PushStyleColor(ImGuiCol_Text, colors::quiet);
+            if (ImGui::Selectable(line.c_str()) && live.step_nodes[static_cast<std::size_t>(i)]) show_node(live.step_nodes[static_cast<std::size_t>(i)]);
+            if (!s.handled) ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+    }
+    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - ImGui::GetFontSize()) ImGui::SetScrollHereY(1);
+    ImGui::EndChild();
+}
+
 void ScriptPanel::draw_problems() {
     const std::vector<GraphProblem> problems = editor_.script.checked().problems;
     if (problems.empty()) ImGui::TextDisabled("%s", editor_.script.checking() ? "Checking..." : "No mistakes found.");
@@ -1836,6 +1864,7 @@ void ScriptPanel::draw_bottom() {
     tab("Test run", 1, [&] { draw_test(); });
     const std::size_t count = editor_.script.checked().problems.size();
     tab(("Problems" + (count ? " (" + std::to_string(count) + ")" : std::string()) + "###problems").c_str(), 2, [&] { draw_problems(); });
+    if (play && (play->live().on || !play->live().steps.empty())) tab("In the game", 3, [&] { draw_live(); });
     want_tab_ = -1;
     ImGui::EndTabBar();
 }
@@ -1882,6 +1911,9 @@ void ScriptPanel::draw_bar() {
     ImGui::SameLine();
     if (ImGui::Button("Arrange")) script.edit("Arrange nodes", [&](Graph& g) { arrange(g); return Status{}; }), frame_ = Frame::all;
     tooltip("Puts all nodes into tidy columns.");
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Watch in the game", &editor_.settings.play.watch_script)) editor_.save_settings_soon();
+    tooltip("The next time you press Play, the nodes light up here while the game runs them. The game shows its messages about it in its console.");
     ImGui::SameLine();
     if (ImGui::Button("Show all")) frame_ = Frame::all;
     ImGui::SameLine();

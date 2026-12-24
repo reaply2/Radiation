@@ -1,5 +1,7 @@
 #include "render/map_renderer.h"
 
+#include "map/terrain.h"
+
 #include "core/profile.h"
 #include "render/shaders.h"
 
@@ -204,7 +206,8 @@ MapRenderer::~MapRenderer() {
         if (buffer) gl::DeleteBuffers(1, &buffer);
     }
     for (const GLuint array : {surfaces_array_, lines_array_, empty_array_}) gl::DeleteVertexArrays(1, &array);
-    for (const Program* program : {&surface_, &line_, &outline_, &grid_, &overlay_}) gl::DeleteProgram(program->id);
+    for (const Program* program : {&surface_, &line_, &outline_, &grid_, &overlay_, &compiled_}) gl::DeleteProgram(program->id);
+    set_compiled(nullptr);
 }
 
 Status MapRenderer::make_programs() {
@@ -220,6 +223,7 @@ Status MapRenderer::make_programs() {
         {&outline_, "outline", glsl::outline_vertex, glsl::outline_fragment, {"to_clip", "screen", "width", "pull", "base_color"}},
         {&grid_, "grid", glsl::grid_vertex, glsl::grid_fragment, {"eye", "ahead", "across", "above", "axis", "flat_view", "spacing", "line_color"}},
         {&overlay_, "overlay", glsl::overlay_vertex, glsl::overlay_fragment, {"to_clip", "screen", "strength"}},
+        {&compiled_, "compiled", glsl::compiled_vertex, glsl::compiled_fragment, {"to_clip"}},
     };
     for (const Source& s : sources) {
         const auto made = make_program(s.name, s.vertex, s.fragment);
@@ -362,7 +366,7 @@ void MapRenderer::update(const Scene& scene, const Scene::Changes& changes, cons
         for (std::size_t b = from; b < to; ++b) {
             Batch& batch = batches[b];
             for (std::size_t i = b * batch_size; i < std::min(solids.size(), (b + 1) * batch_size); ++i) {
-                build_mesh(*scene.objects()[solids[i]].primitive, mesh);
+                build_mesh(*scene.objects()[solids[i]].primitive, mesh, true);
                 batch.vertices.insert(batch.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
                 batch.indices.insert(batch.indices.end(), mesh.indices.begin(), mesh.indices.end());
                 batch.edges.insert(batch.edges.end(), mesh.edges.begin(), mesh.edges.end());
@@ -375,9 +379,13 @@ void MapRenderer::update(const Scene& scene, const Scene::Changes& changes, cons
     else build(0, batches.size());
 
     std::vector<MaterialId> known(shaders.size(), UINT32_MAX);
-    const auto add_parts = [&](Geometry& g, std::span<const MeshPart> parts) {
+    const auto add_parts = [&](Geometry& g, std::span<const MeshPart> parts, const Primitive& primitive) {
         g.parts.reserve(parts.size());
         for (const MeshPart& p : parts) {
+            if (p.shader == blend_shader) {
+                if (const auto blend = primitive.patch() ? blend_of(*primitive.patch()) : std::nullopt) g.parts.push_back({materials.find("textures/" + blend->texture), g.index + p.first, p.count});
+                continue;
+            }
             // The map leaves out "textures/", which q3map2 puts in front.
             if (known[p.shader] == UINT32_MAX) known[p.shader] = materials.find("textures/" + shaders.name(p.shader));
             g.parts.push_back({known[p.shader], g.index + p.first, p.count});
@@ -430,7 +438,7 @@ void MapRenderer::update(const Scene& scene, const Scene::Changes& changes, cons
             place(edges_, batch.edges, at.edges, end.edges, &Geometry::edge, &Geometry::edges, runs[2]);
             copy_indices(index_copy_, g->index, std::span(batch.indices).subspan(at.indices, end.indices - at.indices));
             copy_indices(edge_copy_, g->edge, std::span(batch.edges).subspan(at.edges, end.edges - at.edges));
-            add_parts(*g, std::span(batch.parts).subspan(at.parts, end.parts - at.parts));
+            add_parts(*g, std::span(batch.parts).subspan(at.parts, end.parts - at.parts), *scene.objects()[object].primitive);
             geometry_[object] = std::move(g);
             owns_[object] = true;
             at = end;
@@ -653,6 +661,54 @@ void MapRenderer::set_overlay(std::span<const OverlayLine> lines) {
     gl::NamedBufferSubData(overlay_buffer_, 0, static_cast<GLsizeiptr>(lines.size_bytes()), lines.data());
 }
 
+void MapRenderer::set_compiled(const BspMap* map) {
+    if (compiled_array_) gl::DeleteVertexArrays(1, &compiled_array_);
+    for (GLuint* buffer : {&compiled_vertices_, &compiled_indices_}) {
+        if (*buffer) gl::DeleteBuffers(1, buffer);
+        *buffer = 0;
+    }
+    if (compiled_lights_) gl::DeleteTextures(1, &compiled_lights_);
+    compiled_array_ = compiled_lights_ = 0;
+    compiled_count_ = 0;
+    if (!map || map->vertices.empty()) return;
+    gl::CreateBuffers(1, &compiled_vertices_);
+    gl::NamedBufferData(compiled_vertices_, static_cast<GLsizeiptr>(map->vertices.size() * sizeof(BspVertex)), map->vertices.data(), GL_STATIC_DRAW);
+    gl::CreateBuffers(1, &compiled_indices_);
+    gl::CreateVertexArrays(1, &compiled_array_);
+    gl::VertexArrayVertexBuffer(compiled_array_, 0, compiled_vertices_, 0, sizeof(BspVertex));
+    gl::VertexArrayElementBuffer(compiled_array_, compiled_indices_);
+    const auto attribute = [&](GLuint at, GLint size, GLenum type, bool whole, std::size_t offset) {
+        gl::EnableVertexArrayAttrib(compiled_array_, at);
+        gl::VertexArrayAttribFormat(compiled_array_, at, size, type, whole, static_cast<GLuint>(offset));
+        gl::VertexArrayAttribBinding(compiled_array_, at, 0);
+    };
+    attribute(0, 3, GL_FLOAT, false, offsetof(BspVertex, position));
+    attribute(1, 3, GL_FLOAT, false, offsetof(BspVertex, light));
+    attribute(2, 4, GL_UNSIGNED_BYTE, true, offsetof(BspVertex, color));
+    if (map->light_count > 0) {
+        constexpr int side = BspMap::light_size;
+        gl::CreateTextures(GL_TEXTURE_2D_ARRAY, 1, &compiled_lights_);
+        gl::TextureStorage3D(compiled_lights_, 1, GL_RGBA8, side, side, map->light_count);
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(side * side) * 4, 255);
+        for (int layer = 0; layer < map->light_count; ++layer) {
+            const std::uint8_t* from = map->lights.data() + static_cast<std::size_t>(layer) * side * side * 3;
+            for (std::size_t i = 0; i < rgba.size() / 4; ++i) std::copy_n(from + i * 3, 3, rgba.data() + i * 4);
+            gl::TextureSubImage3D(compiled_lights_, 0, 0, 0, layer, side, side, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        }
+        gl::TextureParameteri(compiled_lights_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        gl::TextureParameteri(compiled_lights_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl::TextureParameteri(compiled_lights_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl::TextureParameteri(compiled_lights_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    show_compiled(map->indices);
+}
+
+void MapRenderer::show_compiled(std::span<const std::uint32_t> indices) {
+    if (!compiled_array_) return;
+    compiled_count_ = indices.size();
+    if (!indices.empty()) gl::NamedBufferData(compiled_indices_, static_cast<GLsizeiptr>(indices.size_bytes()), indices.data(), GL_DYNAMIC_DRAW);
+}
+
 void MapRenderer::begin_frame() {
     ring_part_ = (ring_part_ + 1) % ring_parts;
     ring_used_ = 0;
@@ -753,6 +809,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
     gl::Disable(0x0C11); // GL_SCISSOR_TEST, which the user interface leaves on
     const bool flat = view.kind != ViewKind::perspective;
     const bool lines_only = options.mode == DrawMode::wireframe;
+    const bool no_surfaces = lines_only || options.mode == DrawMode::lightmap;
 
     const auto draw_grid = [&] {
         gl::UseProgram(grid_.id);
@@ -794,7 +851,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
         const Surface& s = materials[m].surface;
         const bool blended = s.opacity < 1 || s.blend != BlendMode::none || s.fog;
         const bool inside = options.look_inside && options.mode != DrawMode::overdraw && materials[m].hidden_side;
-        passes_[m] = (s.tool && !options.tool_surfaces) || inside ? hidden : options.mode == DrawMode::overdraw ? solid : s.sky ? sky : blended ? see_through : solid;
+        passes_[m] = (s.tool && !options.tool_surfaces) || (s.sky && !options.sky) || inside ? hidden : options.mode == DrawMode::overdraw ? solid : s.sky ? sky : blended ? see_through : solid;
     }
 
     std::size_t kept = 0, total = 0, lines = 0;
@@ -802,7 +859,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
         const Chunk& chunk = chunks_[i];
         stats_.objects += chunk.shown;
         if (chunk.edges + chunk.tool_edges > 0) ++lines;
-        if (lines_only) continue;
+        if (no_surfaces) continue;
         for (const Part& p : chunk.parts) {
             if (passes_[p.material] == hidden) continue;
             ++stats_.draws;
@@ -820,7 +877,7 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
             const std::uint8_t pass = passes_[p.material];
             if (pass == hidden) continue;
             shown = true;
-            if (lines_only) continue;
+            if (no_surfaces) continue;
             ++stats_.draws;
             stats_.triangles += p.count / 3;
             if (pass == see_through) {
@@ -840,7 +897,20 @@ void MapRenderer::draw(const Scene& scene, const View& view, const DrawOptions& 
 
     const auto matrix = [&](const Program& program) { gl::ProgramUniformMatrix4fv(program.id, program.at("to_clip"), 1, GL_FALSE, view.matrix.data()); };
     std::size_t offset = 0;
-    if (!lines_only && total + see_through_.size() > 0) {
+    if (options.mode == DrawMode::lightmap && compiled_count_ > 0) {
+        gl::Enable(GL_CULL_FACE);
+        gl::CullFace(GL_FRONT); // the game winds its triangles the other way
+        gl::UseProgram(compiled_.id);
+        matrix(compiled_);
+        gl::BindTextureUnit(0, compiled_lights_);
+        gl::BindVertexArray(compiled_array_);
+        gl::DrawElements(GL_TRIANGLES, static_cast<GLsizei>(compiled_count_), GL_UNSIGNED_INT, nullptr);
+        gl::Disable(GL_CULL_FACE);
+        gl::CullFace(GL_BACK);
+        stats_.triangles += compiled_count_ / 3;
+        ++stats_.draws, ++stats_.batches;
+    }
+    if (!no_surfaces && total + see_through_.size() > 0) {
         auto* commands = reinterpret_cast<DrawCommand*>(take_commands((total + see_through_.size()) * sizeof(DrawCommand), offset));
         std::uint32_t at = 0;
         for (MaterialId m = 0; m < materials.size(); ++m) {

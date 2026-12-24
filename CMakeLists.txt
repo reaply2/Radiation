@@ -12,7 +12,7 @@ if(SPLINE_EDITOR)
 endif()
 include(cmake/Vcpkg.cmake)
 
-project(SplineEditor VERSION 0.2.0 LANGUAGES CXX)
+project(SplineEditor VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -82,3 +82,4 @@ add_subdirectory(tests)
 if(SPLINE_FUZZERS)
     add_subdirectory(fuzz)
 endif()
+include(cmake/Package.cmake)

@@ -6,12 +6,13 @@
 #include "ui/actions.h"
 #include "ui/bot_tools.h"
 #include "ui/editor.h"
+#include "ui/terrain_tool.h"
 
 #include <array>
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path, bots };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path, bots, terrain };
 
 struct ToolInfo {
     Tool tool;
@@ -41,11 +42,12 @@ void draw_map_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU3
 
 class Tools {
 public:
-    explicit Tools(Editor& editor) : bots(editor), editor_(editor) {}
+    explicit Tools(Editor& editor) : bots(editor), terrain(editor), editor_(editor) {}
 
     Tool tool() const { return tool_; }
     void choose(Tool tool);
     BotTools bots;
+    TerrainTool terrain;
     void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
     // Escape: first the running drag, then the tool, then the selection.
     void cancel();
@@ -61,14 +63,14 @@ public:
     void input(const PaneInput& pane);
     void draw(const PaneInput& pane, ImDrawList* list);
     std::string hint(const PaneInput& pane) const;
-    bool dragging() const { return drag_ != Drag::none || bots.dragging(); }
+    bool dragging() const { return drag_ != Drag::none || bots.dragging() || terrain.dragging(); }
     // The arrows as they were drawn last, in pixels of their view. For tests.
     struct ShownArrow { int axis; ImVec2 from, to; };
     std::vector<ShownArrow> shown_arrows() const;
 
     // For the pickers in the options.
     std::function<void(const std::string& name, float side)> draw_texture;
-    bool animating() const { return play_path_ && !links_.empty(); } // a path is played
+    bool animating() const { return (play_path_ && !links_.empty()) || terrain.sculpting(); } // a path is played, or the ground moves
     double view_yaw = 0; // new spawn points look the same way as the camera
 
 private:

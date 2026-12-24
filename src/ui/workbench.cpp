@@ -1,6 +1,7 @@
 #include "ui/workbench.h"
 
 #include "core/build_info.h"
+#include "core/file_io.h"
 #include "core/platform.h"
 #include "ui/theme.h"
 
@@ -24,7 +25,8 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), bots_(editor, views_.tools().bots) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_) {
+    release_.compile = [this] { start_play(Play::Mode::compile); };
     add_actions();
     if (editor_.settings.key_preset == "NetRadiant") actions_.use_preset(netradiant_keys());
     // The layout of an older version has no place for the tools.
@@ -49,6 +51,7 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         list->AddRect(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGui::IsItemHovered() ? colors::accent : colors::quiet));
     };
     actions_.set_changed_keys(editor_.settings.shortcuts);
+    script_.play = &play_;
     views_.leak_line = [this]() -> const std::vector<Vec3>& { return play_.leak_line(); };
     script_.on_open = [this] { show_script(); };
     script_.on_pick = [this] { focus_map_ = true; };
@@ -136,6 +139,12 @@ void Workbench::add_actions() {
     actions_.add({"play.leak", "Show the leak line", "The red line leads from a thing in the map through the hole to the outside.", 0, 0, [this] { play_.show_leak = !play_.show_leak; }, leak, [this] { return play_.show_leak; }});
     actions_.add({"play.leak_next", "Follow the leak line", "Moves the camera one step along the red line, towards the hole.", ImGuiKey_L, 0, [this] { follow_leak(1); }, leak, {}});
     actions_.add({"play.leak_back", "Go back on the leak line", "", ImGuiMod_Shift | ImGuiKey_L, 0, [this] { follow_leak(-1); }, leak, {}});
+    const auto compiled = [this] { return views_.compiled.loaded(); };
+    actions_.add({"play.portals", "Show portals", "The openings through which the game looks from one part of the compiled map into the next. Many small ones slow the compiler and the game down.", 0, 0, [this] { views_.compiled.portals = !views_.compiled.portals, ++views_.compiled.version; }, compiled, [this] { return views_.compiled.portals; }});
+    actions_.add({"play.visible", "Only what the game draws from here", "Hides all that the game would leave out, seen from where the camera is.", 0, 0, [this] {
+        views_.compiled.only_visible = !views_.compiled.only_visible, ++views_.compiled.version;
+        if (views_.compiled.only_visible) editor_.settings.view_mode = draw_mode_id(DrawMode::lightmap), editor_.save_settings_soon();
+    }, compiled, [this] { return views_.compiled.only_visible; }});
     change("place.allies", "Allied spawn", "Where Allied players start.", 0, [this] { place_entity("team_CTF_bluespawn"); }, {});
     change("place.axis", "Axis spawn", "Where Axis players start.", 0, [this] { place_entity("team_CTF_redspawn"); }, {});
     change("place.light", "Light", "", 0, [this] { place_entity("light"); }, {});
@@ -146,7 +155,23 @@ void Workbench::add_actions() {
     actions_.add({"edit.palette", "Command palette...", "Finds every command by its name.", ImGuiMod_Ctrl | ImGuiKey_P, 0, [this] { actions_.open_palette(); }, {}, {}});
 
     const std::pair<DrawMode, const char*> modes[] = {{DrawMode::textured, "As the game shows the surfaces, with an even light."}, {DrawMode::lit, "Textures with the light of the 32 nearest light entities. Compiled lighting will differ."},
-                                                      {DrawMode::wireframe, "Edges only."}, {DrawMode::flat, "One colour for each texture."}, {DrawMode::overdraw, "Brighter where more surfaces lie behind each other."}};
+                                                      {DrawMode::wireframe, "Edges only."}, {DrawMode::flat, "One colour for each texture."}, {DrawMode::overdraw, "Brighter where more surfaces lie behind each other."},
+                                                      {DrawMode::lightmap, "The real light of the compiled map, without textures. Changes show after the next compile."}};
+    const auto prefab = [this] { return editor_.selected_prefab().has_value(); };
+    change("prefab.make", "Make prefab...", "Keeps the selection in a file, to place it many times. When you change one copy, you can update all.", 0, [this] { ask_prefab_ = true; }, some);
+    change("prefab.update", "Update prefab", "The file and all other copies become like the selected one.", 0, [this] { editor_.update_prefab(); }, prefab);
+    change("prefab.unlink", "Unlink prefab", "The selected copy becomes ordinary things, and does not follow the file any more.", 0, [this] { editor_.unlink_selected_prefab(); }, prefab);
+    change("prefab.refresh", "Refresh prefabs", "Brings in what changed in the files of the prefabs.", 0, [this] { editor_.refresh_prefabs(); }, {});
+    browser_.on_place = [this](const std::string& name) {
+        const Camera& camera = views_.camera();
+        const auto hits = editor_.visible_hits({camera.position, camera.forward()});
+        Vec3 place = camera.position + camera.forward() * (hits.empty() ? 512 : hits.front().distance);
+        for (int i = 0; i < 3; ++i) place[i] = std::round(place[i] / editor_.settings.grid_size) * editor_.settings.grid_size;
+        editor_.place_prefab(name, place);
+    };
+    editor_.on_prefabs = [this] { browser_.assets_changed(); };
+    editor_.on_prefab_saved = [this](const std::string& name) { prefab_picture_ = name; }; // pictures can only be made while a frame is drawn
+    actions_.add({"file.release", "Release...", "One pk3 for players: texts, pictures, and only the files that the map needs.", 0, 0, [this] { release_.open(); }, {}, {}});
     ImGuiKey key = ImGuiKey_1;
     for (const auto& [mode, help] : modes) {
         const std::string id = draw_mode_id(mode);
@@ -179,6 +204,7 @@ void Workbench::add_actions() {
     panel("window.compile", "Compile", &show_compile_);
     actions_.add({"window.bots", "Bots", "Where bots walk, what they want, and what they do when something happens.", ImGuiMod_Shift | ImGuiKey_F4, 0, [this] { show_bots(); }, {}, {}});
     actions_.add({"bots.generate", "Generate waypoints", "Looks where players can go in this map. Waypoints that you made stay.", 0, 0, [this] { show_bots(); editor_.bots.generate({}); }, [this] { return !editor_.bots.generating(); }, {}});
+    actions_.add({"help.first_map", "Your first map", "A list of steps from an empty map to playing it with bots. It notices what you have done.", 0, 0, [this] { guide_.open = !guide_.open; }, {}, [this] { return guide_.open; }});
     actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
@@ -229,7 +255,7 @@ void Workbench::draw_menus() {
             }
             ImGui::EndMenu();
         }
-        items({"file.save", "file.save_as", "", "file.games", "file.reload_assets", "", "file.quit"});
+        items({"file.save", "file.save_as", "file.release", "", "file.games", "file.reload_assets", "", "file.quit"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
@@ -246,16 +272,16 @@ void Workbench::draw_menus() {
     }
     if (ImGui::BeginMenu("Change")) {
         items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "",
-               "edit.apply_texture", "edit.fit"});
+               "edit.apply_texture", "edit.fit", "", "prefab.make", "prefab.update", "prefab.unlink", "prefab.refresh"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
-        items({"view.textured", "view.lit", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.inside", "view.edges", "view.tools", "view.entities", "view.animate", "",
+        items({"view.textured", "view.lit", "view.lightmap", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.inside", "view.edges", "view.tools", "view.entities", "view.animate", "",
                "view.frame", "view.frame_all"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Play")) {
-        items({"play.play", "play.here", "play.compile", "play.rebuild", "", "play.cancel", "play.stop_game", "", "play.leak", "play.leak_next", "play.leak_back"});
+        items({"play.play", "play.here", "play.compile", "play.rebuild", "", "play.cancel", "play.stop_game", "", "play.leak", "play.leak_next", "play.leak_back", "", "play.portals", "play.visible"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
@@ -263,7 +289,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
-        items({"help.about"});
+        items({"help.first_map", "help.about"});
         ImGui::EndMenu();
     }
     const std::string title = editor_.title() + (editor_.modified() ? " *" : "");
@@ -286,7 +312,7 @@ void Workbench::draw_toolbar() {
     ImGui::SetNextItemWidth(unit * 9);
     const DrawMode mode = draw_mode_from(editor_.settings.view_mode);
     if (ImGui::BeginCombo("##mode", to_string(mode))) {
-        for (const DrawMode m : {DrawMode::textured, DrawMode::lit, DrawMode::wireframe, DrawMode::flat, DrawMode::overdraw}) {
+        for (const DrawMode m : {DrawMode::textured, DrawMode::lit, DrawMode::lightmap, DrawMode::wireframe, DrawMode::flat, DrawMode::overdraw}) {
             if (ImGui::Selectable(to_string(m), m == mode)) actions_.run(std::string("view.") + draw_mode_id(m));
             tooltip(actions_.find(std::string("view.") + draw_mode_id(m))->help.c_str());
         }
@@ -376,6 +402,10 @@ void Workbench::draw_tools() {
     tool(Tool::select, "Select");
     tool(Tool::rotate, "Rotate");
     tool(Tool::faces, "Faces");
+    if (!guide_.open && editor_.path().empty()) {
+        if (ImGui::Button("Your first map", {room, 0})) actions_.run("help.first_map");
+        tooltip("Shows the steps from an empty map to playing it, one after the other.");
+    }
     heading("Build");
     tool(Tool::room, "Room");
     tool(Tool::block, "Block");
@@ -386,6 +416,7 @@ void Workbench::draw_tools() {
     tool(Tool::cone, "Cone");
     tool(Tool::arch, "Arch");
     tool(Tool::curve, "Curve");
+    tool(Tool::terrain, "Ground");
     heading("Change");
     tool(Tool::paint, "Paint");
     tool(Tool::points, "Corners");
@@ -532,7 +563,10 @@ void Workbench::draw_context_menu() {
         for (const char* id : ids) id[0] ? actions_.menu_item(id) : ImGui::Separator();
     };
     if (!editor_.selection().empty()) {
-        if (editor_.selection().size() == 1) ImGui::TextDisabled("%s", to_text(editor_.selection()[0], editor_.document()).c_str());
+        const auto chosen_prefab = editor_.selected_prefab();
+        const bool prefab_selected = chosen_prefab.has_value();
+        if (prefab_selected) ImGui::TextDisabled("Prefab %s", chosen_prefab->name.c_str());
+        else if (editor_.selection().size() == 1) ImGui::TextDisabled("%s", to_text(editor_.selection()[0], editor_.document()).c_str());
         else ImGui::TextDisabled("%zu objects", editor_.selection().size());
         items({"edit.duplicate", "edit.delete", "view.frame", ""});
         if (editor_.has_brushes()) {
@@ -552,6 +586,8 @@ void Workbench::draw_context_menu() {
             }
             items({"edit.apply_texture", "edit.hollow", "edit.carve", "edit.join", "edit.detail", "edit.structural", ""});
         }
+        items({prefab_selected ? "prefab.update" : "prefab.make"});
+        if (prefab_selected) items({"prefab.unlink"});
         items({"script.add", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
     } else {
         items({"tool.room", "tool.block", "tool.opening", "", "place.allies", "place.axis", "place.light", "place.model", ""});
@@ -563,6 +599,42 @@ void Workbench::draw_context_menu() {
     actions_.menu_item("play.here");
     actions_.menu_item("edit.show_all");
     ImGui::EndPopup();
+}
+
+void Workbench::draw_prefab_question() {
+    if (ask_prefab_) {
+        ask_prefab_ = false;
+        prefab_text_.clear();
+        ImGui::OpenPopup("Make prefab");
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal("Make prefab", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted("What is it called?");
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    const bool enter = ImGui::InputText("##name", &prefab_text_, ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string name = prefab_name(prefab_text_);
+    ImGui::TextDisabled("%s", name.empty() ? "Such as watch tower" : ("Its file will be " + name + ".map").c_str());
+    ImGui::BeginDisabled(name.empty());
+    if (ImGui::Button("Make it") || (enter && !name.empty())) {
+        editor_.save_prefab(name);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+// A small picture for the asset browser, taken of the selected copy.
+void Workbench::picture_of_prefab(const std::string& name) {
+    const Aabb box = editor_.selection_bounds();
+    if (box.empty()) return;
+    Camera camera;
+    camera.yaw = 45, camera.pitch = -25;
+    camera.frame(box, 1);
+    editor_.jobs.submit("Save picture", [this, image = views_.picture(camera.view(256, 256), views_.options(0)), file = editor_.prefab_folder() / (name + ".png"), &back = editor_.jobs](Job&) {
+        if (save_file(file, encode_png(image), {.backups = 0})) back.post_to_main([this] { browser_.assets_changed(); });
+    });
 }
 
 void Workbench::draw_recovery() {
@@ -894,10 +966,14 @@ void Workbench::draw_preferences() {
         slider("Fly speed", s.fly_speed, 50, 10000, "%.0f units per second", ImGuiSliderFlags_Logarithmic);
         slider("Brightness", s.brightness, 0.5f, 3, "%.1f");
         tooltip("ET textures are dark, because the game multiplies them with bright light.");
-        slider("Text size", s.text_size, 10, 28, "%.0f");
+        slider("Text size", s.text_size, 10, 36, "%.0f");
         if (done) {
             ImGui::GetStyle().FontSizeBase = static_cast<float>(s.text_size);
             editor_.save_settings_soon();
+        }
+        for (const auto& [name, value, help] : {std::tuple("High contrast", &s.high_contrast, "White on black, with a line around everything you can press."), std::tuple("Colours for colour-blind people", &s.safe_colors, "Good, warnings and errors become blue, yellow and pink."), std::tuple("Less movement", &s.calm, "Textures stand still, and the text cursor does not blink.")}) {
+            if (ImGui::Checkbox(name, value)) look_changed_ = true, editor_.save_settings_soon();
+            tooltip(help);
         }
         auto minutes = static_cast<float>(s.autosave_minutes);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
@@ -1065,12 +1141,27 @@ void Workbench::draw(double seconds, float seconds_passed) {
         if (was_playing_) show_compile_ = true, ImGui::SetWindowFocus("Compile");
         leak_place_ = 0;
     }
+    // A run makes a new one. Before that, the one of an earlier day will do.
+    // Only asked after a change, because the answer looks at the disk.
+    if (!play_.busy() && (editor_.path() != compiled_for_ || play_.runs != compiled_runs_)) {
+        compiled_for_ = editor_.path(), compiled_runs_ = play_.runs;
+        views_.compiled.load(play_.compiled_file());
+    }
     panel("Compile", show_compile_, [&] { draw_compile(); });
     panel("Messages", show_messages_, [&] { draw_messages(); });
     panel("Assets", show_assets_, [&] { browser_.draw(); });
 
     draw_objective();
+    draw_prefab_question();
+    if (!prefab_picture_.empty()) picture_of_prefab(std::exchange(prefab_picture_, {}));
+    release_.update();
+    release_.draw();
     setup_.draw();
+    guide_.draw();
+    if (std::exchange(look_changed_, false)) {
+        const Settings& s = editor_.settings;
+        apply_theme(static_cast<float>(s.text_size), std::max(ImGui::GetStyle().FontScaleDpi, 1.0f), {s.high_contrast, s.safe_colors, s.calm});
+    }
     draw_preferences();
     draw_about();
     if (show_shortcuts_) {

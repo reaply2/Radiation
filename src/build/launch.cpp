@@ -80,8 +80,8 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
         if (!at->is_regular_file(own)) continue;
         if (auto status = copy_changed(at->path(), maps / name / at->path().filename(), 0); !status) return status.error();
     }
-    const std::string shader = "q3map2_" + name + ".shader";
-    if (fs::is_regular_file(work.parent_path() / "scripts" / shader, ec)) {
+    for (const std::string& shader : {"q3map2_" + name + ".shader", "spline_" + name + ".shader"}) {
+        if (!fs::is_regular_file(work.parent_path() / "scripts" / shader, ec)) continue;
         if (auto status = copy_changed(work.parent_path() / "scripts" / shader, output / "etmain" / "scripts" / shader, 0); !status) return status.error();
     }
     // Text files that the game reads for this map (g_script.c, cg_loadpanel.c, g_sv_entities.c).
@@ -158,6 +158,7 @@ Result<ProcessOptions> launch_command(const GameProfile& profile, const std::str
     if (!profile.mod.empty() && !iequals(profile.mod, "etmain")) set("fs_game", profile.mod);
     set("sv_pure", "0"); // a loose map cannot be loaded otherwise
     set("logfile", "2"); // etconsole.log, for its errors
+    if (options.watch_script) set("g_scriptDebug", "1");
     if (options.screen != LaunchOptions::Screen::as_in_game) set("r_fullscreen", options.screen == LaunchOptions::Screen::full ? "1" : "0");
     if (options.screen == LaunchOptions::Screen::window) {
         set("r_mode", "-1");

@@ -2,6 +2,7 @@
 // Draws a scene. Geometry stays on the graphics card, and only objects that
 // changed are sent again. Each picture is a list of draw commands that is
 // filled once per material.
+#include "map/bsp.h"
 #include "map/mesh.h"
 #include "map/scene.h"
 #include "render/camera.h"
@@ -13,7 +14,7 @@
 
 namespace spline {
 
-enum class DrawMode { textured, lit, wireframe, flat, overdraw };
+enum class DrawMode { textured, lit, wireframe, flat, overdraw, lightmap };
 
 struct DrawOptions {
     DrawMode mode = DrawMode::textured;
@@ -23,6 +24,7 @@ struct DrawOptions {
     bool tool_surfaces = true;  // caulk, clip and others the game does not draw
     bool look_inside = false;   // caulk only as lines, so that one sees into rooms from outside
     bool entities = true;       // models and boxes
+    bool sky = true;            // false looks through it, for a picture from above
     bool overlay = false;       // the lines from set_overlay
     double seconds = 0;         // for moving textures
     double brightness = 1;      // of the 3D view
@@ -75,6 +77,8 @@ public:
     void select(const std::vector<std::uint32_t>& objects); // replaces the selection
 
     void set_overlay(std::span<const OverlayLine> lines);
+    void set_compiled(const BspMap* map); // what DrawMode::lightmap shows, copied to the card
+    void show_compiled(std::span<const std::uint32_t> indices); // only these of it
     void begin_frame(); // once, before the pictures of a frame
     void draw(const Scene& scene, const View& view, const DrawOptions& options, const Materials& materials, ViewTarget& target);
     void end_frame();
@@ -159,9 +163,11 @@ private:
     GLuint surfaces_array_ = 0, lines_array_ = 0, empty_array_ = 0;
     GLuint instance_buffer_ = 0, light_buffer_ = 0;
     std::size_t instance_capacity_ = 0;
-    Program surface_, line_, outline_, grid_, overlay_;
+    Program surface_, line_, outline_, grid_, overlay_, compiled_;
     GLuint overlay_buffer_ = 0;
     std::size_t overlay_room_ = 0, overlay_lines_ = 0;
+    GLuint compiled_array_ = 0, compiled_vertices_ = 0, compiled_indices_ = 0, compiled_lights_ = 0;
+    std::size_t compiled_count_ = 0;
 
     // One entry per scene object. Brushes own their geometry, models share it.
     std::vector<std::shared_ptr<const Geometry>> geometry_;

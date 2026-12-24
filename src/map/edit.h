@@ -97,6 +97,9 @@ private:
     std::unique_ptr<MapCommand> command_;
 };
 
+// Does this key name another entity? Not targetname itself.
+bool is_link_key(std::string_view key);
+
 // These objects alone, as a small map. The clipboard uses it.
 MapContent copy_objects(const MapContent& map, std::span<const ObjectId> ids);
 

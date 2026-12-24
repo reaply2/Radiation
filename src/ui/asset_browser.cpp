@@ -1,5 +1,6 @@
 #include "ui/asset_browser.h"
 
+#include "core/file_io.h"
 #include "core/platform.h"
 #include "ui/theme.h"
 #include "vfs/thumbnail.h"
@@ -14,7 +15,7 @@ namespace {
 constexpr std::size_t max_pictures = 1500; // about 100 MB of graphics memory
 constexpr std::size_t max_loading = 48;
 
-constexpr std::pair<AssetKind, const char*> kinds[] = {{AssetKind::texture, "Textures"}, {AssetKind::shader, "Shaders"}, {AssetKind::model, "Models"}, {AssetKind::sound, "Sounds"}};
+constexpr std::pair<AssetKind, const char*> kinds[] = {{AssetKind::texture, "Textures"}, {AssetKind::shader, "Shaders"}, {AssetKind::model, "Models"}, {AssetKind::sound, "Sounds"}, {AssetKind::prefab, "Prefabs"}};
 
 std::string_view short_name(std::string_view name) {
     const std::size_t slash = name.rfind('/');
@@ -62,13 +63,18 @@ const Thumbnails::Picture* Thumbnails::get(const std::string& name) {
         return it->second.ready ? &it->second.picture : nullptr;
     }
     // While scrolling fast most requests would be out of sight before they are done.
-    if (!editor_.assets || loading_ >= max_loading) return nullptr;
+    const bool prefab = name.starts_with("prefabs/");
+    if ((!editor_.assets && !prefab) || loading_ >= max_loading) return nullptr;
     if (entries_.size() >= max_pictures) drop_oldest();
     entries_[name].used = frame_;
     ++loading_;
-    editor_.jobs.submit("Make thumbnail", [this, alive = std::weak_ptr<bool>(alive_), name, assets = editor_.assets, cache = editor_.data_folder.empty() ? std::filesystem::path() : editor_.data_folder / "thumbnails", generation = generation_, &jobs = editor_.jobs](Job&) {
-        auto made = make_thumbnail(*assets->vfs, assets->shaders, name, cache);
-        auto image = std::make_shared<Image>(made ? std::move(*made) : Image{});
+    editor_.jobs.submit("Make thumbnail", [this, alive = std::weak_ptr<bool>(alive_), name, assets = editor_.assets, cache = editor_.data_folder.empty() ? std::filesystem::path() : editor_.data_folder / "thumbnails", generation = generation_, prefabs = editor_.prefab_folder(), prefab, &jobs = editor_.jobs](Job&) {
+        auto image = std::make_shared<Image>();
+        if (prefab) {
+            if (const auto data = read_file(prefabs / (name.substr(8) + ".png"), 16u << 20)) {
+                if (auto picture = decode_image(*data)) *image = std::move(*picture);
+            }
+        } else if (auto made = make_thumbnail(*assets->vfs, assets->shaders, name, cache)) *image = std::move(*made);
         jobs.post_to_main([this, alive, name, image, generation] {
             if (alive.expired() || generation != generation_) return;
             --loading_;
@@ -190,6 +196,7 @@ void AssetBrowser::draw_item(std::size_t index, float side) {
             editor_.use_texture(std::string(name.substr(9)));
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) editor_.apply_texture(std::string(name.substr(9)));
         }
+        if (item.kind == AssetKind::prefab && on_place && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) on_place(item.name);
         if (item.kind == AssetKind::sound && editor_.assets) sounds_.play(editor_.assets->vfs, item.name, [this](const Error& e) { editor_.report(e); });
     }
     if (ImGui::BeginDragDropSource()) {
@@ -231,6 +238,15 @@ void AssetBrowser::draw_item(std::size_t index, float side) {
 }
 
 void AssetBrowser::draw_details() {
+    if (chosen_kind_ == AssetKind::prefab && !chosen_.empty()) {
+        ImGui::TextUnformatted(chosen_.c_str());
+        ImGui::PushTextWrapPos(0);
+        if (on_place && ImGui::Button("Place it")) on_place(chosen_);
+        tooltip("In front of the camera. You can also drag it into the map.");
+        ImGui::TextDisabled("To change it, change one copy in the map, then right-click it and choose Update prefab. All other copies follow.");
+        ImGui::PopTextWrapPos();
+        return;
+    }
     if (chosen_.empty() || !editor_.assets) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("Choose something to see where it comes from.");
@@ -393,7 +409,8 @@ void AssetBrowser::draw() {
                 }
             }
         }
-        if (shown_->empty() && editor_.assets && !searching_) ImGui::TextDisabled("Nothing matches.");
+        if (shown_->empty() && !searching_ && filter_.kind == AssetKind::prefab) ImGui::TextDisabled("No prefabs yet. Select some things in the map and choose Change, Make prefab.");
+        else if (shown_->empty() && editor_.assets && !searching_) ImGui::TextDisabled("Nothing matches.");
     }
     ImGui::EndChild();
     if (wide) {

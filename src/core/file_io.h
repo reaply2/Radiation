@@ -21,6 +21,8 @@ struct FileStamp {
 };
 
 Result<std::string> read_file(const std::filesystem::path& path, std::uint64_t max_size);
+// What was added to a growing file since `from`, at most `max_size` of it.
+Result<std::string> read_file_from(const std::filesystem::path& path, std::uint64_t from, std::uint64_t max_size);
 FileStamp stamp_of(std::string_view contents);
 // Reads the file, so the answer does not depend on file times.
 Result<FileStamp> stamp_file(const std::filesystem::path& path, std::uint64_t max_size);

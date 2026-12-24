@@ -31,6 +31,7 @@ constexpr ToolInfo tools[] = {
     {Tool::paint, "tool.paint", "Paint textures", "Click a side to give it the current texture.", "1 1 7 1 7 4 1 4 1 1,7 2 9 2 9 6 4 6 4 7,3 7 5 7 5 9 3 9 3 7", ImGuiKey_U},
     {Tool::entity, "tool.entity", "Place entity", "Click where it should stand.", "5 1 9 5 5 9 1 5 5 1,5 3 5 7,3 5 7 5", ImGuiKey_E},
     {Tool::path, "tool.path", "Path", "Click point after point for a train or a vehicle to follow.", "1 8 3 4 6 5 9 1,0 7 2 7 2 9 0 9 0 7,8 0 10 0 10 2 8 2 8 0", 0},
+    {Tool::terrain, "tool.terrain", "Ground", "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.", "0 8 2 5 4 7 6 2 8 5 10 4,0 9 10 9", ImGuiKey_M},
     {Tool::bots, "tool.bots", "Waypoints", "Where bots can walk. Generate them in the Bots window, and change them here.", "1 8 4 5 6 7 9 2,0 7 2 7 2 9 0 9 0 7,3 4 5 4 5 6 3 6 3 4,8 1 10 1 10 3 8 3 8 1", ImGuiKey_N},
 };
 
@@ -159,6 +160,7 @@ void draw_icon(ImDrawList* list, const char* icon, ImVec2 at, float size, ImU32 
 
 void Tools::choose(Tool tool) {
     if (tool_ == Tool::bots && bots.dragging()) bots.cancel();
+    if (tool_ == Tool::terrain && terrain.dragging()) terrain.cancel();
     if (drag_ != Drag::none) editor_.cancel_live();
     drag_ = Drag::none;
     pressed_ = false;
@@ -194,6 +196,7 @@ void Tools::stop_drag() {
 
 void Tools::cancel() {
     if (tool_ == Tool::bots && bots.cancel()) return;
+    if (tool_ == Tool::terrain && terrain.cancel()) return;
     if (drag_ != Drag::none) {
         stop_drag();
     } else if (line_ready_) {
@@ -496,6 +499,10 @@ void Tools::find_grips() {
 void Tools::input(const PaneInput& pane) {
     if (tool_ == Tool::bots) {
         bots.input(pane);
+        return;
+    }
+    if (tool_ == Tool::terrain) {
+        terrain.input(pane);
         return;
     }
     find_grips();
@@ -1082,7 +1089,10 @@ void Tools::click(const PaneInput& pane) {
     } else if (io.KeyCtrl) {
         editor_.toggle(*id);
     } else {
-        editor_.select({*id});
+        // A prefab counts as one thing, until a second click on the same place.
+        const std::vector<ObjectId> all = with_prefab(editor_.document().content(), *id);
+        const bool had = all.size() > 1 && editor_.selection().size() == all.size() && editor_.selected(*id);
+        editor_.select(had ? std::vector<ObjectId>{*id} : all);
     }
 }
 
@@ -1422,6 +1432,7 @@ void Tools::draw_face(const PaneInput& pane, ImDrawList* list, const FaceRef& f,
 void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     if (tool_ == Tool::bots || editor_.settings.show_bots) bots.draw(pane, list, tool_ == Tool::bots);
     if (tool_ == Tool::bots) return;
+    if (tool_ == Tool::terrain) return terrain.draw(pane, list);
     draw_links(pane, list);
     const ImVec2 corner = pane.corner;
     const float unit = ImGui::GetFontSize();
@@ -1548,6 +1559,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     const char* camera = pane.flat() ? "" : "   |   Hold the right button and W A S D to fly";
     if (drag_ != Drag::none && drag_ != Drag::box && drag_ != Drag::sweep && drag_ != Drag::line) return "Type a number for an exact value, hold Ctrl to leave the grid, Escape cancels";
     if (tool_ == Tool::bots) return bots.hint() + camera;
+    if (tool_ == Tool::terrain) return terrain.hint() + camera;
     std::string text;
     switch (tool_) {
     case Tool::select:
@@ -1610,12 +1622,17 @@ void Tools::draw_options() {
         bots.draw_options();
         return;
     }
+    if (tool_ == Tool::terrain) {
+        terrain.draw_options(draw_texture);
+        return;
+    }
     const auto choice = [&](const char* name, int& value, int mine) {
         ImGui::SameLine();
         ImGui::RadioButton(name, &value, mine);
     };
     switch (tool_) {
-    case Tool::bots: break; // draws its own
+    case Tool::bots:
+    case Tool::terrain: break; // draw their own
     case Tool::select:
     case Tool::rotate: {
         ImGui::SameLine(0, unit);

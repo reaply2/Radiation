@@ -20,10 +20,12 @@ out vec3 world_normal;
 out vec2 st;
 out vec4 tint;
 flat out uint flags;
+out float cover; // of a second texture on a patch
 void main() {
     vec4 p = vec4(position, 1);
     world = vec3(dot(row0, p), dot(row1, p), dot(row2, p));
     world_normal = vec3(dot(row0.xyz, normal.xyz), dot(row1.xyz, normal.xyz), dot(row2.xyz, normal.xyz));
+    cover = normal.w < -0.25 ? -normal.w * 2 - 1 : 1;
     st = normal.w > 0.5 ? uv / texture_size : uv;
     if (turn != 0) {
         vec2 d = st - 0.5;
@@ -41,6 +43,7 @@ in vec3 world_normal;
 in vec2 st;
 in vec4 tint;
 flat in uint flags;
+in float cover;
 layout(binding = 0) uniform sampler2D picture;
 layout(binding = 1) uniform sampler2DArray sky_box;
 layout(std140, binding = 0) uniform Lights {
@@ -69,6 +72,12 @@ vec3 sky(vec3 d) {
 }
 
 void main() {
+    if (cover < 0.999) {
+        // A fine pattern instead of real mixing, so that no order is needed.
+        const float limits[16] = float[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+        ivec2 at = ivec2(gl_FragCoord.xy) & 3;
+        if (cover * 16 <= limits[at.y * 4 + at.x] + 0.5) discard;
+    }
     if (mode == 3) {
         result = vec4(0.10, 0.045, 0.02, 1);
         return;
@@ -114,6 +123,32 @@ void main() {
     }
     if ((flags & 1u) != 0u) c = vec4(mix(c.rgb, vec3(1.0, 0.55, 0.15), 0.28), max(c.a, 0.5));
     result = c;
+})";
+
+// The compiled map with its light, and no textures.
+inline constexpr const char* compiled_vertex = R"(#version 450 core
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 light;
+layout(location = 2) in vec4 color;
+uniform mat4 to_clip;
+out vec3 place;
+out vec4 tint;
+void main() {
+    place = light;
+    tint = color;
+    gl_Position = to_clip * vec4(position, 1);
+})";
+
+inline constexpr const char* compiled_fragment = R"(#version 450 core
+in vec3 place;
+in vec4 tint;
+layout(binding = 0) uniform sampler2DArray lights;
+out vec4 result;
+void main() {
+    vec3 c = place.z < 0 ? tint.rgb : texture(lights, place).rgb;
+    // As bright as in the game, see R_ColorShiftLightingBytes in tr_bsp.c.
+    c *= 4;
+    result = vec4(c / max(max(c.r, max(c.g, c.b)), 1), 1);
 })";
 
 // Thin lines, one pixel wide, for the wireframe and the edges of everything.
