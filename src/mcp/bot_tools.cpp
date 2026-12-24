@@ -64,6 +64,7 @@ Result<Source> find_source(Workspace& ws, const json& args) {
         out.opened = std::move(bots.opened);
         out.state = bots.state;
         if (bots.surfaces) out.surfaces = bots.surfaces;
+        if (bots.solids) bots.solids(out.map);
     } else if (!out.file.empty()) {
         out.opened = open_bots(out.file);
         out.data = out.opened.data;

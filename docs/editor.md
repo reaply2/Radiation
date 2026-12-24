@@ -130,6 +130,16 @@ A group is anything that you want to select and move together: brushes, doors, l
 
 A copy of a group is a group of its own. Groups are saved in the map in keys that the game ignores.
 
+### Models that stop players
+
+The game only draws a model, so players would walk through a chair. The editor adds invisible shapes when it compiles, and players, bullets and bots then stop at the model. Every model that you place gets this by itself.
+
+- **Collision** in the Inspector has three choices: **Fits its shape** makes up to 12 simple pieces, such as the seat, back and legs of a chair. **One box** is enough for a crate. **None** lets players walk through.
+- Select a model to see its shapes as green lines.
+- **Models that you placed earlier** are listed under **Problems**. **Fix** makes one solid, and **Fix all that is safe** all of them. Models named grass, bush, leaf or plant are not listed, and the leaves of a tree stay soft.
+
+The shapes follow the model when you move, turn or resize it. They are not in your map file, only in what the compiler gets.
+
 ### Prefabs
 
 A prefab is a part of a map that you use many times, such as a bunker or a lamp.
@@ -164,9 +174,18 @@ A script decides what happens in a map: doors that open after an event, messages
 A red node is an **event**, such as "When somebody uses it". When it happens, the nodes below run from top to bottom.
 
 - **Add a node:** drag from the dot below a node, or press Space, and write what should happen in plain words, such as "play a sound" or "open". Enter takes the first one. The name that the game uses stands beside it.
+- **Write a whole sentence:** `wait 2 s, then announce The gate opens, then trigger gate open_up` makes three nodes with their settings. Names in your map and your numbers are understood, also as `if hits is 3`, `add 1 to hits`, `repeat 5 times every 2 s` or `wait until hits is at least 2`. The green text shows what will be added.
+- **Often used here:** before you write anything, the list begins with what usually comes next, and with what this script did there before. Empty names are filled in when the editor can tell what you mean.
 - **Change it:** click a node. Its settings are on the right, with an explanation and an example. **Pick** lets you click the thing in the map that you mean. Sounds, paths and names have lists.
 - **Move around:** drag with the right button, and turn the wheel to zoom. Drag on empty ground to select several nodes. Copy, paste, delete and undo work as in the map. This window has its own undo steps.
-- **Decide something:** the flow nodes do what a script cannot do by itself: If, Repeat, One at random, Count to, Only once, Gate, and One after the other.
+- **Decide something:** the flow nodes do what a script cannot do by itself: If, Repeat, One at random, Count to, Only once, Gate, One after the other, and these:
+  - **If several** compares two or more numbers at once. All must fit, or any one.
+  - **Choose by number** has an output for each value, and one for all others.
+  - **Wait until** goes on once a number fits.
+  - **When all have happened** has several inputs, and goes on when each was reached. The inputs may come from different things, such as two generators.
+  - **By chance** says Yes as often as you like.
+- **See what starts what:** a violet line leads from a Tell node to the event that it starts. A double click on the node goes there. An event lists what starts it, and **In words** tells what it does.
+- **Find your way:** when not everything fits, a small overview is in the corner. Click or drag in it.
 - **Numbers** have names here, such as `doors_open`. The editor gives each one a place in the memory of the game, and shows how many are left.
 - **Functions:** select nodes that belong together and choose **Make a function of them...** to use them in more than one place, with settings of their own.
 
@@ -174,7 +193,7 @@ Below the nodes are three pages:
 
 - **Script text** is what the game reads. Click a line to go to its node. **Edit as text** lets you write it yourself, and nodes that you did not touch stay as they are.
 - **Test run** plays the script without the game. Press **Let something happen...** to send an event, and drag the time to see what ran, what waits, and all numbers. A red dot on a node stops the run there. This is a simulation of the script only, without players and physics.
-- **Problems** lists mistakes. The game does not start a map with an unknown action, so look here first.
+- **Problems** lists mistakes. The game does not start a map with an unknown action, so look here first. Many have a button that repairs them: it corrects a misspelled name, adds the event that is missing, or puts in a wait. The settings of the node have the same button.
 
 **One rule surprises everybody:** a thing runs only one event at a time. If a second one comes while the first waits, and the second waits too, the rest of the first never runs. Problems tells you where this can happen, and the test run shows it.
 

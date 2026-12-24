@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <unordered_map>
+#include <utility>
 #include <unordered_set>
 
 namespace spline {
@@ -116,6 +117,7 @@ const std::vector<FlowNode>& flow_nodes() {
             a.name = name, a.type = type, a.text = text, a.preset = preset, a.words = std::move(words);
             return a;
         };
+        const std::vector<std::string> compare{"==", "!=", "<", ">", "<=", ">=", "bit on", "bit off"};
         return std::vector<FlowNode>{
             {"branch", "If", "Compares a number and goes on in one of two ways.", "If gates_open is 2, end the round, or else show a message.", {""}, {"Yes", "No"},
              {arg("what", ArgType::variable, "A number, or for example: cvar g_gametype", ""), arg("is", ArgType::choice, "How to compare", "==", {"==", "!=", "<", ">", "<=", ">=", "bit on", "bit off"}), arg("value", ArgType::integer, "What to compare with", "1")}},
@@ -130,6 +132,19 @@ const std::vector<FlowNode>& flow_nodes() {
              {arg("at the start", ArgType::choice, "How it is when the map starts", "open", {"open", "closed"})}},
             {"loop", "Repeat", "Runs its first output again and again, with a pause in between.", "Blink a light every second.", {""}, {"Each time", "Done"},
              {arg("times", ArgType::text, "A number, or forever", "5"), arg("pause", ArgType::milliseconds, "Milliseconds between two rounds, at least 50. Without a pause the game would stop.", "1000")}},
+            {"check", "If several", "Compares two or more numbers at once, and goes on in one of two ways.", "If both generators are off and the gate is closed, sound the alarm.", {""}, {"Yes", "No"},
+             {arg("when", ArgType::choice, "All of these must be true, or any one of them is enough", "all", {"all", "any"}),
+              arg("what", ArgType::variable, "A number, or for example: cvar g_gametype", ""), arg("is", ArgType::choice, "How to compare", "==", compare), arg("value", ArgType::integer, "What to compare with", "1"),
+              arg("what", ArgType::variable, "A number, or for example: cvar g_gametype", ""), arg("is", ArgType::choice, "How to compare", "==", compare), arg("value", ArgType::integer, "What to compare with", "1")}},
+            {"switch", "Choose by number", "Goes on in the output that has the value of the number, or in Other.", "Stage 1 shows the first order, stage 2 the second one.", {""}, {"1", "2", "3", "Other"},
+             {arg("what", ArgType::variable, "A number, or for example: cvar g_gametype", ""), arg("values", ArgType::text, "The values that have an output, with spaces between them. At most 7", "1 2 3")}},
+            {"until", "Wait until", "Looks at a number again and again, and goes on once it fits.", "Wait until both switches are on, then open the gate.", {""}, {"Then"},
+             {arg("what", ArgType::variable, "A number, or for example: cvar g_gametype", ""), arg("is", ArgType::choice, "How to compare", "==", compare), arg("value", ArgType::integer, "What to compare with", "1"),
+              arg("look every", ArgType::milliseconds, "Milliseconds between two looks, at least 50", "500")}},
+            {"all", "When all have happened", "Goes on once each of its inputs was reached, in any order. The inputs may come from events of different things.", "When the radar and the fuel dump are both gone, the Allies win.", {"First", "Second"}, {"All done"},
+             {arg("inputs", ArgType::integer, "How many, 2 to 6", "2"), arg("start again", ArgType::choice, "Begin again when all have happened", "no", {"yes", "no"})}},
+            {"chance", "By chance", "Goes on in Yes as often as you say, and else in No.", "One time in four a plane flies over.", {""}, {"Yes", "No"},
+             {arg("percent", ArgType::integer, "0 is never, 100 is always", "50")}},
         };
     }();
     return nodes;
@@ -146,6 +161,7 @@ int output_count(const GraphNode& node) {
     if (node.kind == NodeKind::comment || node.kind == NodeKind::frame) return 0;
     if (node.kind != NodeKind::flow) return 1;
     if (node.name == "sequence" || node.name == "random") return std::clamp(node.args.empty() ? 2 : std::atoi(node.args[0].c_str()), 2, 8);
+    if (node.name == "switch") return static_cast<int>(switch_values(node).size()) + 1;
     const FlowNode* f = flow_node(node.name);
     return f ? static_cast<int>(f->outputs.size()) : 1;
 }
@@ -153,6 +169,7 @@ int output_count(const GraphNode& node) {
 int input_count(const GraphNode& node) {
     if (node.kind == NodeKind::comment || node.kind == NodeKind::frame || node.kind == NodeKind::event || node.kind == NodeKind::entry) return 0;
     if (node.kind != NodeKind::flow) return 1;
+    if (node.name == "all") return std::clamp(node.args.empty() ? 2 : std::atoi(node.args[0].c_str()), 2, 6);
     const FlowNode* f = flow_node(node.name);
     return f ? static_cast<int>(f->inputs.size()) : 1;
 }
@@ -161,8 +178,31 @@ std::string output_name(const GraphNode& node, int pin) {
     if (node.kind != NodeKind::flow) return {};
     if (node.name == "random") return std::to_string(pin + 1);
     if (node.name == "sequence") return pin == 0 ? "First" : "Then";
+    if (node.name == "switch") {
+        const std::vector<std::string> values = switch_values(node);
+        return pin < static_cast<int>(values.size()) ? values[static_cast<std::size_t>(pin)] : "Other";
+    }
     const FlowNode* f = flow_node(node.name);
     return f && pin < static_cast<int>(f->outputs.size()) ? f->outputs[static_cast<std::size_t>(pin)] : std::string();
+}
+
+std::string input_name(const GraphNode& node, int pin) {
+    if (node.kind != NodeKind::flow || pin < 0) return {};
+    static const std::vector<std::string> order{"First", "Second", "Third", "Fourth", "Fifth", "Sixth"};
+    if (node.name == "all") return pin < static_cast<int>(order.size()) ? order[static_cast<std::size_t>(pin)] : std::string();
+    const FlowNode* f = flow_node(node.name);
+    return f && pin < static_cast<int>(f->inputs.size()) ? f->inputs[static_cast<std::size_t>(pin)] : std::string();
+}
+
+std::vector<std::string> switch_values(const GraphNode& node) {
+    std::vector<std::string> out;
+    std::string word;
+    const std::string text = node.args.size() > 1 ? node.args[1] + " " : std::string();
+    for (const char c : text) {
+        if (c != ' ' && c != ',' && c != '\t') word += c;
+        else if (!word.empty() && out.size() < 7) out.push_back(std::exchange(word, {}));
+    }
+    return out;
 }
 
 // ---- Import and layout
@@ -224,7 +264,7 @@ NodeSize node_size(const GraphNode& node) {
     const bool keys = node.kind == NodeKind::action && takes_keys(node.name);
     const std::size_t rows = std::min<std::size_t>(keys ? (node.args.size() + 1) / 2 : node.args.empty() ? 0 : 1, 6);
     const float pins = output_count(node) > 1 ? 18.0f : 0.0f;
-    return {std::max(270.0f, 64.0f * static_cast<float>(output_count(node))), 30.0f + 18.0f * static_cast<float>(rows) + (node.comments.empty() && node.side_comment.empty() ? 0.0f : 18.0f) + (node.kind == NodeKind::event ? 18.0f : 0.0f) + pins};
+    return {std::max({270.0f, 64.0f * static_cast<float>(output_count(node)), 78.0f * static_cast<float>(input_count(node))}), 30.0f + 18.0f * static_cast<float>(rows) + (node.comments.empty() && node.side_comment.empty() ? 0.0f : 18.0f) + (node.kind == NodeKind::event ? 18.0f : 0.0f) + pins};
 }
 
 void arrange(Graph& graph, const std::vector<NodeId>* only) {

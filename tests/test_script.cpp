@@ -608,6 +608,71 @@ TEST_CASE("Flow nodes do what they say", "[script][graph]") {
         CHECK(seen.size() == 3);
         for (int i = 0; i < 3; ++i) CHECK(seen[std::to_string(i)] > 50);
     }
+    SECTION("If several") {
+        const NodeId set = b.add(spawn, 0, NodeKind::action, "accum", {"$hits", "set", "1"});
+        const NodeId check = b.add(set, 0, NodeKind::flow, "check", {"all", "$hits", "==", "1", "$power", "==", "0", "$hits", "<", "5"});
+        // The yes side changes a number, which must not make the no side run too.
+        const NodeId yes = b.say(check, 0, "yes");
+        b.add(yes, 0, NodeKind::action, "accum", {"$hits", "set", "9"});
+        b.say(check, 1, "no");
+        CHECK(b.run() == "yes ");
+        b.graph.change(check)->args = {"all", "$hits", "==", "1", "$power", "==", "1"};
+        CHECK(b.run() == "no ");
+        b.graph.change(check)->args = {"any", "$hits", "==", "7", "$power", "==", "0"};
+        CHECK(b.run() == "yes ");
+        b.graph.change(check)->args = {"any", "$hits", "==", "7", "$power", "==", "3"};
+        CHECK(b.run() == "no ");
+        // Every line of the script leads back to this node or to one that exists.
+        const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::etlegacy);
+        for (const auto& block : c.nodes) for (const auto& handler : block) for (const NodeId id : handler) CHECK(b.graph.find(id));
+    }
+    SECTION("Choose by number") {
+        const NodeId set = b.add(spawn, 0, NodeKind::action, "accum", {"$hits", "set", "2"});
+        const NodeId choose = b.add(set, 0, NodeKind::flow, "switch", {"$hits", "1, 2 4"});
+        REQUIRE(output_count(*b.graph.find(choose)) == 4);
+        CHECK(output_name(*b.graph.find(choose), 1) == "2");
+        CHECK(output_name(*b.graph.find(choose), 3) == "Other");
+        for (int i = 0; i < 4; ++i) b.say(choose, i, output_name(*b.graph.find(choose), i));
+        const char* expected[] = {"Other ", "1 ", "2 ", "Other ", "4 ", "Other "};
+        for (int i = 0; i < 6; ++i) {
+            b.graph.change(set)->args[2] = std::to_string(i);
+            CHECK(b.run() == expected[i]);
+        }
+        b.graph.change(choose)->args = {"$hits", ""};
+        CHECK_FALSE(compile_graph(b.graph, catalogue(), GameKind::etlegacy).problems.empty());
+    }
+    SECTION("Wait until") {
+        const NodeId until = b.add(spawn, 0, NodeKind::flow, "until", {"$power", ">=", "2", "500"});
+        b.say(until, 0, "power");
+        b.add(b.event("switch", "trigger", {"on"}), 0, NodeKind::action, "globalaccum", {"$power", "inc", "1"});
+        CHECK(b.run({{2000, "switch", "trigger", "on"}}).empty());
+        CHECK(b.run({{2000, "switch", "trigger", "on"}, {4000, "switch", "trigger", "on"}}) == "power ");
+        b.graph.change(until)->args[3] = "0";
+        CHECK_FALSE(compile_graph(b.graph, catalogue(), GameKind::etlegacy).problems.empty());
+    }
+    SECTION("When all have happened") {
+        const NodeId all = b.add(0, 0, NodeKind::flow, "all", {"3", "no"});
+        CHECK(input_count(*b.graph.find(all)) == 3);
+        b.say(all, 0, "won");
+        // From different things, so it needs a shared number.
+        const char* names[] = {"radar", "fuel", "gun"};
+        for (int i = 0; i < 3; ++i) REQUIRE(b.graph.connect({b.event(names[i], "trigger", {"gone"}), all, 0, static_cast<std::uint8_t>(i)}));
+        const auto at = [&](int t, int which) { return SimEvent{t, names[which], "trigger", "gone"}; };
+        CHECK(b.run({at(100, 2), at(200, 0), at(300, 2)}).empty());
+        CHECK(b.run({at(100, 2), at(200, 0), at(300, 2), at(400, 1), at(500, 1), at(600, 0), at(700, 2)}) == "won ");
+        b.graph.change(all)->args[1] = "yes";
+        CHECK(b.run({at(100, 2), at(200, 0), at(400, 1), at(500, 1), at(600, 0), at(700, 2)}) == "won won ");
+    }
+    SECTION("By chance") {
+        const NodeId chance = b.add(spawn, 0, NodeKind::flow, "chance", {"100"});
+        b.say(chance, 0, "yes");
+        b.say(chance, 1, "no");
+        CHECK(b.run() == "yes ");
+        b.graph.change(chance)->args[0] = "0";
+        CHECK(b.run() == "no ");
+        b.graph.change(chance)->args[0] = "101";
+        CHECK_FALSE(compile_graph(b.graph, catalogue(), GameKind::etlegacy).problems.empty());
+    }
     SECTION("Two wires into one node") {
         const NodeId iff = b.add(spawn, 0, NodeKind::flow, "branch", {"$hits", "==", "0"});
         const NodeId yes = b.say(iff, 0, "yes"), no = b.say(iff, 1, "no");

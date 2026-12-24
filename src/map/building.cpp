@@ -1,3 +1,4 @@
+#include "map/solid.h"
 #include "map/building.h"
 
 #include "core/platform.h"
@@ -113,6 +114,10 @@ Result<ObjectId> add_point_entity(MapEdit& edit, const Catalogue& catalogue, std
     // The game skips spawn points without flag 2, see SelectRandomTeamSpawnPoint in g_team.c.
     if (classname == "team_CTF_redspawn" || classname == "team_CTF_bluespawn") {
         if (auto s = edit.set_key(*entity, "spawnflags", "2"); !s) return s.error();
+    }
+    // Without it players walk through the model.
+    if (classname == "misc_model") {
+        if (auto s = edit.set_key(*entity, model_solid_key, "shape"); !s) return s.error();
     }
     if (classname == "light") {
         if (auto s = edit.set_key(*entity, "light", "300"); !s) return s.error();

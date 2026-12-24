@@ -1,7 +1,9 @@
+#include "map/solid.h"
 #include "map/check.h"
 
 #include "core/platform.h"
 #include "map/brush_geometry.h"
+#include "map/scene.h"
 #include "map/shapes.h"
 
 #include <algorithm>
@@ -41,6 +43,7 @@ const char* to_string(Fix fix) {
     case Fix::remove_target: return "Clear the target";
     case Fix::add_spawn_area:
     case Fix::add_view: return "Add it";
+    case Fix::make_solid: return "Make it solid";
     }
     return "";
 }
@@ -81,6 +84,7 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
     // The same function ends the game with "No spawnpoints found".
     if (catalogue && spawn != 0 && !area) add(Severity::error, spawn, "The map has no spawn area (team_WOLF_objective). The game stops when a player joins.", Fix::add_spawn_area);
     if (catalogue && spawn != 0 && !has_view(map)) add(Severity::error, spawn, "The map has no view for spectators and for the end of a round (info_player_intermission). The game stops when it needs one.", Fix::add_view);
+    std::vector<Aabb> clips; // made by hand, to stop players at a model
     std::unordered_multimap<std::uint64_t, const Brush*> solids;
     solids.reserve(stats.brushes);
     for (std::size_t e = 0; e < map.entities.size(); ++e) {
@@ -112,6 +116,7 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             }
             if (!shape.usable()) continue;
             const Vec3 size = shape.bounds.size();
+            if (!brush->faces.empty() && ascii_lower(map.shaders.name(brush->faces[0].shader)).starts_with("common/clip")) clips.push_back(shape.bounds);
             if (std::max({size.x, size.y, size.z}) < 1) add(Severity::warning, p->id, "This brush is smaller than one unit. The compiler may drop it.", Fix::remove_object);
             const std::uint64_t key = box_key(shape.bounds, brush->faces.size());
             const auto [first, last] = solids.equal_range(key);
@@ -120,6 +125,22 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             else add(Severity::warning, p->id, "Another brush has exactly the same shape and place.", Fix::remove_object);
         }
     }
+    std::size_t soft = 0;
+    for (const Entity& entity : map.entities) {
+        const std::string *model = entity.find("model"), *flags = entity.find("spawnflags");
+        if (!iequals(entity.classname(), "misc_model") || !model) continue;
+        if (const std::string* solid = entity.find(model_solid_key); solid && !solid->empty()) continue;
+        // Flags from 2 up can ask q3map2 for a brush at each triangle.
+        if (flags && (std::atoi(flags->c_str()) & ~5) != 0) continue;
+        const std::string file = ascii_lower(*model);
+        if (file.find("grass") != std::string::npos || file.find("bush") != std::string::npos || file.find("leaf") != std::string::npos || file.find("plant") != std::string::npos) continue;
+        Vec3 at;
+        if (const std::string* origin = entity.find("origin")) parse_vector(*origin, at);
+        const auto around = [&](const Aabb& box) { return at.x > box.min.x - 16 && at.y > box.min.y - 16 && at.z > box.min.z - 16 && at.x < box.max.x + 16 && at.y < box.max.y + 16 && at.z < box.max.z + 16; };
+        if (std::any_of(clips.begin(), clips.end(), around) || ++soft > 200) continue;
+        add(Severity::info, entity.id, "Players walk through this model: " + model->substr(model->find_last_of("/\\") + 1) + ".", Fix::make_solid);
+    }
+
     return out;
 }
 
@@ -140,6 +161,7 @@ bool has_view(const MapContent& map) {
 Status apply_fix(MapEdit& edit, ObjectId object, Fix fix) {
     switch (fix) {
     case Fix::none: return {};
+    case Fix::make_solid: return edit.set_key(object, model_solid_key, "shape");
     case Fix::remove_object: return edit.remove(std::span(&object, 1));
     case Fix::add_spawn_area: {
         const auto& all = edit.document().content().entities;

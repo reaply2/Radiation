@@ -1,7 +1,7 @@
 #pragma once
 // The Script window: a canvas with nodes, the settings of the chosen one, the
 // script as text, and a test run without the game.
-#include "script/node_list.h"
+#include "script/assist.h"
 #include "ui/editor.h"
 #include "ui/play.h"
 
@@ -97,6 +97,13 @@ private:
     std::optional<GraphWire> wire_at(ImVec2 screen) const;
     void open_pending(Pending pending);
     void add_node(const NodeOffer& offer);
+    void add_nodes(const std::vector<NodeOffer>& offers); // one below the other
+    void repair(const GraphProblem& problem);
+    bool fix_button(const GraphProblem& problem);
+    AssistPlace assist_place() const; // where the search puts its node
+    void draw_links(ImDrawList* list, ImVec2 low, ImVec2 high);
+    void draw_related(const GraphNode& node);
+    bool draw_overview(ImDrawList* list, ImVec2 low, ImVec2 high); // true while the mouse is on it
     void go_to(float x, float y, float w, float h);
     void run_test();
     std::string new_entity_name(const Entity& entity, const char* key) const;
@@ -126,6 +133,16 @@ private:
 
     std::vector<NodeOffer> offers_;
     std::vector<const NodeOffer*> found_;
+    std::vector<const NodeOffer*> usual_; // often come next
+    std::vector<NodeOffer> typed_;         // what the text means, with settings
+    std::string typed_text_;
+    std::vector<std::pair<NodeId, NodeId>> told_; // from what starts an event to that event
+    std::uint64_t told_version_ = 0;
+    NodeId words_node_ = 0;
+    std::uint64_t words_version_ = 0;
+    std::string words_;
+    std::vector<std::pair<NodeId, std::string>> started_by_;
+    bool on_overview_ = false, over_overview_ = false; // dragging in it, or only the mouse on it
     std::string search_, searched_ = "\x01";
     int search_row_ = 0;
     bool search_open_ = false, search_opening_ = false, menu_opening_ = false;

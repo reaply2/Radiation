@@ -12,6 +12,9 @@ Date: 2026-12-23. Status: accepted.
 - The list of events and actions comes from the source of both games. `tools/read_script_source.cpp` reads the names and words, and a test fails when our descriptions do not fit them.
 - The simulator follows `G_Script_ScriptChange` and `G_Script_ScriptRun`, and nothing else of the game. It is always called a simulation.
 - Ready-made objectives add plain entities and plain events. Nothing marks them afterwards, so they can be changed like everything else.
+- **Some flow nodes stand for others** (2026-12-24): If several, Choose by number and Wait until become If nodes just before the script is written, so there is only one way to compare. When all have happened keeps a bit for each input in one number. It is a shared number when events of different things lead to the node.
+- **Sentences are read by fixed rules,** without a language model or the network. Only names of the map, numbers, times and the words of the catalogue count. What often comes next is our own short list, and what the open script did before.
+- **A fix is data in the problem,** made by the check that found it, and one function applies it to the graph as one undo step.
 
 ## Consequences
 

@@ -1,5 +1,6 @@
 #include "ui/inspector.h"
 
+#include "map/solid.h"
 #include "core/platform.h"
 #include "ui/theme.h"
 
@@ -331,9 +332,29 @@ void Inspector::draw_entity(ObjectId id) {
             }
         }
     }
+    if (iequals(classname, "misc_model")) {
+        static constexpr std::pair<const char*, const char*> kinds[] = {{"shape", "Fits its shape"}, {"box", "One box"}, {"none", "None, players walk through"}};
+        const std::string* now = find(model_solid_key);
+        const char* shown = kinds[2].second;
+        for (const auto& [value, text] : kinds) {
+            if (now && *now == value) shown = text;
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Collision");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##solid", shown)) {
+            for (const auto& [value, text] : kinds) {
+                if (ImGui::Selectable(text, text == shown)) editor_.set_key(model_solid_key, value);
+            }
+            ImGui::EndCombo();
+        }
+        tooltip("What stops players and bullets. The green lines in the 3D view show it. The editor adds the invisible shapes when it compiles, and leaves out leaves and grass.");
+    }
     if (begin_table("##keys")) {
         for (const KeyValue& kv : keys) {
             if (kv.key == "classname" && at.entity == 0) continue;
+            if (kv.key == model_solid_key && iequals(classname, "misc_model")) continue; // the list above
             draw_key(known, kv.key, kv.value);
         }
         ImGui::EndTable();

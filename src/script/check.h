@@ -29,11 +29,30 @@ struct ScriptPlace { // in a Script
     friend bool operator==(const ScriptPlace&, const ScriptPlace&) = default;
 };
 
+// What a click can do about a problem. apply_fix in assist.h does it.
+struct ScriptFix {
+    enum class Kind : std::uint8_t {
+        none,
+        name,         // the action or event is called `to`
+        value,        // the setting `from` becomes `to`
+        remove_value, // the setting `from` goes
+        add_event,    // `to` gets an event `from`, with a name for it after a space
+        wait_before,  // a wait of one second in front of it
+        add_wait,     // the node at `place` gets the word wait
+        remove_node,
+        add_number,   // a number called `to`
+        share_number, // all scripts see the number `to`
+    } kind = Kind::none;
+    std::string from, to;
+    ScriptPlace place;
+};
+
 struct ScriptProblem {
     Severity severity = Severity::warning;
     std::string message, hint;
     std::uint32_t line = 0; // 0 when unknown
     ScriptPlace place;
+    ScriptFix fix;
 };
 
 struct ScriptCheck {

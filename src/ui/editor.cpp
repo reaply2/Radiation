@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "core/platform.h"
 #include "core/profile.h"
+#include "map/solid.h"
 #include "map/check.h"
 
 #include <nlohmann/json.hpp>
@@ -20,14 +21,6 @@ namespace {
 
 std::string file_name(const fs::path& path) { return path_to_utf8(path.filename()); }
 
-std::string model_file(const Vfs& vfs, const std::string& name) {
-    const std::string base = name.substr(0, name.rfind('.'));
-    // R_RegisterModel in tr_model.c tries .mdc before .md3 whatever the name says.
-    for (const char* extension : {".mdc", ".md3"}) {
-        if (vfs.contains(base + extension)) return base + extension;
-    }
-    return vfs.contains(name) ? name : std::string();
-}
 
 AssetList list_assets(const Assets& assets) {
     AssetList list;
@@ -677,6 +670,9 @@ void Editor::drop_asset(const AssetItem& asset, const Ray& ray, bool flat_view) 
         if (!entity) return entity.error();
         made = *entity;
         if (auto s = step.set_key(made, "origin", origin); !s) return s;
+        if (model) {
+            if (auto s = step.set_key(made, model_solid_key, "shape"); !s) return s;
+        }
         return step.set_key(made, model ? "model" : "noise", asset.name);
     });
     if (done) select({made});

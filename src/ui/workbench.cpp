@@ -716,7 +716,7 @@ void Workbench::draw_problems() {
             ImGui::PushID(number);
             if (ImGui::SmallButton("Fix")) editor_.fix(p);
             ImGui::PopID();
-            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
+            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::make_solid ? "Adds invisible shapes when the map is compiled, so that players and bullets stop at it. Undo takes it back." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
             ImGui::SameLine();
         }
         line(number++, p.severity, p.text, p.object);

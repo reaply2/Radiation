@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <charconv>
 #include <map>
+#include <memory>
 #include <set>
 #include <unordered_map>
 
@@ -21,6 +22,12 @@ namespace spline {
 namespace {
 
 constexpr int max_depth = 60; // of constructs inside each other
+
+// Some flow nodes stand for several simpler ones, which exist only here. They
+// get ids that lead back to the node of the graph. The first one keeps its id.
+constexpr NodeId made_bit = 0x80000000;
+constexpr NodeId made_id(NodeId id, std::size_t i) { return made_bit | id << 4 | static_cast<NodeId>(i); }
+constexpr NodeId real_id(NodeId id) { return id & made_bit ? (id & ~made_bit) >> 4 : id; }
 
 bool parse_int(const std::string& s, int& out) {
     const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), out);
@@ -61,6 +68,9 @@ public:
             out_wires_[key(w.from, w.pin)] = {w.to, w.to_pin};
             ++incoming_[w.to];
         }
+        for (const Graph::NodePtr& n : graph.nodes) {
+            if (n->kind == NodeKind::flow && n->id < 1u << 27) expand(*n);
+        }
         envs_.emplace_back();
         thens_.emplace_back();
         for (const Graph::NodePtr& n : graph.nodes) {
@@ -85,7 +95,7 @@ public:
             const std::string owner = v.owner.empty() ? "game_manager" : ascii_lower(v.owner);
             const auto it = by_name.find(owner);
             const bool ready = it != by_name.end() && std::any_of(events[it->second].begin(), events[it->second].end(), [](const GraphNode* e) { return iequals(e->name, "spawn"); });
-            if (!ready) problem(0, Severity::error, "'" + v.name + "' cannot begin with " + std::to_string(v.start) + ", because '" + owner + "' has no event 'When the map starts'.", "Add that event, or let it begin with 0.");
+            if (!ready) problem(0, Severity::error, "'" + v.name + "' cannot begin with " + std::to_string(v.start) + ", because '" + owner + "' has no event 'When the map starts'.", "Add that event, or let it begin with 0.", {ScriptFix::Kind::add_event, "spawn", owner, {}});
         }
 
         for (std::size_t b = 0; b < blocks.size(); ++b) {
@@ -160,7 +170,87 @@ private:
         return it == out_wires_.end() ? Target{0, 0} : it->second;
     }
 
-    void problem(NodeId node, Severity severity, std::string message, std::string hint = {}) {
+    void link(NodeId from, int pin, Target to) {
+        if (!to.first) return;
+        out_wires_[key(from, pin)] = to;
+        ++incoming_[to.first];
+    }
+    Target cut_off(NodeId from, int pin) {
+        const Target t = follow(from, pin);
+        if (t.first) --incoming_[t.first], out_wires_.erase(key(from, pin));
+        return t;
+    }
+    void stand_in(NodeId id, NodeKind kind, const char* name, std::vector<std::string> args) {
+        auto node = std::make_unique<GraphNode>();
+        node->id = id, node->kind = kind, node->name = name, node->args = std::move(args);
+        nodes_[id] = node.get();
+        made_.push_back(std::move(node));
+    }
+
+    void expand(const GraphNode& node) {
+        const NodeId id = node.id;
+        const auto arg = [&](std::size_t i) { return i < node.args.size() ? node.args[i] : std::string(); };
+        if (node.name == "check") {
+            const std::size_t count = node.args.size() < 4 ? 1 : std::min<std::size_t>((node.args.size() - 1) / 3, 8);
+            const bool any = iequals(arg(0), "any");
+            const Target yes = cut_off(id, 0), no = cut_off(id, 1);
+            for (std::size_t i = 0; i < count; ++i) {
+                const NodeId now = i == 0 ? id : made_id(id, i);
+                stand_in(now, NodeKind::flow, "branch", {arg(1 + i * 3), arg(2 + i * 3), arg(3 + i * 3)});
+                const Target next = i + 1 < count ? Target{made_id(id, i + 1), 0} : any ? no : yes;
+                link(now, 0, any ? yes : next);
+                link(now, 1, any ? next : no);
+            }
+        } else if (node.name == "switch") {
+            const std::vector<std::string> values = switch_values(node);
+            std::vector<Target> targets;
+            for (std::size_t i = 0; i <= values.size(); ++i) targets.push_back(cut_off(id, static_cast<int>(i)));
+            if (values.empty()) problem(id, Severity::error, "This node has no values to choose from.", "Write them with spaces between, such as 1 2 3.");
+            for (std::size_t i = 0; i < std::max<std::size_t>(values.size(), 1); ++i) {
+                const NodeId now = i == 0 ? id : made_id(id, i);
+                stand_in(now, NodeKind::flow, "branch", {arg(0), "==", values.empty() ? "0" : values[i]});
+                if (!values.empty()) link(now, 0, targets[i]);
+                link(now, 1, i + 1 < values.size() ? Target{made_id(id, i + 1), 0} : targets.back());
+            }
+        } else if (node.name == "until") {
+            int pause = 0;
+            if (!parse_int(arg(3), pause) || pause < 50 || pause > 10000000) problem(id, Severity::error, "'" + arg(3) + "' is not possible for the time between two looks.", "Use at least 50 milliseconds.");
+            stand_in(id, NodeKind::flow, "branch", {arg(0), arg(1), arg(2)});
+            stand_in(made_id(id, 1), NodeKind::action, "wait", {std::to_string(std::max(pause, 50))});
+            link(id, 1, {made_id(id, 1), 0});
+            link(made_id(id, 1), 0, {id, 0});
+        } else if (node.name == "all") {
+            // Events of different things need a number that all of them see.
+            std::set<std::string> blocks;
+            for (const Graph::NodePtr& n : graph_.nodes) {
+                if (n->kind == NodeKind::event && blocks.size() < 2 && leads_to(n->id, id)) blocks.insert(ascii_lower(n->block));
+            }
+            if (blocks.size() > 1) wide_.insert(id);
+        }
+    }
+
+    // Also through calls of functions.
+    bool leads_to(NodeId from, NodeId to) const {
+        std::vector<NodeId> open{from};
+        std::set<NodeId> seen{from};
+        while (!open.empty()) {
+            const NodeId now = open.back();
+            open.pop_back();
+            if (now == to) return true;
+            for (const GraphWire& w : graph_.wires) {
+                if (w.from == now && seen.insert(w.to).second) open.push_back(w.to);
+            }
+            const GraphNode* n = graph_.find(now);
+            if (!n || n->kind != NodeKind::call) continue;
+            for (const Graph::NodePtr& e : graph_.nodes) {
+                if (e->kind == NodeKind::entry && iequals(e->name, n->name) && seen.insert(e->id).second) open.push_back(e->id);
+            }
+        }
+        return false;
+    }
+
+    void problem(NodeId node, Severity severity, std::string message, std::string hint = {}, ScriptFix fix = {}) {
+        node = real_id(node);
         for (const GraphProblem& p : out_.problems) {
             if (p.node == node && p.message == message) return;
         }
@@ -169,6 +259,7 @@ private:
         p.message = std::move(message);
         p.hint = std::move(hint);
         p.node = node;
+        p.fix = std::move(fix);
         out_.problems.push_back(std::move(p));
     }
 
@@ -177,7 +268,7 @@ private:
         action.name = std::move(name);
         action.args = std::move(args);
         w.handler.actions.push_back(std::move(action));
-        w.nodes.push_back(node);
+        w.nodes.push_back(real_id(node));
     }
 
     void finish(Writer w) {
@@ -220,8 +311,8 @@ private:
 
     const GraphVariable* variable(NodeId node, const std::string& name) {
         const GraphVariable* v = graph_.variable(name);
-        if (!v) problem(node, Severity::error, "There is no number called '" + name + "'.", "Add it under Numbers, or choose another one.");
-        else if (!v->owner.empty() && !iequals(v->owner, block_->name)) problem(node, Severity::error, "'" + v->name + "' belongs to '" + v->owner + "', and '" + block_->name + "' cannot see it.", "Let all scripts share it.");
+        if (!v) problem(node, Severity::error, "There is no number called '" + name + "'.", "Add it under Numbers, or choose another one.", {ScriptFix::Kind::add_number, {}, name, {}});
+        else if (!v->owner.empty() && !iequals(v->owner, block_->name)) problem(node, Severity::error, "'" + v->name + "' belongs to '" + v->owner + "', and '" + block_->name + "' cannot see it.", "Let all scripts share it.", {ScriptFix::Kind::share_number, {}, v->name, {}});
         return v;
     }
 
@@ -271,15 +362,15 @@ private:
     std::string helper(NodeId node, std::string id, std::function<void(Writer&)> body) {
         const auto [it, fresh] = labels_.try_emplace(std::move(id));
         if (!fresh) return it->second;
-        std::string name = std::string(helper_prefix) + std::to_string(node);
-        if (const int n = names_[node]++; n > 0) name += "_" + std::to_string(n + 1);
+        std::string name = std::string(helper_prefix) + std::to_string(real_id(node));
+        if (const int n = names_[real_id(node)]++; n > 0) name += "_" + std::to_string(n + 1);
         it->second = name;
         queue_.push_back([this, node, name, event = event_, body = std::move(body)] {
             event_ = event;
             ScriptHandler handler;
             handler.event = "trigger";
             handler.params = {name};
-            Writer w{handler, {node}};
+            Writer w{handler, {real_id(node)}};
             body(w);
             finish(std::move(w));
         });
@@ -321,7 +412,7 @@ private:
                 for (const std::string& a : node.args) action.args.push_back(value_of(a, env));
                 fix_variable(id, action);
                 w.handler.actions.push_back(std::move(action));
-                w.nodes.push_back(id);
+                w.nodes.push_back(real_id(id));
                 break;
             }
             case NodeKind::flow: flow(w, node, pin, env, then); return;
@@ -496,6 +587,18 @@ private:
             if (pin == 0) return split(w, id, {"accum", number, "==", open ? 0 : 1}, {}, follow(id, 0), {0, 0}, env, then);
             put(w, id, "accum", {number, "set", (pin == 1) == open ? "0" : "1"});
             end(w, then);
+        } else if (node.name == "chance") {
+            const std::string number = temp(id);
+            const int percent = count_of(node, 0, env, 0, 100, "the chance");
+            put(w, id, "accum", {number, "random", "100"});
+            split(w, id, {"accum", number, "<", percent}, {}, follow(id, 0), follow(id, 1), env, then);
+        } else if (node.name == "all") {
+            // A bit for each input. 1 << 30 marks that it is over.
+            const std::string number = temp(id), action = wide_.contains(id) ? "globalaccum" : "accum";
+            const int inputs = input_count(node);
+            const bool again = node.args.size() > 1 && iequals(node.args[1], "yes");
+            put(w, id, action, {number, "bitset", std::to_string(std::min(pin, inputs - 1))});
+            split(w, id, {action, number, "==", (1 << inputs) - 1}, {{number, "set", again ? "0" : "1073741824"}}, follow(id, 0), {0, 0}, env, then);
         } else if (node.name == "loop") {
             put(w, id, "accum", {temp(id), "set", "0"});
             put(w, id, "trigger", {"self", loop_top(id, env, then)});
@@ -562,7 +665,7 @@ private:
             out[name] = std::min(next, limit - 1);
             ++next;
         }
-        if (missing) problem(0, Severity::error, who + " needs " + std::to_string(missing) + " more numbers than the game has (" + std::to_string(limit) + ").", "Use fewer named numbers, or fewer Count, Repeat, Once, Gate and Random nodes.");
+        if (missing) problem(0, Severity::error, who + " needs " + std::to_string(missing) + " more numbers than the game has (" + std::to_string(limit) + ").", "Use fewer named numbers, or fewer Count, Repeat, Once, Gate, Random, Chance and All nodes.");
         return out;
     }
 
@@ -617,10 +720,15 @@ private:
         each([&](std::string& arg) {
             if (int n = 0; parse_int(arg, n)) taken.insert(n);
         });
+        std::set<std::string> own; // of nodes that several things reach
+        each([&](std::string& arg) {
+            if (arg.starts_with("$~")) own.insert(arg);
+        });
         std::vector<std::string> wanted;
         for (const GraphVariable& v : graph_.variables) {
             if (v.owner.empty()) wanted.push_back("$" + ascii_lower(v.name));
         }
+        wanted.insert(wanted.end(), own.begin(), own.end());
         const int limit = ScriptLimits::globalaccum(game_);
         const auto places = give(taken, wanted, limit, "The map");
         each([&](std::string& arg) {
@@ -639,6 +747,8 @@ private:
     GameKind game_;
     CompiledGraph out_;
     std::unordered_map<NodeId, const GraphNode*> nodes_;
+    std::vector<std::unique_ptr<GraphNode>> made_;
+    std::set<NodeId> wide_; // count in a shared number
     std::unordered_map<std::uint64_t, Target> out_wires_;
     std::unordered_map<NodeId, int> incoming_;
     std::unordered_map<std::string, NodeId> entries_;
@@ -681,6 +791,7 @@ std::vector<GraphProblem> check_graph(const Graph& graph, const CompiledGraph& c
         GraphProblem g;
         static_cast<ScriptProblem&>(g) = std::move(p);
         g.node = compiled.node_at(g.place);
+        if (g.fix.place.block != UINT32_MAX) g.fix_node = compiled.node_at(g.fix.place);
         if (const auto it = lines.find({g.place.block, g.place.handler, g.place.action}); it != lines.end()) g.line = it->second;
         // One node that is written several times has one problem.
         if (g.node && std::any_of(out.begin(), out.end(), [&](const GraphProblem& o) { return o.node == g.node && o.message == g.message; })) continue;
@@ -707,6 +818,7 @@ std::vector<GraphProblem> check_graph(const Graph& graph, const CompiledGraph& c
         g.severity = Severity::warning;
         g.message = "No event leads to this node, so it never runs.";
         g.hint = "Connect it, or delete it.";
+        g.fix.kind = ScriptFix::Kind::remove_node;
         g.node = n->id;
         out.push_back(std::move(g));
     }

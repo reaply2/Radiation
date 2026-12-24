@@ -108,6 +108,9 @@ const FlowNode* flow_node(std::string_view name);
 int output_count(const GraphNode& node); // how many pins it has
 int input_count(const GraphNode& node);
 std::string output_name(const GraphNode& node, int pin);
+std::string input_name(const GraphNode& node, int pin);
+// The values of a "Choose by number" node, from "1 2 3".
+std::vector<std::string> switch_values(const GraphNode& node);
 
 // ---- Between script and graph
 Graph import_script(const Script& script);
@@ -120,6 +123,7 @@ NodeSize node_size(const GraphNode& node); // on the canvas
 
 struct GraphProblem : ScriptProblem {
     NodeId node = 0;
+    NodeId fix_node = 0; // the node at fix.place
 };
 struct CompiledGraph {
     Script script;

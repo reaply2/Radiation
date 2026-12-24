@@ -1,0 +1,189 @@
+#include "script/assist.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <filesystem>
+
+using namespace spline;
+
+namespace {
+
+const ScriptCatalogue& catalogue() {
+    static const ScriptCatalogue c = [] {
+        auto loaded = ScriptCatalogue::load(std::filesystem::path(SPLINE_DATA) / "catalogue");
+        REQUIRE(loaded);
+        return std::move(*loaded);
+    }();
+    return c;
+}
+
+struct World {
+    Graph graph;
+    MapNames names;
+    std::vector<NodeOffer> offers;
+    NodeId event = 0, last = 0;
+
+    World() {
+        graph = import_script(parse_script("gate\n{\n\ttrigger open_up\n\t{\n\t\tgotomarker gate_top 100 wait\n\t}\n}\nswitch\n{\n\tactivate\n\t{\n\t\ttrigger gate open_up\n\t}\n}\n").script);
+        graph.variables = {{"hits", "", 0, ""}, {"stage", "gate", 0, ""}};
+        names.targetnames = {{"gate_top", "path_corner", 1}, {"main_door", "func_door", 2}, {"siren", "target_speaker", 3}};
+        names.scriptnames = {{"gate", "script_mover", 4}, {"switch", "func_button", 5}};
+        for (const auto& n : graph.nodes) {
+            if (n->name == "gotomarker") last = n->id;
+            if (n->name == "trigger" && n->kind == NodeKind::event) event = n->id;
+        }
+        offers = node_offers(catalogue(), &graph);
+    }
+    AssistPlace place(NodeId from = 0, const std::string& block = "") { return {&graph, &catalogue(), &names, from, block}; }
+    std::string read(const char* text, NodeId from = 0) {
+        std::string out;
+        for (const NodeOffer& o : understand(offers, text, place(from))) {
+            out += (out.empty() ? "" : " | ") + o.name;
+            for (const std::string& a : o.args) out += " " + (a.find(' ') == std::string::npos ? a : "'" + a + "'");
+        }
+        return out;
+    }
+    std::vector<GraphProblem> problems() { return check_graph(graph, compile_graph(graph, catalogue(), GameKind::etlegacy), {&catalogue(), GameKind::etlegacy, &names, {}, {}, {}}); }
+    // Presses the button of the first problem with these words.
+    std::string fix(const char* words) {
+        for (const GraphProblem& p : problems()) {
+            if (p.message.find(words) == std::string::npos) continue;
+            const std::string label = fix_label(p);
+            if (label.empty()) return "no button";
+            const auto done = apply_fix(graph, p);
+            return done ? label : done.error().text();
+        }
+        return "no such problem";
+    }
+};
+
+} // namespace
+
+TEST_CASE("A sentence becomes nodes with their settings", "[script][assist]") {
+    World w;
+    CHECK(w.read("wait 2.5 s") == "wait 2500");
+    CHECK(w.read("wait 2 seconds") == "wait 2000");
+    CHECK(w.read("wait 3") == "wait 3000");
+    CHECK(w.read("wait 750") == "wait 750");
+    CHECK(w.read("play sound/world/alarm.wav") == "playsound sound/world/alarm.wav");
+    CHECK(w.read("announce The gate is open!") == "wm_announce 'The gate is open!'");
+    CHECK(w.read("say \"Hello, then go\"") == "wm_announce 'Hello, then go'");
+    CHECK(w.read("trigger gate open_up") == "trigger gate open_up");
+    CHECK(w.read("tell the gate to close") == "trigger gate close");
+    CHECK(w.read("move to gate top 200 and wait") == "gotomarker gate_top 200 wait");
+    CHECK(w.read("use main door") == "alertentity main_door");
+    CHECK(w.read("if hits is 3") == "branch $hits == 3");
+    CHECK(w.read("if hits>=3 and stage is not 1") == "check all $hits >= 3 $stage != 1");
+    CHECK(w.read("if hits = 3 or stage < 2") == "check any $hits == 3 $stage < 2");
+    CHECK(w.read("wait until hits is at least 2") == "until $hits >= 2 500");
+    CHECK(w.read("add 2 to hits") == "globalaccum $hits inc 2");
+    CHECK(w.read("stage = 4") == "accum $stage set 4");
+    CHECK(w.read("set stage to 4") == "accum $stage set 4");
+    CHECK(w.read("hits + 1") == "globalaccum $hits inc 1");
+    CHECK(w.read("repeat 5 times every 2 s") == "loop 5 2000");
+    CHECK(w.read("25% chance") == "chance 25");
+    CHECK(w.read("set winner allies") == "wm_setwinner 1");
+    CHECK(w.read("wait 2 s, then announce \"Go, go\" and then trigger gate open_up") == "wait 2000 | wm_announce 'Go, go' | trigger gate open_up");
+    // Only words to search for.
+    CHECK(w.read("wait").empty());
+    CHECK(w.read("play sound").empty());
+    CHECK(w.read("xyzzy 5").empty());
+    CHECK(w.read("").empty());
+    CHECK(w.read("if unknown is 3").empty());
+    // An event does not go inside a chain.
+    CHECK(w.read("when it is damaged below 50", w.last).empty());
+    // Nothing that is typed does harm.
+    for (const char* text : {"\"", "'", "= = =", "if", "if hits", "if hits is", "wait until hits", "repeat", "add 2 to", "%", "1e300 s", "-5 s", "$", ", , then , .", "hits +", "set", "if hits is 3 and"}) static_cast<void>(w.read(text));
+    static_cast<void>(w.read(std::string(500, '9').c_str()));
+}
+
+TEST_CASE("What usually comes next is there, and names are filled in", "[script][assist]") {
+    World w;
+    // Each word of the list exists, for every node that can be a start.
+    for (const NodeOffer& o : w.offers) {
+        if (o.kind != NodeKind::action && o.kind != NodeKind::flow && o.kind != NodeKind::event) continue;
+        Graph g;
+        const NodeId from = g.add(o.make());
+        INFO(o.name);
+        CHECK(usually_next(w.offers, {&g, &catalogue(), nullptr, from, ""}, false).size() >= 2);
+    }
+    const auto next = usually_next(w.offers, w.place(w.last), false);
+    REQUIRE_FALSE(next.empty());
+    CHECK(next[0]->name == "wait");
+    const auto events = usually_next(w.offers, w.place(0, "switch"), true);
+    REQUIRE_FALSE(events.empty());
+    CHECK(std::none_of(events.begin(), events.end(), [](const NodeOffer* o) { return o->name == "activate"; })); // it has that one
+    // The same marker again, as before in this event.
+    const auto move = std::find_if(w.offers.begin(), w.offers.end(), [](const NodeOffer& o) { return o.name == "setposition"; });
+    NodeOffer offer = *move;
+    fill_in(offer, w.place(w.last));
+    CHECK(offer.args.at(0) == "gate_top");
+}
+
+TEST_CASE("Mistakes in a script can be repaired with one click", "[script][assist]") {
+    World w;
+    GraphNode* move = w.graph.change(w.last);
+    move->args[0] = "gate_tpo";
+    CHECK(w.fix("gate_tpo") == "Change to \"gate_top\"");
+    CHECK(w.graph.find(w.last)->args[0] == "gate_top");
+    w.graph.change(w.last)->name = "gotomaker";
+    CHECK(w.fix("no action 'gotomaker'") == "Change to \"gotomarker\"");
+    CHECK(w.graph.find(w.last)->name == "gotomarker");
+
+    // An event that nobody has.
+    for (const auto& n : w.graph.nodes) {
+        if (n->name == "trigger" && n->kind == NodeKind::action) {
+            w.graph.change(n->id)->args[1] = "self_destruct";
+            break;
+        }
+    }
+    CHECK(w.fix("has no event 'trigger self_destruct'") == "Add that event");
+    CHECK(w.fix("has no event 'trigger self_destruct'") == "no such problem");
+    CHECK(std::any_of(w.graph.nodes.begin(), w.graph.nodes.end(), [](const auto& n) { return n->kind == NodeKind::event && n->block == "gate" && n->args == std::vector<std::string>{"self_destruct"}; }));
+
+    // A number that does not exist.
+    GraphNode set;
+    set.name = "accum", set.args = {"$shots", "inc", "1"};
+    const NodeId id = w.graph.add(set);
+    REQUIRE(w.graph.connect({w.last, id, 0, 0}));
+    CHECK(w.fix("no number called 'shots'") == "Make the number \"shots\"");
+    CHECK(w.graph.variable("shots"));
+    // A move that would be skipped.
+    w.graph.change(w.last)->args = {"gate_top", "100"};
+    GraphNode again;
+    again.name = "gotomarker", again.args = {"gate_top", "50"};
+    const NodeId second = w.graph.add(again);
+    REQUIRE(w.graph.connect({id, second, 0, 0}));
+    CHECK(w.fix("skips this move") == "Let the move before wait");
+    CHECK(w.graph.find(w.last)->args.back() == "wait");
+    // Alone on the canvas.
+    GraphNode lost;
+    lost.name = "wait", lost.args = {"50"};
+    w.graph.add(lost);
+    CHECK(w.fix("No event leads to this node") == "Delete it");
+    for (const GraphProblem& p : w.problems()) CHECK((p.severity != Severity::error || (UNSCOPED_INFO(p.message), false)));
+}
+
+TEST_CASE("A graph tells what starts what, and says it in words", "[script][assist]") {
+    World w;
+    const auto told = told_events(w.graph);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].second == w.event);
+    CHECK(w.graph.find(told[0].first)->name == "trigger");
+    CHECK(in_words(w.graph, w.event, catalogue()) == "When it is told to (open_up):\n   Move to: gate_top  100  wait");
+    CHECK(in_words(w.graph, w.last, catalogue()).empty());
+    // A ring comes to an end.
+    REQUIRE_FALSE(w.graph.connect({w.last, w.last, 0, 0}));
+    GraphNode wait;
+    wait.name = "wait", wait.args = {"50"};
+    const NodeId id = w.graph.add(wait);
+    REQUIRE(w.graph.connect({w.last, id, 0, 0}));
+    REQUIRE(w.graph.connect({id, w.last, 0, 0}));
+    CHECK(in_words(w.graph, w.event, catalogue()).find("above") != std::string::npos);
+    // self is whoever the event belongs to.
+    Graph g = import_script(parse_script("a\n{\n\tspawn\n\t{\n\t\ttrigger self go\n\t}\n\ttrigger go\n\t{\n\t}\n}\nb\n{\n\ttrigger go\n\t{\n\t}\n}\n").script);
+    const auto self = told_events(g);
+    REQUIRE(self.size() == 1);
+    CHECK(g.find(self[0].second)->block == "a");
+}

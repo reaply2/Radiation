@@ -230,6 +230,14 @@ std::string node_summary(const GraphNode& node, const ScriptCatalogue& catalogue
         const std::string& what = node.args[0];
         return shorter((what.starts_with("$") ? what.substr(1) : what) + "  " + node.args[1] + "  " + node.args[2], 60);
     }
+    if (node.kind == NodeKind::flow && node.name == "check") {
+        const bool any = !node.args.empty() && node.args[0] == "any";
+        for (std::size_t i = 1; i + 2 < node.args.size(); i += 3) {
+            const std::string& what = node.args[i];
+            out += (i == 1 ? "" : any ? "  or  " : "  and  ") + (what.starts_with("$") ? what.substr(1) : what) + " " + node.args[i + 1] + " " + node.args[i + 2];
+        }
+        return shorter(out, 60);
+    }
     if (node.kind == NodeKind::flow) {
         if (node.name == "sequence" || node.name == "random") return {};
         const FlowNode* f = flow_node(node.name);

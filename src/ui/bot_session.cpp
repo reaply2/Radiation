@@ -1,5 +1,6 @@
 #include "ui/bot_session.h"
 
+#include "map/solid.h"
 #include "core/platform.h"
 #include "ui/editor.h"
 
@@ -78,6 +79,7 @@ void BotSession::update() {
     job_ = editor_.jobs.submit("Check waypoints", [this, work, files = editor_.assets, scripts = editor_.script.catalogue, kind = editor_.game(), hand = opened_.script, count = opened_count_, &back = editor_.jobs](Job& job) {
         Checked& c = *work->out;
         const BotData& d = c.data;
+        if (!c.world && files) add_solids(work->map, *files->vfs, files->shaders);
         if (!c.world) c.world = std::make_shared<const NavWorld>(NavWorld::build(work->map, files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(surface_by_name)));
         c.graph = WayGraph(d.nav, c.world.get());
         c.spawns = spawn_places(work->map);
@@ -117,7 +119,8 @@ void BotSession::update() {
 
 void BotSession::generate(const GenerateOptions& options) {
     if (generate_job_) return;
-    generate_job_ = editor_.jobs.submit("Generate waypoints", [this, options, map = editor_.document().content(), nav = data().nav, state = document_.version(), files = editor_.assets, count = opened_count_, &back = editor_.jobs](Job& job) {
+    generate_job_ = editor_.jobs.submit("Generate waypoints", [this, options, map = editor_.document().content(), nav = data().nav, state = document_.version(), files = editor_.assets, count = opened_count_, &back = editor_.jobs](Job& job) mutable {
+        if (files) add_solids(map, *files->vfs, files->shaders);
         const NavWorld world = NavWorld::build(map, files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(surface_by_name));
         auto made = std::make_shared<Result<Generated>>(generate_waypoints(world, map, nav, options, back, &job));
         back.post_to_main([this, made, state, count] {

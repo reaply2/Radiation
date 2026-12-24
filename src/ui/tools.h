@@ -179,6 +179,12 @@ private:
     // Lines between entities that start each other, and spline paths.
     std::vector<EntityLink> links_;
     std::vector<Facing> facings_;
+    // What stops players at the selected models.
+    void update_solids();
+    std::vector<std::pair<Vec3, Vec3>> solids_;
+    std::uint64_t solids_version_ = UINT64_MAX;
+    const void* solids_assets_ = nullptr;
+    JobPtr solids_job_;
     std::uint64_t links_version_ = UINT64_MAX, links_document_ = UINT64_MAX;
 };
 

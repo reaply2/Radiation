@@ -1,5 +1,6 @@
 #include "app/attach.h"
 
+#include "map/solid.h"
 #include "app/app.h"
 #include "core/log.h"
 #include "core/platform.h"
@@ -184,7 +185,9 @@ void Attach::script_saved(const FileStamp& stamp, std::uint64_t state, std::uint
 mcp::BotState Attach::bots() const {
     const BotSession& b = app_.editor().bots;
     const AssetsPtr files = app_.editor().assets;
-    return {b.data(), b.opened(), files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(), b.document().history().state(), b.modified()};
+    return {b.data(), b.opened(), files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(),
+            b.document().history().state(), b.modified(),
+            files ? std::function<void(MapContent&)>([files](MapContent& map) { add_solids(map, *files->vfs, files->shaders); }) : nullptr};
 }
 
 Status Attach::edit_bots(const std::string& label, BotData data) {

@@ -989,6 +989,142 @@ TEST_CASE("A tour of the game view, the pictures, groups and the sky", "[.][tour
     }
 }
 
+namespace {
+void script_settle(Window& w);
+// Brushes of a compiled map that no player gets into, as CM_LoadMap in cm_load.c reads them.
+struct SolidPlaces {
+    std::string data;
+    std::uint32_t number(std::size_t at) const {
+        std::uint32_t v = 0;
+        if (at + 4 <= data.size()) std::memcpy(&v, data.data() + at, 4);
+        return v;
+    }
+    std::size_t lump(std::size_t i) const { return number(8 + i * 8); }
+    float real(std::size_t at) const { return std::bit_cast<float>(number(at)); }
+    int brushes = 0, sides = 0;
+    bool at(Vec3 p, std::string_view shader) {
+        bool found = false;
+        brushes = sides = 0;
+        const std::size_t shaders = lump(1), planes = lump(2), list = lump(8), side = lump(9);
+        for (std::size_t b = 0; b < number(8 + 8 * 8 + 4) / 12; ++b) {
+            const std::uint32_t first = number(list + b * 12), count = number(list + b * 12 + 4);
+            if (std::string_view(data).substr(shaders + number(list + b * 12 + 8) * 72, 64).find(shader) == std::string_view::npos) continue;
+            ++brushes, sides += static_cast<int>(count);
+            bool in = true;
+            for (std::uint32_t s = first; s < first + count; ++s) {
+                const std::size_t plane = planes + number(side + s * 8) * 16;
+                in = in && static_cast<double>(real(plane)) * p.x + static_cast<double>(real(plane + 4)) * p.y + static_cast<double>(real(plane + 8)) * p.z <= static_cast<double>(real(plane + 12));
+            }
+            found |= in;
+        }
+        return found;
+    }
+};
+} // namespace
+
+TEST_CASE("A tour of solid models and the smarter script window", "[.][tour10]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Workbench& bench = w.app->workbench();
+    const std::filesystem::path place = path_from_utf8(folder) / "tour10";
+    editor.settings.profiles[0].home_path = place / "home";
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    const auto keep = [&](const char* name) {
+        w.app->settle(60);
+        for (int i = 0; i < 3; ++i) w.app->draw_frame(1, 0.016f);
+        SDL_Delay(200); // settle does not wait for the outline of the shapes, which comes from a job
+        w.app->settle(60);
+        w.app->draw_frame(1, 0.016f);
+        w.keep((std::string(folder) + "/tour10_" + name + ".png").c_str());
+    };
+    const char* chairs[] = {"models/furniture/chair/chair_office3.md3", "models/furniture/chair/hiback5.md3", "models/furniture/chair/sidechair3.md3", "models/furniture/barrel/barrel_a.md3"};
+    std::vector<ObjectId> ids;
+    for (int i = 0; i < 4; ++i) {
+        editor.drop_asset({chairs[i], chairs[i], AssetKind::model}, {{i * 56.0 - 84, 0, 60}, {0, 0, -1}}, false);
+        REQUIRE(editor.selection().size() == 1);
+        ids.push_back(editor.selection()[0]);
+    }
+    // One from before this feature.
+    REQUIRE(editor.edit("Old", [&](MapEdit& e) { return e.set_key(ids[2], "_solid", ""); }));
+    std::filesystem::create_directories(place);
+    editor.save(place / "tour10.map", true);
+    editor.select(ids);
+    REQUIRE(w.app->settle(60));
+    Camera& camera = bench.views().camera();
+    camera.position = {0, -120, 90};
+    camera.yaw = 90, camera.pitch = -32;
+    keep("chairs");
+    editor.select({ids[0]});
+    camera.position = {-88, -72, 56}, camera.pitch = -28;
+    ImGui::SetWindowFocus("Inspector");
+    keep("one");
+    const auto soft = [&] { return std::count_if(editor.problems().begin(), editor.problems().end(), [](const auto& p) { return p.fix == Fix::make_solid; }); };
+    SDL_Delay(300);
+    w.app->settle(10);
+    CHECK(soft() == 1);
+    bench.actions().run("play.compile");
+    REQUIRE(w.app->settle(200));
+    for (const std::string& line : bench.play().log()) if (line.find("brushes") != std::string::npos || line.find("WARN") != std::string::npos) std::printf("%s\n", line.c_str());
+    CHECK(bench.play().good());
+    SolidPlaces solid;
+    for (const auto& file : std::filesystem::recursive_directory_iterator(place)) {
+        if (file.path().extension() == ".bsp") solid.data = *read_file(file.path(), 1 << 28);
+    }
+    REQUIRE_FALSE(solid.data.empty());
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const Aabb box = editor.scene().objects()[*editor.scene().find(ids[i])].bounds;
+        int hits = 0;
+        for (int x = 0; x < 12; ++x) for (int y = 0; y < 12; ++y) for (int z = 0; z < 12; ++z) {
+            const Vec3 s = box.size();
+            hits += solid.at({box.min.x + s.x * (x + 0.5) / 12, box.min.y + s.y * (y + 0.5) / 12, box.min.z + s.z * (z + 0.5) / 12}, "clipweap");
+        }
+        std::printf("%s: %.0f%% of its box is solid\n", chairs[i], hits / 17.28);
+        CHECK((hits > 0) == (i != 2));
+    }
+    std::printf("%d brushes with %d sides\n", solid.brushes, solid.sides);
+
+    // The script window.
+    w.dir.write("a.script", "game_manager\n{\n\tspawn\n\t{\n\t\twait 500\n\t\tglobalaccum 0 set 0\n\t}\n\ttrigger power_off\n\t{\n\t\twm_announce \"The power is off!\"\n\t\ttrigger gate open_pu\n\t}\n}\ngate\n{\n\ttrigger open_up\n\t{\n\t\tplaysound sound/movers/doors/door1_open.wav\n\t\tgotomarker gate_top 100 wait\n\t}\n}\nswitch\n{\n\tactivate\n\t{\n\t\twait 200\n\t\ttrigger game_manager power_off\n\t}\n}\n");
+    editor.open(w.dir / "a.map");
+    bench.show_script();
+    script_settle(w);
+    ScriptPanel& panel = bench.script();
+    ScriptSession& script = editor.script;
+    keep("script");
+    NodeId tell = 0, event = 0;
+    for (const auto& n : script.graph().nodes) {
+        if (n->kind == NodeKind::action && n->args.size() > 1 && n->args[1] == "open_pu") tell = n->id;
+        if (n->kind == NodeKind::event && !n->args.empty() && n->args[0] == "power_off") event = n->id;
+    }
+    panel.show_node(tell);
+    panel.show_tab(3);
+    keep("fix");
+    REQUIRE(script.edit("Number", [&](Graph& g) {
+        g.variables.push_back({"hits", "", 0, ""}), g.variables.push_back({"stage", "", 0, ""});
+        GraphNode n;
+        n.kind = NodeKind::flow, n.name = "check", n.args = {"all", "$hits", ">=", "2", "$stage", "==", "1"}, n.x = 1300;
+        const NodeId check = g.add(n);
+        n.name = "switch", n.args = {"$stage", "1 2 3"}, n.y = 140;
+        const NodeId choose = g.add(n);
+        n.name = "all", n.args = {"3", "no"}, n.y = 280;
+        g.add(n);
+        return g.connect({check, choose, 0, 0});
+    }));
+    script_settle(w);
+    panel.show_node(script.graph().nodes[script.graph().nodes.size() - 3]->id);
+    keep("logic");
+    panel.show_node(event);
+    keep("event");
+    panel.open_search("wait 2 s, then announce The gate opens, then trigger gate open_up");
+    keep("sentence");
+    panel.open_search("");
+    keep("suggest");
+}
+
 TEST_CASE("The real game loads a room from the editor", "[.][realgame]") {
     const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
     if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");

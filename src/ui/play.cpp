@@ -4,6 +4,7 @@
 #include "build/bot_install.h"
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "map/solid.h"
 
 #include <algorithm>
 
@@ -13,7 +14,8 @@ namespace spline {
 
 namespace {
 // Waypoints and goals for a map that has none.
-Status make_bots(const MapContent& map, const AssetsPtr& files, BotData& data, JobSystem& jobs, Job& job) {
+Status make_bots(MapContent map, const AssetsPtr& files, BotData& data, JobSystem& jobs, Job& job) {
+    if (files) add_solids(map, *files->vfs, files->shaders);
     const NavWorld world = NavWorld::build(map, files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(surface_by_name));
     auto made = generate_waypoints(world, map, {}, {}, jobs, &job);
     if (!made) return made.error();

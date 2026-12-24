@@ -4,13 +4,14 @@ Last update: 2026-12-24. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
-- **Build:** debug, release and address sanitizer presets build without warnings, and the 188 tests pass in release, except two that need real files. The debug build last ran 184 of them, on 2026-12-23. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
+- **Build:** debug, release and address sanitizer presets build without warnings, and the 195 tests pass in release, except two that need real files. The debug build last ran 184 of them, on 2026-12-23. The one for real map scripts was run by itself and passes, the one for real bot files not since milestone 6. The address sanitizer ran the 59 for maps, undo, building, ground, prefabs, releases and script watching, and the whole set in milestone 6. Seventeen of them drive the real window while it is hidden, with a simulated mouse and keyboard, and check the map or the pixels.
 - **Building** (see [editor.md](editor.md)): room, block, ramp, stairs, cylinder, cone, arch, curves, doors and windows, cut, hollow, cut out, join, corners and edges, rotate, mirror, painting, texture fit and shift with texture lock, typed sizes, copy and paste, groups. All of it is on visible buttons, in menus and in the command palette.
 - **Entities:** spawn points, lights, models, sounds and all 234 classes from the source of both games, with their settings explained. Links and paths are drawn, and a path can be played.
 - **Ground** (see [editor.md](editor.md) and [ADR 12](adr/0012-finishing-a-map.md)): made, raised, smoothed, flattened and painted with a second texture in the hidden window, with textures of the installed game. The real q3map2 compiled it without a hole, and the compiled map holds the blended surfaces.
 - **Compiled map in the view:** light, portals and what can be seen from a place, read from the map that q3map2 made. The pictures were looked at.
 - **As in the game:** the compiled map with textures, light and sky, without markers. The loading picture and the command map come from it, and compile first when needed. Looked at with a room under a sky of the game and with a real map of the user with ground.
 - **Groups** of any things: made, copied, renamed, taken apart and undone in unit tests.
+- **Models that stop players** (see [ADR 12](adr/0012-finishing-a-map.md)): invisible shapes for all 84 props in the installed game files, at most 12 for each, in about 16 ms or less. The real q3map2 compiled a room with three chairs and a barrel. The test looks into the compiled map: the seat, back and barrel are solid, and the chair without the setting is not.
 - **Sun and light of a sky:** a sky of the installed game got an evening sun, the real q3map2 compiled it, and the picture shows the new light.
 - **Prefabs:** saving, placing, changing the file and updating the copies, in unit tests.
 - **Release:** a pk3 with the needed files, with a list of missing ones, in a unit test with a made-up map, and also with the shader and pictures of painted ground.
@@ -20,6 +21,7 @@ Last update: 2026-12-24. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 - **Around it:** inspector, outliner with layers and sets, hide and lock, history, problem list with safe fixes, autosave and recovery, changeable shortcuts with a NetRadiant choice.
 - **Faces:** sides can be selected one by one or by sweeping, pushed, and textured. The arrows can be grabbed from any distance.
 - **Scripts** (see [editor.md](editor.md) and [ADR 10](adr/0010-script-graph.md)): a node graph with search in plain words, settings with explanations and pickers, flow nodes, named numbers, functions, text view, test run with breakpoints and a time line, problems, separate undo, saving with the map, crash copies, and a bar when another program changed the file.
+- **Help while scripting:** typed sentences become nodes, suggestions, filled-in names, repairs with one click, lines from a Tell node to its event, events in words, and an overview. Unit tests, and pictures of the hidden window that were looked at. Five more flow nodes run in the simulator as they should.
 - **The list of script events and actions** has 17 events and 94 actions for the original game, and 18 and 86 for ET: Legacy. The names come from the source of both. A test fails when one has no description, no example that passes the checks, or cannot be compiled.
 - **Real scripts:** 59 map scripts, from the installed game and the game sources, keep every byte when they are opened and saved, also through the graph.
 - **Ready-made objectives:** match rules, wall, documents, bridge, command post, flag, vehicle. Unit tests check them for both games and both attackers.
@@ -46,6 +48,8 @@ Last update: 2026-12-24. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 ## Not verified
 
 - **Milestone 7 in the real game:** painted ground, a release pk3 and watching a script were never tried in a running game. Nobody has loaded a released map from a server.
+- **Solid models in the game:** nobody has walked into a chair in the running game yet, nor shot at one. Only the compiled map was checked. A model that is attached to something that moves was not compiled.
+- **The new flow nodes** ran only in our simulation, not in the game.
 - **Changed skies and the new pictures** were not looked at in the running game. "As in the game" leaves out fog, flares and all but one layer of a shader.
 - **Installer:** the start menu entry, the desktop link and the entry in the Windows list of apps were not tried, because that would have changed the user's account. The program is not signed, so Windows may warn about it. The Linux package was never built.
 - **Accessibility:** no screen reader support, because Dear ImGui has none. Nobody who needs large text or other colours has tried it.

@@ -79,6 +79,24 @@ bool can_wait(const ActionInfo& info, const ScriptAction& action) {
 
 namespace {
 
+// How many letters are different, or `most` + 1.
+int distance(std::string_view a, std::string_view b, int most) {
+    if (std::max(a.size(), b.size()) > 64 || (a.size() > b.size() ? a.size() - b.size() : b.size() - a.size()) > static_cast<std::size_t>(most)) return most + 1;
+    std::vector<int> above(b.size() + 1), row(b.size() + 1), before;
+    for (std::size_t i = 0; i <= b.size(); ++i) row[i] = static_cast<int>(i);
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        before = std::move(above);
+        above = std::move(row);
+        row.assign(b.size() + 1, static_cast<int>(i));
+        for (std::size_t k = 1; k <= b.size(); ++k) {
+            row[k] = std::min({above[k] + 1, row[k - 1] + 1, above[k - 1] + (a[i - 1] == b[k - 1] ? 0 : 1)});
+            // Two letters that changed places are one mistake.
+            if (i > 1 && k > 1 && a[i - 1] == b[k - 2] && a[i - 2] == b[k - 1]) row[k] = std::min(row[k], before[k - 2] + 1);
+        }
+    }
+    return row[b.size()];
+}
+
 class Checker {
 public:
     Checker(const Script& script, const ScriptCheck& with) : script_(script), with_(with), cat_(*with.catalogue) {}
@@ -107,7 +125,31 @@ public:
     }
 
 private:
-    void add(Severity severity, std::string message, std::string hint = {}) { out_.push_back({severity, std::move(message), std::move(hint), line_, place_}); }
+    void add(Severity severity, std::string message, std::string hint = {}, ScriptFix fix = {}) { out_.push_back({severity, std::move(message), std::move(hint), line_, place_, std::move(fix)}); }
+
+    using Kind = ScriptFix::Kind;
+    // The name that was most likely meant, or no fix.
+    template <class Names> static ScriptFix closest(const std::string& wrong, const Names& names, Kind kind = Kind::value) {
+        const std::string word = ascii_lower(wrong);
+        const int most = word.size() < 4 ? 1 : word.size() < 8 ? 2 : 3;
+        int best = most + 1;
+        ScriptFix fix;
+        for (const std::string& name : names) {
+            const int d = distance(word, ascii_lower(name), most);
+            if (d < best) best = d, fix = {kind, wrong, name, {}};
+        }
+        return fix;
+    }
+    static std::vector<std::string> plain(const std::vector<MapNames::Named>& list) {
+        std::vector<std::string> out;
+        for (const MapNames::Named& n : list) out.push_back(n.name);
+        return out;
+    }
+    template <class Map> static std::vector<std::string> keys_of(const Map& map) {
+        std::vector<std::string> out;
+        for (const auto& [name, value] : map) out.push_back(name);
+        return out;
+    }
 
     void check_block(const ScriptBlock& block) {
         if (block.handlers.size() > ScriptLimits::handlers) add(Severity::error, "'" + block.name + "' has " + std::to_string(block.handlers.size()) + " events. The game allows 196.");
@@ -119,7 +161,7 @@ private:
             const EventInfo* info = cat_.event(handler.event);
             const std::string param = ascii_lower(handler.param());
             if (!info) {
-                add(Severity::error, "The game has no event '" + handler.event + "', and stops loading the map.", "Remove it, or correct its name.");
+                add(Severity::error, "The game has no event '" + handler.event + "', and stops loading the map.", "Remove it, or correct its name.", closest(handler.event, keys_of(cat_.events()), Kind::name));
             } else {
                 if (!info->in(with_.game)) add(Severity::error, "This game has no event '" + handler.event + "'. Only the other one does.", "Remove it, or choose the other game.");
                 if (info->never) add(Severity::warning, "The game never sends '" + handler.event + "', so this never runs.");
@@ -127,7 +169,7 @@ private:
                 if (iequals(handler.event, "pain") && !param.empty() && !is_number(handler.params[0], true)) add(Severity::error, "'" + handler.params[0] + "' is not a health value.");
                 if (info->has_param && info->param.type == ArgType::choice && !param.empty() &&
                     std::find(info->param.words.begin(), info->param.words.end(), param) == info->param.words.end())
-                    add(Severity::warning, "'" + handler.event + "' is never sent with '" + handler.param() + "', so this never runs.", "It can have: " + join(info->param.words) + ".");
+                    add(Severity::warning, "'" + handler.event + "' is never sent with '" + handler.param() + "', so this never runs.", "It can have: " + join(info->param.words) + ".", closest(handler.param(), info->param.words));
                 // G_Script_GetEventIndex takes the first one that fits.
                 const bool matches = info->has_param && info->param.type != ArgType::ignored && !iequals(handler.event, "pain");
                 for (const auto& [other, line] : seen[info->name]) {
@@ -148,7 +190,7 @@ private:
 
     void check_actions(const ScriptBlock& block, const ScriptHandler& handler) {
         bool ended = false;
-        const ScriptAction* moving = nullptr; // a move that goes on while the script does too
+        std::int32_t moving = -1; // a move that goes on while the script does too
         bool waited = false;
         for (std::size_t a = 0; a < handler.actions.size(); ++a) {
             const ScriptAction& action = handler.actions[a];
@@ -156,7 +198,7 @@ private:
             line_ = action.line ? action.line : handler.line;
             const ActionInfo* info = cat_.action(action.name);
             if (!info) {
-                add(Severity::error, "The game has no action '" + action.name + "', and stops loading the map.", "Remove it, or correct its name. A mod may know it.");
+                add(Severity::error, "The game has no action '" + action.name + "', and stops loading the map.", "Remove it, or correct its name. A mod may know it.", closest(action.name, keys_of(cat_.actions()), Kind::name));
                 continue;
             }
             if (ended) {
@@ -166,14 +208,14 @@ private:
             if (!info->in(with_.game)) add(Severity::error, "This game has no action '" + action.name + "'. Only the other one does.", "Remove it, or choose the other game.");
             check_args(block, action, *info);
             if (info->name == "abortifnotsingleplayer") ended = a + 1 < handler.actions.size();
-            if (rounds_.contains({place_.block, place_.handler, place_.action})) add(Severity::error, "This event runs itself again at once, without a wait. The game stops with a crash.", "Put a wait before it.");
+            if (rounds_.contains({place_.block, place_.handler, place_.action})) add(Severity::error, "This event runs itself again at once, without a wait. The game stops with a crash.", "Put a wait before it.", {Kind::wait_before, {}, {}, {}});
             // G_ScriptAction_GotoMarker: a move that begins while another one still goes on is
             // taken for that one, so the game skips it.
             const bool stays = info->moves && !can_wait(*info, action);
-            if (info->moves && moving && !waited) add(Severity::warning, "The game skips this move, because the one before has no 'wait' and is still going on.", "Add 'wait' to the move before.");
-            if (info->moves) moving = stays ? &action : nullptr, waited = false;
+            if (info->moves && moving >= 0 && !waited) add(Severity::warning, "The game skips this move, because the one before has no 'wait' and is still going on.", "Add 'wait' to the move before.", {Kind::add_wait, {}, {}, {place_.block, place_.handler, moving}});
+            if (info->moves) moving = stays ? place_.action : -1, waited = false;
             else if (can_wait(*info, action)) waited = true;
-            else if (info->name == "abortmove" || info->name == "halt") moving = nullptr;
+            else if (info->name == "abortmove" || info->name == "halt") moving = -1;
         }
     }
 
@@ -256,7 +298,7 @@ private:
                     if (f.args[i].type == ArgType::word) words += (words.empty() ? "" : ", ") + f.args[i].words[0], at = i;
                 }
             }
-            if (at < action.args.size()) add(Severity::error, "'" + action.name + "' does not know '" + action.args[at] + "'. The game stops when it comes here.", "It can be: " + words + ".");
+            if (at < action.args.size()) add(Severity::error, "'" + action.name + "' does not know '" + action.args[at] + "'. The game stops when it comes here.", "It can be: " + words + ".", closest(action.args[at], split_list(words)));
             else add(Severity::error, "'" + action.name + "' needs more settings. The game stops when it comes here.", "Example: " + info.example);
             return;
         }
@@ -266,7 +308,7 @@ private:
         for (const ReadArgs::Part& part : read.parts) {
             const std::string& value = action.args[part.place];
             if (!part.arg && !part.option) {
-                add(Severity::warning, "'" + action.name + "' ignores '" + value + "'.", info.options.empty() ? "" : "It knows: " + option_words(info) + ".");
+                add(Severity::warning, "'" + action.name + "' ignores '" + value + "'.", info.options.empty() ? "" : "It knows: " + option_words(info) + ".", {Kind::remove_value, value, {}, {}});
             } else if (part.arg) check_value(block, action, info, *part.arg, value);
         }
         if (iequals(action.name, "wm_set_main_objective") && !action.args.empty()) {
@@ -278,6 +320,16 @@ private:
         if (iequals(action.name, "cvar") && action.args.size() > 2 && (iequals(action.args[1], "set") || iequals(action.args[1], "random") || iequals(action.args[1], "bitset") || iequals(action.args[1], "bitreset")))
             add(Severity::warning, "The game does not change a server setting with '" + action.args[1] + "'. Only 'inc' does something, and adds 1.");
         if (iequals(action.name, "playanim") && action.args.size() > 1 && to_int(action.args[1]) <= to_int(action.args[0])) add(Severity::error, "The last frame must be higher than the first. The game stops when it comes here.");
+    }
+
+    static std::vector<std::string> split_list(const std::string& words) {
+        std::vector<std::string> out;
+        for (std::size_t at = 0; at < words.size();) {
+            const std::size_t end = std::min(words.find(", ", at), words.size());
+            out.push_back(words.substr(at, end - at));
+            at = end + 2;
+        }
+        return out;
     }
 
     static std::string option_words(const ActionInfo& info) {
@@ -293,7 +345,7 @@ private:
             else if (number < low || number > high) add(Severity::error, "'" + value + "' is outside " + std::to_string(low) + " to " + std::to_string(high) + " (" + arg.name + " of " + action.name + ").");
         };
         const MapNames* map = with_.map;
-        const auto missing = [&](const char* what, Severity severity, const char* hint) { add(severity, "The map has no " + std::string(what) + " '" + value + "'.", hint); };
+        const auto missing = [&](const char* what, Severity severity, const char* hint, const std::vector<MapNames::Named>& names) { add(severity, "The map has no " + std::string(what) + " '" + value + "'.", hint, closest(value, plain(names))); };
         // Entities may also come from set and create, or have been given a name by a mod.
         const bool made = made_names().contains(ascii_lower(value));
         switch (arg.type) {
@@ -316,7 +368,7 @@ private:
         case ArgType::globalaccum: range(0, ScriptLimits::globalaccum(with_.game) - 1); break;
         case ArgType::choice: {
             const bool yes_no = arg.words[0] == "yes"; // on, 1 and the like work too
-            if (!yes_no && std::none_of(arg.words.begin(), arg.words.end(), [&](const std::string& w) { return iequals(w, value); })) add(Severity::error, "'" + value + "' is not possible for " + arg.name + " of " + action.name + ".", "It can be: " + join(arg.words) + ".");
+            if (!yes_no && std::none_of(arg.words.begin(), arg.words.end(), [&](const std::string& w) { return iequals(w, value); })) add(Severity::error, "'" + value + "' is not possible for " + arg.name + " of " + action.name + ".", "It can be: " + join(arg.words) + ".", closest(value, arg.words));
             break;
         }
         case ArgType::scriptname:
@@ -327,16 +379,16 @@ private:
             if ((info.name == "attachtotag") && MapNames::has(map->scriptnames, value)) break;
             // These stop the game, the others look for nothing and go on.
             missing("entity with the targetname", info.name == "alertentity" || info.name == "construct" || info.name == "setmodelfrombrushmodel" || info.name == "attachtotag" || info.name == "settankammo" || info.name == "addtankammo" || info.name == "attatchtotrain" ? Severity::error : Severity::warning,
-                    "Correct the name, or give an entity this targetname.");
+                    "Correct the name, or give an entity this targetname.", map->targetnames);
             break;
         case ArgType::marker:
-            if (map && !made && !MapNames::has(map->targetnames, value)) missing("marker or entity", Severity::error, "Place a path_corner with this targetname.");
+            if (map && !made && !MapNames::has(map->targetnames, value)) missing("marker or entity", Severity::error, "Place a path_corner with this targetname.", map->targetnames);
             break;
         case ArgType::spline:
-            if (map && !MapNames::has(map->splines, value)) missing("spline", Severity::error, "Place an info_train_spline_main with this targetname.");
+            if (map && !MapNames::has(map->splines, value)) missing("spline", Severity::error, "Place an info_train_spline_main with this targetname.", map->splines);
             break;
         case ArgType::spawnarea:
-            if (map && !MapNames::has(map->spawn_areas, value)) missing("spawn area", Severity::error, "Use the description of a team_WOLF_objective.");
+            if (map && !MapNames::has(map->spawn_areas, value)) missing("spawn area", Severity::error, "Use the description of a team_WOLF_objective.", map->spawn_areas);
             break;
         case ArgType::sound:
             // A name without an ending may be a sound script.
@@ -369,10 +421,12 @@ private:
         }
         const ScriptBlock* target = script_.find(name);
         if (!target) {
-            if (with_.map && !MapNames::has(with_.map->scriptnames, name)) add(Severity::warning, "Nothing has the script name '" + who + "', so nobody hears this.", "Correct the name, or give an entity this scriptname.");
-            else add(Severity::warning, "'" + who + "' has no script of its own, so nobody hears this.", "Add the event 'trigger " + *(at + 1) + "' for it.");
+            if (with_.map && !MapNames::has(with_.map->scriptnames, name)) add(Severity::warning, "Nothing has the script name '" + who + "', so nobody hears this.", "Correct the name, or give an entity this scriptname.", closest(who, plain(with_.map->scriptnames)));
+            else add(Severity::warning, "'" + who + "' has no script of its own, so nobody hears this.", "Add the event 'trigger " + *(at + 1) + "' for it.", {Kind::add_event, "trigger " + *(at + 1), who, {}});
         } else if (const auto& names = heard_[name]; !names.contains(what) && !names.contains("")) {
-            add(Severity::warning, "'" + who + "' has no event 'trigger " + *(at + 1) + "', so nothing happens.", "Add that event, or correct the name.");
+            ScriptFix fix = closest(*(at + 1), names);
+            if (fix.kind == Kind::none) fix = {Kind::add_event, "trigger " + *(at + 1), direct && iequals(who, "self") ? block.name : who, {}};
+            add(Severity::warning, "'" + who + "' has no event 'trigger " + *(at + 1) + "', so nothing happens.", "Add that event, or correct the name.", std::move(fix));
         }
     }
 

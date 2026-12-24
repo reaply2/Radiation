@@ -1,5 +1,7 @@
 #include "ui/tools.h"
 
+#include "map/solid.h"
+
 #include "core/platform.h"
 #include "ui/theme.h"
 
@@ -1493,11 +1495,49 @@ void Tools::draw_face(const PaneInput& pane, ImDrawList* list, const FaceRef& f,
     for (std::size_t i = 0; i < side.size(); ++i) draw_line(pane, list, side[i], side[(i + 1) % side.size()], line, 2.5f);
 }
 
+void Tools::update_solids() {
+    if (solids_job_ || editor_.live_active() || (solids_version_ == editor_.selection_version && solids_assets_ == editor_.assets.get())) return;
+    solids_version_ = editor_.selection_version, solids_assets_ = editor_.assets.get();
+    solids_.clear();
+    const MapContent& map = editor_.document().content();
+    if (!editor_.assets || map.entities.empty() || editor_.selection().size() > 50) return;
+    MapContent some;
+    some.shaders = map.shaders;
+    some.entities.emplace_back(); // the world, which gets the shapes
+    for (const ObjectId id : editor_.selection()) {
+        const auto at = editor_.document().locate(id);
+        if (at.found() && !at.is_primitive() && solidity_of(map.entities[at.entity]) != Solidity::none) some.entities.push_back(map.entities[at.entity]);
+    }
+    if (some.entities.size() < 2) return;
+    solids_job_ = editor_.jobs.submit("Shape of models", [this, some = std::move(some), files = editor_.assets, version = solids_version_, &back = editor_.jobs](Job&) mutable {
+        add_solids(some, *files->vfs, files->shaders);
+        std::vector<std::pair<Vec3, Vec3>> lines;
+        for (const PrimitivePtr& p : some.entities[0].primitives) {
+            const BrushShape shape = build_shape(*p->brush());
+            for (const auto& side : shape.sides) {
+                for (std::size_t i = 0; i < side.size(); ++i) {
+                    // Each edge belongs to two sides.
+                    const Vec3 a = side[i], b = side[(i + 1) % side.size()];
+                    if (a.x < b.x || (a.x == b.x && (a.y < b.y || (a.y == b.y && a.z < b.z)))) lines.emplace_back(a, b);
+                }
+            }
+        }
+        back.post_to_main([this, lines = std::move(lines), version]() mutable {
+            solids_job_.reset();
+            if (version == editor_.selection_version) solids_ = std::move(lines);
+        });
+    });
+}
+
 void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     if (tool_ == Tool::bots || editor_.settings.show_bots) bots.draw(pane, list, tool_ == Tool::bots);
     if (tool_ == Tool::bots) return;
     if (tool_ == Tool::terrain) return terrain.draw(pane, list);
     draw_links(pane, list);
+    update_solids();
+    if (!editor_.live_active() && solids_version_ == editor_.selection_version) {
+        for (const auto& [a, b] : solids_) draw_line(pane, list, a, b, IM_COL32(90, 230, 130, 200), 1.5f);
+    }
     draw_facings(pane, list);
     const ImVec2 corner = pane.corner;
     const float unit = ImGui::GetFontSize();
