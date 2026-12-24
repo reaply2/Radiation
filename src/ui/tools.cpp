@@ -1408,6 +1408,14 @@ void Tools::draw_facings(const PaneInput& pane, ImDrawList* list) const {
     int checked = 0;
     for (const Facing& f : facings_) {
         if (f.entity >= entities.size()) continue;
+        // Neither outside the picture, nor so small that it only hides the marker.
+        if (!pane.flat() && dot(f.origin - pane.view.eye, pane.view.forward) < 1) continue;
+        ImVec2 a, b;
+        if (!to_screen(pane.view, f.origin, a) || !to_screen(pane.view, f.origin + Vec3{0, 0, 1} * 40, b)) continue;
+        const float wide = static_cast<float>(pane.view.width), high = static_cast<float>(pane.view.height), room = 200;
+        if (a.x < -room || a.y < -room || a.x > wide + room || a.y > high + room) continue;
+        ImVec2 c;
+        if (!to_screen(pane.view, f.origin + Vec3{1, 1, 0} * 28, c) || std::max(std::hypot(b.x - a.x, b.y - a.y), std::hypot(c.x - a.x, c.y - a.y)) < 8) continue;
         const Entity& entity = entities[f.entity];
         const bool mine = editor_.selected(entity.id);
         if ((!mine && !editor_.settings.entities) || !editor_.scene().find(entity.id)) continue;

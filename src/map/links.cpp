@@ -27,13 +27,12 @@ int control_number(std::string_view key) { // SP_info_train_spline_main in g_mov
 
 std::vector<Facing> find_facings(const MapContent& map) {
     std::vector<Facing> out;
-    std::unordered_map<std::string, Vec3> names; // of the entities so far
+    // Few have a target, and this also runs while something is dragged.
+    const auto can_look = [](std::string_view kind) { return iequals(kind, "team_CTF_bluespawn") || iequals(kind, "team_CTF_redspawn") || iequals(kind, "info_player_start") || iequals(kind, "info_player_deathmatch") || iequals(kind, "info_player_intermission"); };
     for (std::uint32_t i = 1; i < map.entities.size(); ++i) {
         const Entity& entity = map.entities[i];
-        const std::string_view kind = entity.classname();
         Vec3 origin;
-        const bool placed = origin_of(entity, origin);
-        if (placed && (iequals(kind, "team_CTF_bluespawn") || iequals(kind, "team_CTF_redspawn") || iequals(kind, "info_player_start") || iequals(kind, "info_player_deathmatch") || iequals(kind, "info_player_intermission"))) {
+        if (can_look(entity.classname()) && origin_of(entity, origin)) {
             // "angle" and "angles" go to the same place, so the later one counts (G_ParseField in g_spawn.c).
             Vec3 angles;
             for (const KeyValue& k : entity.keys) {
@@ -46,11 +45,17 @@ std::vector<Facing> find_facings(const MapContent& map) {
             // A target turns it, but the game only finds what comes earlier in the
             // file (SP_team_CTF_redspawn in g_team.c, G_PickTarget in g_utils.c).
             if (const std::string* target = entity.find("target"); target && !target->empty()) {
-                if (const auto it = names.find(ascii_lower(*target)); it != names.end() && length(it->second - origin) > 0.01) direction = normalized(it->second - origin);
+                const auto end = map.entities.begin() + i;
+                const auto it = std::find_if(map.entities.begin() + 1, end, [&](const Entity& e) {
+                    const std::string* name = e.find("targetname");
+                    return name && iequals(*name, *target);
+                });
+                Vec3 to;
+                if (it != end) static_cast<void>(origin_of(*it, to));
+                if (it != end && length(to - origin) > 0.01) direction = normalized(to - origin);
             }
             if (std::isfinite(direction.x + direction.y + direction.z)) out.push_back({i, origin, direction});
         }
-        if (const std::string* name = entity.find("targetname"); name && !name->empty()) names.try_emplace(ascii_lower(*name), origin);
     }
     return out;
 }
