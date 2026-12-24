@@ -8,8 +8,9 @@
 namespace spline {
 namespace {
 
-// Limits from qfiles.h: MD3_MAX_SURFACES, MD3_MAX_VERTS, MD3_MAX_TRIANGLES.
-constexpr std::int32_t max_surfaces = 32, max_vertices = 4096, max_triangles = 8192;
+// MD3_MAX_VERTS and MD3_MAX_TRIANGLES from qfiles.h. It names 32 surfaces too, but
+// the game does not look at that, and secretdocs.md3 of ET: Legacy has 38.
+constexpr std::int32_t max_surfaces = 1024, max_vertices = 4096, max_triangles = 8192;
 constexpr double position_scale = 1.0 / 64; // MD3_XYZ_SCALE
 
 struct Reader {

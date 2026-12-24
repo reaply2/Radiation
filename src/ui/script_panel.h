@@ -2,6 +2,7 @@
 // The Script window: a canvas with nodes, the settings of the chosen one, the
 // script as text, and a test run without the game.
 #include "script/assist.h"
+#include "script/lesson.h"
 #include "ui/editor.h"
 #include "ui/play.h"
 
@@ -37,14 +38,39 @@ public:
     void open_search(const std::string& text); // for tests and pictures
     void show_tab(int tab) { want_tab_ = tab; }
     void test_run(std::vector<SimEvent> events);
+    void test_when_checked(std::vector<SimEvent> events); // of the script as it is now
+    void forget_test();
+    void hide_bottom() { bottom_open_ = false; }
+    void repair(const GraphProblem& problem);
+    void select(NodeId id) { selected_ = {id}; }
+
+    // What a lesson wants next. The place to click gets a frame.
+    struct Hint {
+        LessonState::Do what = LessonState::Do::tryout;
+        NodeId node = 0, target = 0;
+        int pin = 0, arg = -1;
+        std::string setting; // its name on the screen
+        bool option = false;
+        NodeKind kind = NodeKind::action; // of the new node
+        std::string key, block; // see lesson_key
+        friend bool operator==(const Hint&, const Hint&) = default;
+    };
+    void set_hint(std::optional<Hint> hint);
+    std::string plain_step(const SimStep& step) const; // of the last test run. Empty when nobody needs to know
+    std::vector<std::string> plain_result() const;
+    std::optional<SimEvent> event_of(const GraphNode& node) const; // to let it happen in a test run
+    std::function<void()> on_learn;                       // the list of lessons
+    std::function<bool(const GraphNode&, bool)> on_lesson; // about this node. Only asks when the second one is true
+    std::function<void()> on_objective;
 
     // For tests: where these are on the screen.
+    ImVec2 hint_place() const { return hint_at_; } // the middle of the last frame
     ImVec2 node_place(NodeId id) const; // the middle of its title
     ImVec2 pin_place(NodeId id, int pin, bool output) const;
     ImVec2 empty_place() const;         // a free spot on the canvas
     ImVec2 middle() const { return {origin_.x + size_.x / 2, origin_.y + size_.y / 2}; }
     void look(float x, float y, float zoom) { pan_ = {x, y}, zoom_ = zoom, frame_ = Frame::none; }
-    bool testing() const { return test_job_ != nullptr || test_due_; }
+    bool testing() const { return test_job_ != nullptr || test_due_ || test_later_; }
     const SimResult* result() const { return result_.get(); }
 
 private:
@@ -52,7 +78,7 @@ private:
     enum class Drag { none, pan, box, nodes, wire, size };
     struct Shown { // a node, ready to draw
         const GraphNode* node;
-        std::string title, detail;
+        std::string title, detail, missing; // a setting that is still empty
         NodeSize size;
         ImU32 color;
         int inputs, outputs;
@@ -98,13 +124,18 @@ private:
     void open_pending(Pending pending);
     void add_node(const NodeOffer& offer);
     void add_nodes(const std::vector<NodeOffer>& offers); // one below the other
-    void repair(const GraphProblem& problem);
     bool fix_button(const GraphProblem& problem);
     AssistPlace assist_place() const; // where the search puts its node
     void draw_links(ImDrawList* list, ImVec2 low, ImVec2 high);
     void draw_related(const GraphNode& node);
     bool draw_overview(ImDrawList* list, ImVec2 low, ImVec2 high); // true while the mouse is on it
     void go_to(float x, float y, float w, float h);
+    void draw_health(); // the worst mistake, or that there is none
+    bool hinted(LessonState::Do what, NodeId node = 0) const { return hint_ && hint_->what == what && hint_->node == node; }
+    void frame_item(); // around what was drawn last
+    void point_at(ImDrawList* list, ImVec2 place, float radius, const char* text);
+    void draw_canvas_hint(ImDrawList* list, ImVec2 low, ImVec2 high);
+    void draw_empty(ImVec2 low, ImVec2 high);
     void run_test();
     std::string new_entity_name(const Entity& entity, const char* key) const;
 
@@ -120,6 +151,7 @@ private:
 
     std::uint64_t seen_version_ = 0, seen_checked_ = 0;
     std::vector<Shown> shown_;
+    std::set<std::pair<NodeId, int>> loose_; // outputs without a wire
     std::unordered_map<NodeId, std::size_t> index_;
     std::uint64_t seen_map_ = UINT64_MAX;
 
@@ -171,13 +203,20 @@ private:
     std::shared_ptr<const ScriptSession::Checked> tested_;
     std::shared_ptr<const ScriptSession::Checked> test_wanted_;
     JobPtr test_job_;
-    bool test_due_ = false, tested_once_ = false, warmup_ = false;
+    bool test_due_ = false, tested_once_ = false, warmup_ = false, test_later_ = false;
     std::set<NodeId> breaks_;
     std::size_t skip_ = 0;
     int step_ = 0, seed_ = 1;
     bool scroll_step_ = false;
     std::string event_text_;
 
+    bool bottom_open_ = false; // the text, the test run and the problems
+    std::optional<Hint> hint_;
+    ImVec2 hint_at_{};
+    bool hint_new_ = false; // not looked for yet
+    std::set<std::string> open_groups_; // of the list of nodes
+    std::vector<int> rows_;             // those that can be seen in it
+    std::string number_owner_;
     std::string dialog_, name_, name_problem_; // "number" or "function"
     std::string new_name_;
 };

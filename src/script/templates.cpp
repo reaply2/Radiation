@@ -55,6 +55,18 @@ NodeId last_of(const Graph& graph, NodeId event) {
     return at;
 }
 
+// The last node of an event that runs before anything there can wait.
+NodeId before_wait(const Graph& graph, NodeId event) {
+    NodeId at = event;
+    for (std::size_t steps = 0; steps <= graph.nodes.size(); ++steps) {
+        const NodeId next = graph.next(at);
+        const GraphNode* n = graph.find(next);
+        if (!n || n->kind != NodeKind::action || iequals(n->name, "wait") || std::any_of(n->args.begin(), n->args.end(), [](const std::string& a) { return iequals(a, "wait") || iequals(a, "wait_while_equal"); }) || iequals(n->name, "faceangles") || iequals(n->name, "playanim") || iequals(n->name, "halt") || iequals(n->name, "resetscript")) break;
+        at = next;
+    }
+    return at;
+}
+
 } // namespace
 
 const std::vector<TemplateInfo>& script_templates() {
@@ -86,7 +98,12 @@ std::vector<NodeId> add_script_text(Graph& graph, std::string_view text) {
             for (const std::string& a : n->args) param += (param.empty() ? "" : " ") + a;
             if (const NodeId old = find_event(graph, n->block, n->name, param)) {
                 // Everything of this chain hangs on the end of the old one.
-                NodeId after = last_of(graph, old);
+                // The rules of the match must not stand behind a countdown that somebody made there.
+                NodeId after = iequals(n->name, "spawn") ? before_wait(graph, old) : last_of(graph, old);
+                const NodeId rest = graph.next(after);
+                graph.disconnect(after, 0);
+                const std::vector<NodeId> below = rest ? graph.chain(rest) : std::vector<NodeId>();
+                const float top = rest ? graph.find(rest)->y : 0;
                 float x = graph.find(after)->x, y = graph.find(after)->y + node_size(*graph.find(after)).h + 22;
                 for (NodeId at = extra.next(n->id); at; at = extra.next(at)) {
                     GraphNode node = *extra.find(at);
@@ -96,6 +113,10 @@ std::vector<NodeId> add_script_text(Graph& graph, std::string_view text) {
                     made[at] = id;
                     static_cast<void>(graph.connect({after, id, 0, 0}));
                     after = id;
+                }
+                if (rest) {
+                    static_cast<void>(graph.connect({after, rest, 0, 0}));
+                    for (const NodeId id : below) graph.change(id)->y += y - top;
                 }
                 made[n->id] = 0;
                 continue;

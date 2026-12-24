@@ -7,6 +7,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 
 namespace spline {
@@ -36,6 +37,18 @@ ImU32 node_color(const GraphNode& node, const ScriptCatalogue& catalogue) {
 }
 
 float wire_bend(ImVec2 a, ImVec2 b, float zoom) { return std::clamp(std::abs(b.y - a.y) * 0.5f, 18.0f * zoom, 90.0f * zoom); }
+
+// "1.5", "1.5 s" or "250 ms" as the script wants it. Anything else stays.
+std::string milliseconds_of(std::string_view text) {
+    while (text.starts_with(" ")) text.remove_prefix(1);
+    double value = 0;
+    const auto end = std::from_chars(text.data(), text.data() + text.size(), value);
+    std::string_view rest = text.substr(static_cast<std::size_t>(end.ptr - text.data()));
+    while (rest.starts_with(" ")) rest.remove_prefix(1);
+    while (rest.ends_with(" ")) rest.remove_suffix(1);
+    if (end.ec != std::errc() || value < 0 || value > 86400000 || !(rest.empty() || iequals(rest, "s") || iequals(rest, "ms") || iequals(rest, "sec") || iequals(rest, "seconds"))) return std::string(text);
+    return std::to_string(std::llround(iequals(rest, "ms") ? value : value * 1000));
+}
 
 ImVec2 on_wire(ImVec2 a, ImVec2 b, float bend, float t) { return ImBezierCubicCalc(a, {a.x, a.y + bend}, {b.x, b.y - bend}, b, t); }
 
@@ -78,8 +91,23 @@ void ScriptPanel::refresh() {
         if (!iequals(n->function, function_)) continue;
         index_[n->id] = shown_.size();
         const auto p = problems.find(n->id);
-        shown_.push_back({n.get(), node_title(*n, *script.catalogue), n->kind == NodeKind::event ? (n->args.empty() ? "" : n->args[0]) : node_summary(*n, *script.catalogue), node_size(*n), node_color(*n, *script.catalogue), input_count(*n), output_count(*n), p == problems.end() ? -1 : p->second});
+        std::string missing;
+        const auto look = [&](const ScriptArg& a, std::size_t i) {
+            if (missing.empty() && !a.optional && a.type != ArgType::ignored && a.type != ArgType::word && (i >= n->args.size() || n->args[i].empty()) && !iequals(a.name, "tell them")) missing = "choose: " + a.name;
+        };
+        if (const ActionInfo* a = n->kind == NodeKind::action ? script.catalogue->action(n->name) : nullptr; a && !a->keys) {
+            const ScriptForm& form = a->forms[a->form_of(n->args)];
+            for (std::size_t i = 0; i < form.args.size(); ++i) look(form.args[i], i);
+        } else if (const FlowNode* f = node_info(*n); f && n->name != "check") {
+            for (std::size_t i = 0; i < f->settings.size(); ++i) look(f->settings[i], i);
+        }
+        shown_.push_back({n.get(), node_title(*n, *script.catalogue), n->kind == NodeKind::event ? (n->args.empty() ? "" : n->args[0]) : node_summary(*n, *script.catalogue), std::move(missing), node_size(*n), node_color(*n, *script.catalogue), input_count(*n), output_count(*n), p == problems.end() ? -1 : p->second});
     }
+    loose_.clear();
+    for (const Shown& s : shown_) {
+        for (int i = 0; i < s.outputs; ++i) loose_.insert({s.node->id, i});
+    }
+    for (const GraphWire& w : graph.wires) loose_.erase({w.from, w.pin});
     std::erase_if(selected_, [&](NodeId id) { return !index_.contains(id); });
     if (!script.document().previewing() && told_version_ != seen_version_) told_ = told_events(graph), told_version_ = seen_version_;
     if (names_changed && !script.document().previewing()) offers_.clear();
@@ -113,6 +141,7 @@ void ScriptPanel::update() {
             if (on_open) on_open();
         }
     }
+    if (test_later_ && !editor_.script.checking() && editor_.script.checked().version == editor_.script.document().version()) test_later_ = false, run_test();
     if (test_due_ && !test_job_) run_test();
     if (tested_once_ && !test_job_ && tested_ != editor_.script.checked_ptr()) test_due_ = false, run_test();
 }
@@ -239,6 +268,120 @@ void ScriptPanel::open_pending(Pending pending) {
     search_row_ = 0;
 }
 
+// ---- What a lesson points at
+
+void ScriptPanel::set_hint(std::optional<Hint> hint) {
+    if (hint == hint_) return;
+    hint_ = std::move(hint);
+    hint_new_ = true, hint_at_ = {};
+    searched_ = "\x01"; // its node comes first in the list
+}
+
+void ScriptPanel::frame_item() {
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    hint_at_ = {(a.x + b.x) / 2, (a.y + b.y) / 2};
+    ImGui::GetWindowDrawList()->AddRect({a.x - 2, a.y - 2}, {b.x + 2, b.y + 2}, ImGui::GetColorU32(colors::selected), 4, 2.5f);
+}
+
+void ScriptPanel::point_at(ImDrawList* list, ImVec2 at, float radius, const char* text) {
+    const ImU32 color = ImGui::GetColorU32(colors::selected);
+    hint_at_ = at;
+    list->AddCircle(at, radius, color, 0, 3);
+    const ImVec2 size = ImGui::CalcTextSize(text), a{at.x + radius + 10, at.y - size.y / 2 - 4}, b{a.x + size.x + 14, a.y + size.y + 8};
+    list->AddTriangleFilled({at.x + radius + 2, at.y}, {a.x + 1, at.y - 7}, {a.x + 1, at.y + 7}, color);
+    list->AddRectFilled(a, b, color, 4);
+    list->AddText({a.x + 7, a.y + 4}, IM_COL32(20, 20, 22, 255), text);
+}
+
+void ScriptPanel::draw_canvas_hint(ImDrawList* list, ImVec2 low, ImVec2 high) {
+    using Do = LessonState::Do;
+    if (!hint_ || search_open_ || drag_ == Drag::nodes) return;
+    const auto at = index_.find(hint_->node);
+    if (at == index_.end()) return;
+    const Shown& s = shown_[at->second];
+    const bool dot = hint_->what == Do::node || hint_->what == Do::connect;
+    const ImVec2 place = dot ? output_place(s, std::min(hint_->pin, s.outputs - 1)) : to_screen(s.node->x + s.size.w / 2, s.node->y + header / 2);
+    // Bring it into view, once.
+    const auto hidden = [&](ImVec2 p) { return p.x < low.x + 10 || p.y < low.y + 10 || p.x > high.x - 90 || p.y > high.y - 14; };
+    const auto other = hint_->what == Do::connect ? index_.find(hint_->target) : index_.end();
+    if (std::exchange(hint_new_, false) && drag_ == Drag::none && (hidden(place) || (other != index_.end() && hidden(input_place(shown_[other->second], std::max(hint_->arg, 0)))))) {
+        frame_ = Frame::all;
+        return;
+    }
+    if (dot) point_at(list, place, std::max(8.0f, 11 * zoom_), hint_->what == Do::connect ? "Drag from here" : "Click this dot");
+    if (hint_->what == Do::connect) {
+        if (const auto to = index_.find(hint_->target); to != index_.end()) point_at(list, input_place(shown_[to->second], std::max(hint_->arg, 0)), std::max(8.0f, 11 * zoom_), "to here");
+    }
+    const bool wrong = hint_->what == Do::other;
+    if (wrong || ((hint_->what == Do::setting || hint_->what == Do::whose) && !selected_.contains(hint_->node))) {
+        const ImVec2 a = to_screen(s.node->x, s.node->y), b = to_screen(s.node->x + s.size.w, s.node->y + s.size.h);
+        list->AddRect({a.x - 4, a.y - 4}, {b.x + 4, b.y + 4}, ImGui::GetColorU32(colors::selected), 6, 3);
+        point_at(list, {b.x - 6, place.y}, 5, wrong ? "Delete this one" : "Click this node");
+        hint_at_ = place;
+    }
+}
+
+void ScriptPanel::draw_empty(ImVec2 low, ImVec2 high) {
+    const float unit = ImGui::GetFontSize(), wide = std::min(unit * 17, high.x - low.x - unit);
+    float y = std::max(low.y + unit * 0.5f, (low.y + high.y) / 2 - unit * 6.5f);
+    const ImVec2 back = ImGui::GetCursorScreenPos();
+    const auto put = [&](const char* text) {
+        ImGui::SetCursorScreenPos({(low.x + high.x - ImGui::CalcTextSize(text).x) / 2, y});
+        ImGui::TextDisabled("%s", text);
+        y += ImGui::GetTextLineHeightWithSpacing() * 1.2f;
+    };
+    const auto button = [&](const char* text, const char* help) {
+        ImGui::SetCursorScreenPos({(low.x + high.x - wide) / 2, y});
+        const bool pressed = ImGui::Button(text, {wide, unit * 2.1f});
+        tooltip(help);
+        y += unit * 2.6f;
+        return pressed;
+    };
+    put("A script says what happens in your map, and when.");
+    if (on_learn && button("Learn it step by step", "Guided lessons on a small practice map. They show you where to click. Your map is not touched.")) on_learn();
+    if (on_objective && button("Add a ready-made objective...", "Blow up a wall, steal documents, build a bridge and more, with the whole script.")) on_objective();
+    if (button("Add the first event", "Choose when something should happen.")) {
+        Pending p;
+        p.events_only = true;
+        pan_ = {-60, -60};
+        open_pending(std::move(p));
+    }
+    put("You can also right-click a thing in the map, and choose \"Add script\".");
+    ImGui::SetCursorScreenPos(back);
+    ImGui::Dummy({0, 0});
+}
+
+void ScriptPanel::draw_health() {
+    ScriptSession& script = editor_.script;
+    const auto& problems = script.checked().problems;
+    const GraphProblem* worst = nullptr;
+    int count = 0;
+    for (const GraphProblem& p : problems) {
+        if (p.severity < Severity::warning) continue;
+        ++count;
+        if (!worst || p.severity > worst->severity) worst = &p;
+    }
+    if (script.graph().nodes.empty()) return;
+    if (!worst) {
+        ImGui::TextColored(colors::good, "%s", script.checking() ? "Checking the script..." : "No mistakes found in the script.");
+        return;
+    }
+    const GraphProblem p = *worst;
+    ImGui::PushID("health");
+    if (p.node && ImGui::Button("Show")) show_node(p.node);
+    if (p.node) ImGui::SameLine();
+    const bool repaired = fix_button(p);
+    if (!repaired) {
+        if (!fix_label(p).empty() && !script.checking()) ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, color_of(p.severity));
+        ImGui::TextWrapped("%s%s", p.message.c_str(), count > 1 ? (" (" + std::to_string(count - 1) + " more, see Problems)").c_str() : "");
+        ImGui::PopStyleColor();
+        if (!p.hint.empty()) tooltip(p.hint.c_str());
+    }
+    ImGui::PopID();
+}
+
 void ScriptPanel::open_search(const std::string& text) {
     refresh();
     const ImVec2 at = to_graph({origin_.x + size_.x * 0.35f, origin_.y + size_.y * 0.15f});
@@ -281,9 +424,25 @@ bool ScriptPanel::fix_button(const GraphProblem& problem) {
 void ScriptPanel::add_nodes(const std::vector<NodeOffer>& offers) {
     if (offers.empty()) return;
     const NodeOffer& offer = offers[0];
-    const Pending p = pending_;
+    Pending p = pending_;
     NodeId made = 0;
     const Graph& before = editor_.script.graph();
+    if (!p.from || !before.next(p.from, p.pin)) {
+        // Never on top of another node, where it would hide one: beside it.
+        NodeSize size{0, 0};
+        for (const NodeOffer& o : offers) {
+            const NodeSize s = node_size(o.make());
+            size.w = std::max(size.w, s.w), size.h += s.h + 22;
+        }
+        for (int turn = 0; turn < 50; ++turn) {
+            const auto covers = std::find_if(before.nodes.begin(), before.nodes.end(), [&](const Graph::NodePtr& n) {
+                const NodeSize s = node_size(*n);
+                return n->kind != NodeKind::frame && iequals(n->function, function_) && n->x < p.x + size.w && p.x < n->x + s.w && n->y < p.y + size.h - 22 && p.y < n->y + s.h;
+            });
+            if (covers == before.nodes.end()) break;
+            p.x = (*covers)->x + node_size(**covers).w + 40;
+        }
+    }
     editor_.script.edit("Add node", [&](Graph& g) -> Status {
         GraphNode node = offer.make();
         node.function = function_;
@@ -386,6 +545,14 @@ void ScriptPanel::draw_search() {
             const std::string detail = node.kind == NodeKind::event ? (node.args.empty() ? "" : node.args[0]) : node_summary(node, *editor_.script.catalogue);
             typed_text_ += (typed_text_.empty() ? "" : "\n") + node_title(node, *editor_.script.catalogue) + (detail.empty() ? "" : "  " + detail);
         }
+        if (hint_ && (hint_->what == LessonState::Do::node || hint_->what == LessonState::Do::event)) {
+            const auto wanted = std::find_if(offers_.begin(), offers_.end(), [&](const NodeOffer& o) { return o.kind == hint_->kind && lesson_key(o.make(), *editor_.script.catalogue) == hint_->key; });
+            if (wanted != offers_.end() && (search_.empty() || std::find(found_.begin(), found_.end(), &*wanted) != found_.end())) {
+                std::erase(usual_, &*wanted);
+                usual_.insert(usual_.begin(), &*wanted);
+                typed_.clear(), typed_text_.clear();
+            }
+        }
         search_row_ = 0;
     }
     if (pending_.events_only) ImGui::TextDisabled("%s: when should something happen?", pending_.block.empty() ? "New event" : pending_.block.c_str());
@@ -395,15 +562,22 @@ void ScriptPanel::draw_search() {
     const int extra = (typed_.empty() ? 0 : 1) + static_cast<int>(usual_.size()), rows = extra + static_cast<int>(found_.size());
     const int before = search_row_;
     if (rows > 0) {
-        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) search_row_ = std::min(search_row_ + 1, rows - 1);
-        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) search_row_ = std::max(search_row_ - 1, 0);
+        // Rows of closed groups are left out.
+        const auto at = std::lower_bound(rows_.begin(), rows_.end(), search_row_);
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) search_row_ = at != rows_.end() && at + 1 != rows_.end() ? *(at + 1) : search_row_;
+        if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) search_row_ = at != rows_.begin() && at != rows_.end() ? *(at - 1) : search_row_;
     }
+    search_row_ = std::clamp(search_row_, 0, std::max(rows - 1, 0));
+    rows_.clear();
+    const bool taught = hint_ && !usual_.empty() && typed_.empty() && (hint_->what == LessonState::Do::node || hint_->what == LessonState::Do::event) && usual_[0]->kind == hint_->kind && lesson_key(usual_[0]->make(), *editor_.script.catalogue) == hint_->key;
     const NodeOffer* chosen = nullptr;
     bool all_typed = false;
     if (ImGui::BeginChild("##found", {unit * 26, unit * 17})) {
         std::string group;
+        bool folded = false;
         for (int i = 0; i < rows; ++i) {
             if (i == 0 && !typed_.empty()) {
+                rows_.push_back(0);
                 ImGui::SeparatorText(typed_.size() > 1 ? "As you wrote it, in one go" : "As you wrote it");
                 // The whole sentence.
                 ImGui::PushStyleColor(ImGuiCol_Text, colors::good);
@@ -415,14 +589,26 @@ void ScriptPanel::draw_search() {
             }
             const bool usual = i < extra;
             const NodeOffer& o = usual ? *usual_[static_cast<std::size_t>(i - (typed_.empty() ? 0 : 1))] : *found_[static_cast<std::size_t>(i - extra)];
-            if (search_.empty() && (usual ? "Often used here" : o.group) != group) {
-                group = usual ? "Often used here" : o.group;
-                ImGui::SeparatorText(group.c_str());
+            const std::string part = taught && i == 0 ? "For this lesson" : usual ? "Often used here" : o.group;
+            if ((search_.empty() || (taught && i < 2)) && part != group) {
+                group = part;
+                folded = false;
+                if (usual || !search_.empty()) ImGui::SeparatorText(usual ? group.c_str() : "Others");
+                else {
+                    // Closed at first, so that the list can be taken in at a glance.
+                    bool open = open_groups_.contains(group);
+                    ImGui::SetNextItemOpen(open);
+                    if (ImGui::CollapsingHeader(group.c_str()) != open) open = !open, open ? static_cast<void>(open_groups_.insert(group)) : static_cast<void>(open_groups_.erase(group));
+                    folded = !open;
+                }
             }
+            if (folded) continue;
+            rows_.push_back(i);
             ImGui::PushID(i);
             const ImVec2 at = ImGui::GetCursorScreenPos();
             if (ImGui::Selectable("##row", i == search_row_)) chosen = &o;
             if (i == search_row_ && before != search_row_) ImGui::SetScrollHereY();
+            if (taught && i == 0) frame_item();
             std::string help = o.text + (o.original && o.legacy ? "" : o.original ? "\nOnly in the original game." : "\nOnly in ET: Legacy.");
             if (!o.example.empty()) help += "\n\n" + o.example;
             tooltip(help.c_str());
@@ -460,7 +646,10 @@ void ScriptPanel::draw_search() {
         ImGui::CloseCurrentPopup();
     } else if (chosen) {
         NodeOffer copy = *chosen;
-        fill_in(copy, assist_place());
+        if (taught && chosen == usual_[0]) {
+            // The lesson says itself what to set.
+            if (pending_.block.empty()) pending_.block = hint_->block;
+        } else fill_in(copy, assist_place());
         add_node(copy);
         ImGui::CloseCurrentPopup();
     }
@@ -667,6 +856,7 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
         }
         const ImU32 line = on ? chosen : s.problem == static_cast<int>(Severity::error) ? ImGui::GetColorU32(colors::bad) : s.problem == static_cast<int>(Severity::warning) ? ImGui::GetColorU32(colors::warning) : IM_COL32(20, 22, 26, 255);
         list->AddRect(a, b, line, round, on || s.problem >= static_cast<int>(Severity::warning) ? 2.0f : 1.0f);
+        if (!s.missing.empty() && n.kind != NodeKind::event) put({a.x + edge, b.y - 19 * zoom_}, small, ImGui::GetColorU32(colors::warning), s.missing, b.x - a.x - edge * 2);
         put({a.x + edge, a.y + 5 * zoom_}, text, IM_COL32(245, 246, 248, 255), s.title, b.x - a.x - edge * (breaks_.contains(n.id) ? 4 : 2));
         if (breaks_.contains(n.id)) list->AddCircleFilled({b.x - 12 * zoom_, a.y + header * zoom_ / 2}, 5 * zoom_, ImGui::GetColorU32(colors::bad));
         float y = a.y + (header + 4) * zoom_;
@@ -681,7 +871,7 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
                 y += 18 * zoom_;
             }
         } else if (!n.args.empty()) {
-            put({a.x + edge, y}, small, ink, s.detail, room);
+            if (s.missing.empty() || n.kind == NodeKind::event) put({a.x + edge, y}, small, ink, s.detail, room);
             y += 18 * zoom_;
         }
         if (!n.comments.empty() || !n.side_comment.empty()) put({a.x + edge, y}, small, IM_COL32(130, 160, 120, 255), n.comments.empty() ? n.side_comment : n.comments[0], room);
@@ -694,7 +884,14 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
         }
         for (int i = 0; i < s.outputs; ++i) {
             const ImVec2 at = output_place(s, i);
-            list->AddCircleFilled(at, r, IM_COL32(190, 198, 210, 255), 12);
+            if (zoom_ > 0.45f && !loose_.contains({n.id, i})) list->AddCircleFilled(at, r, IM_COL32(190, 198, 210, 255), 12);
+            else if (zoom_ > 0.45f) {
+                // Nothing comes next yet. A plus says that something can.
+                const float wide = 8 * zoom_, arm = 4.2f * zoom_, thick = std::max(1.5f, 2 * zoom_), low_y = at.y + 5 * zoom_; // below the text
+                list->AddCircleFilled({at.x, low_y}, wide, ImGui::GetColorU32(colors::accent), 16);
+                list->AddLine({at.x - arm, low_y}, {at.x + arm, low_y}, IM_COL32(255, 255, 255, 255), thick);
+                list->AddLine({at.x, low_y - arm}, {at.x, low_y + arm}, IM_COL32(255, 255, 255, 255), thick);
+            } else list->AddCircleFilled(at, r, IM_COL32(190, 198, 210, 255), 12);
             if (s.outputs > 1) put({at.x - 12 * zoom_, at.y - 20 * zoom_}, small, quiet, output_name(n, i), 60 * zoom_);
         }
     }
@@ -909,6 +1106,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
 
     draw_nodes(list, low, high);
     over_overview_ = draw_overview(list, low, high);
+    draw_canvas_hint(list, low, high);
 
     if (drag_ == Drag::wire) {
         const Shown& s = shown_[index_[wire_node_]];
@@ -942,12 +1140,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
             ImGui::EndTooltip();
         }
     }
-    if (shown_.empty() && !search_open_) {
-        const auto centered = [&](const char* text, float line, ImU32 color) { list->AddText({(low.x + high.x - ImGui::CalcTextSize(text).x) / 2, (low.y + high.y) / 2 + line * ImGui::GetTextLineHeightWithSpacing()}, color, text); };
-        centered("This map has no script yet.", -1.5f, ImGui::GetColorU32(ImGuiCol_Text));
-        centered("Double-click here to add the first event,", 0, ImGui::GetColorU32(colors::quiet));
-        centered("or right-click a thing in the map and choose \"Add script\".", 1, ImGui::GetColorU32(colors::quiet));
-    }
+    if (shown_.empty() && !search_open_ && !search_opening_ && !hint_ && function_.empty()) draw_empty(low, high);
     list->PopClipRect();
     // Space or Tab adds a node under the mouse, after the one that is selected.
     if (focused_ && hovered && !io.WantTextInput && !search_open_ && drag_ == Drag::none && (ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_Tab, false))) {
@@ -976,6 +1169,9 @@ void ScriptPanel::draw_canvas_menu() {
         open_pending(std::move(p));
     }
     if (menu_wire_ && ImGui::MenuItem("Cut this wire")) script.edit("Disconnect", [&](Graph& g) { g.disconnect(menu_wire_->from, menu_wire_->pin); return Status{}; });
+    if (selected_.size() == 1 && on_lesson) {
+        if (const GraphNode* n = script.graph().find(*selected_.begin()); n && on_lesson(*n, true) && ImGui::MenuItem("Learn this node")) on_lesson(*n, false);
+    }
     if (ImGui::MenuItem("Add note")) {
         script.edit("Add note", [&](Graph& g) {
             GraphNode n;
@@ -1130,17 +1326,34 @@ bool ScriptPanel::field(const char* id, const ScriptArg& arg, std::string& value
     const auto numbers = [&](bool shared, bool flow) {
         Choices out;
         for (const GraphVariable& v : graph.variables) {
-            if (flow || v.owner.empty() == shared) out.emplace_back("$" + v.name, v.owner.empty() ? "shared by all scripts" : "of " + v.owner);
+            if (flow || v.owner.empty() == shared) out.emplace_back(v.name, v.owner.empty() ? "shared by all scripts" : "of " + v.owner);
         }
         return out;
+    };
+    // A number with a name begins with $ in the node. Nobody has to know that.
+    const auto number_field = [&](const Choices& choices) {
+        std::string shown = value.starts_with("$") ? value.substr(1) : value;
+        if (!choose_from(id, shown, choices)) return false;
+        value = graph.variable(shown) ? "$" + graph.variable(shown)->name : shown;
+        return true;
     };
     switch (arg.type) {
     case ArgType::choice: {
         Choices choices;
         for (const std::string& w : arg.words) {
-            if (node.kind != NodeKind::action || word_in(editor_.game(), node.name, w)) choices.emplace_back(w, w);
+            if (node.kind != NodeKind::action || word_in(editor_.game(), node.name, w)) choices.emplace_back(w, value_words(&arg, w));
         }
         return combo(choices);
+    }
+    case ArgType::milliseconds: {
+        // People think in seconds. The script gets milliseconds.
+        std::string shown = value_words(&arg, value);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputText(id, &shown);
+        tooltip("In seconds, such as 1.5. For milliseconds write ms behind the number, such as 250 ms.");
+        if (!ImGui::IsItemDeactivatedAfterEdit()) return false;
+        value = milliseconds_of(shown);
+        return true;
     }
     case ArgType::team: return combo({{"0", "Axis"}, {"1", "Allies"}});
     case ArgType::boolean: return combo({{"0", "no"}, {"1", "yes"}});
@@ -1184,11 +1397,11 @@ bool ScriptPanel::field(const char* id, const ScriptArg& arg, std::string& value
     case ArgType::model: return choose_from(id, value, ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ? files(AssetKind::model) : Choices{});
     case ArgType::shader: return choose_from(id, value, ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ? files(AssetKind::shader) : Choices{});
     case ArgType::accum:
-    case ArgType::globalaccum: return choose_from(id, value, numbers(arg.type == ArgType::globalaccum, false));
+    case ArgType::globalaccum: return number_field(numbers(arg.type == ArgType::globalaccum, false));
     case ArgType::variable: {
         Choices all = numbers(false, true);
         all.emplace_back("cvar g_gametype", "setting of the server");
-        return choose_from(id, value, all);
+        return number_field(all);
     }
     case ArgType::message:
     case ArgType::rest: {
@@ -1260,10 +1473,20 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
     ImGui::TextUnformatted(node_title(node, catalogue).c_str());
     if (node.kind == NodeKind::action || node.kind == NodeKind::event) ImGui::TextDisabled("%s", node.name.c_str());
     ImGui::PopTextWrapPos();
-    const auto label = [&](const std::string& name, const std::string& help) {
+    using Do = LessonState::Do;
+    const auto hinted_row = [&](const std::string& name) { return hint_ && hint_->node == node.id && (hint_->what == Do::setting || hint_->what == Do::whose) && hint_->setting == name; };
+    const auto label = [&](const std::string& name, const std::string& help, bool needed = false) {
         ImGui::AlignTextToFramePadding();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (needed) ImGui::PushStyleColor(ImGuiCol_Text, colors::warning);
         ImGui::TextUnformatted(name.c_str());
-        if (!help.empty()) tooltip(help.c_str());
+        if (needed) ImGui::PopStyleColor();
+        if (!help.empty() || needed) tooltip((needed ? "This is still empty. " + help : help).c_str());
+        if (hinted_row(name)) {
+            const ImVec2 end{at.x + ImGui::GetContentRegionAvail().x, at.y + ImGui::GetFrameHeight()};
+            ImGui::GetWindowDrawList()->AddRect({at.x - 3, at.y - 2}, {end.x + 3, end.y + 2}, ImGui::GetColorU32(colors::selected), 4, 2.5f);
+            hint_at_ = {at.x + unit * 6.5f + (end.x - at.x - unit * 6.5f) / 2, (at.y + end.y) / 2};
+        }
         ImGui::SameLine(unit * 6.5f);
     };
     const auto change = [&](const char* what, const std::function<void(GraphNode&)>& how) {
@@ -1279,6 +1502,19 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
         ImGui::PopID();
         return;
     }
+    if (node.kind == NodeKind::event) {
+        if (const auto e = event_of(node); e && ImGui::Button("Try it")) {
+            test_when_checked({*e});
+            want_tab_ = 1;
+        } else if (e) {
+            tooltip("Lets this happen in a test run, and shows what your script does. Nothing here needs the game.");
+            ImGui::SameLine();
+        }
+    }
+    if (on_lesson && on_lesson(node, true)) {
+        if (ImGui::Button("Learn this node")) on_lesson(node, false);
+        tooltip("A short guided lesson about it, on a practice map.");
+    } else ImGui::NewLine();
     ImGui::Spacing();
     if (node.kind == NodeKind::event && !map_event(node.name)) {
         label("Whose", "The script name of the thing in the map that this belongs to.");
@@ -1303,8 +1539,8 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
         for (std::size_t i = 0; i < count; ++i) {
             const ScriptArg& s = f->settings[several && i > 0 ? 1 + (i - 1) % 3 : i];
             if (several && i % 3 == 1) ImGui::SeparatorText(i == 1 ? "First" : args_at(0) == "any" ? "or" : "and");
-            label(s.name, s.text);
             std::string value = args_at(i);
+            label(s.name, s.text, value.empty() && !s.optional && s.name != "tell them");
             if (field(("##f" + std::to_string(i)).c_str(), s, value, node, i)) set_arg(node.id, i, value);
         }
         if (several) {
@@ -1367,6 +1603,7 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
                 ImGui::PopID();
             }
             if (ImGui::Button("Add key")) change("Add key", [&](GraphNode& g) { g.args.insert(g.args.end(), {"key", "0"}); });
+            if (hint_ && hint_->node == node.id && hint_->what == Do::setting) frame_item();
         } else if (a) {
             // Another way to use the same action.
             const std::size_t form = a->form_of(node.args);
@@ -1399,8 +1636,8 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
             const ScriptForm& now = a->forms[form];
             for (std::size_t i = 0; i < now.args.size(); ++i) {
                 if (now.args[i].type == ArgType::word) continue;
-                label(now.args[i].name + (now.args[i].optional ? "" : ""), now.args[i].text);
                 std::string value = args_at(i);
+                label(now.args[i].name, now.args[i].text, value.empty() && !now.args[i].optional);
                 const bool rest = now.args[i].type == ArgType::rest || a->whole;
                 if (rest) {
                     for (std::size_t k = i + 1; k < node.args.size(); ++k) value += " " + node.args[k];
@@ -1445,6 +1682,7 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
                     }
                     g.args.insert(g.args.begin() + static_cast<std::ptrdiff_t>(place), words.begin(), words.end());
                 });
+                if (hint_ && hint_->option && hinted_row(o.text)) frame_item();
                 if (on && at != SIZE_MAX) {
                     for (std::size_t k = 0; k < o.args.size(); ++k) {
                         label("  " + o.args[k].name, o.args[k].text);
@@ -1556,7 +1794,7 @@ void ScriptPanel::draw_settings() {
     ImGui::PushStyleColor(ImGuiCol_Text, colors::quiet);
     ImGui::TextWrapped("Each red node is an event. When it happens, the nodes below it run from top to bottom.");
     ImGui::Spacing();
-    ImGui::TextWrapped("Double-click the empty canvas to add an event. Drag from the round dot below a node, or click it, to add what comes next.");
+    ImGui::TextWrapped("Double-click the empty canvas to add an event. Click the blue plus below a node to add what comes next.");
     ImGui::Spacing();
     ImGui::TextWrapped("Drag with the right mouse button to move around, and turn the wheel to zoom.");
     ImGui::PopStyleColor();
@@ -1612,7 +1850,9 @@ void ScriptPanel::draw_names(float width) {
         }
         ImGui::PopID();
     }
-    if (ImGui::Button("Add event...")) {
+    const bool add_event = ImGui::Button("Add event...");
+    if (hint_ && hint_->what == LessonState::Do::event && !search_open_) frame_item();
+    if (add_event) {
         float bottom = -90;
         for (const Graph::NodePtr& n : graph.nodes) bottom = std::max(bottom, n->y + node_size(*n).h);
         Pending p;
@@ -1662,6 +1902,7 @@ void ScriptPanel::draw_names(float width) {
     }
     if (ImGui::Button("New number...")) dialog_ = "number", name_.clear();
     tooltip("A number with a name. Nodes can add to it and compare it.");
+    if (hint_ && hint_->what == LessonState::Do::number && dialog_.empty()) frame_item();
     if (!script.checked().compiled.numbers.empty() || !blocks.empty()) {
         ImGui::TextDisabled("%d shared ones left", script.checked().compiled.free_global);
         std::string help = "The game has a fixed count of numbers. Left for each script:";
@@ -1691,6 +1932,21 @@ void ScriptPanel::draw_name_dialog() {
     const bool enter = ImGui::InputText("##text", &name_, ImGuiInputTextFlags_EnterReturnsTrue);
     const std::string bad = bad_name(script.graph(), name_);
     if (!bad.empty()) ImGui::TextDisabled("%s", bad.c_str());
+    if (dialog_ == "number") {
+        if (ImGui::IsWindowAppearing()) number_owner_.clear();
+        std::set<std::string> owners;
+        for (const Graph::NodePtr& n : script.graph().nodes) {
+            if (n->kind == NodeKind::event && !n->block.empty() && !map_event(n->name)) owners.insert(ascii_lower(n->block));
+        }
+        for (const MapNames::Named& n : script.names->scriptnames) owners.insert(ascii_lower(n.name));
+        if (ImGui::BeginCombo("who can use it", number_owner_.empty() ? "shared by all scripts" : ("only " + number_owner_).c_str())) {
+            if (ImGui::Selectable("shared by all scripts", number_owner_.empty())) number_owner_.clear();
+            for (const std::string& name : owners) {
+                if (ImGui::Selectable(("only " + name).c_str(), name == number_owner_)) number_owner_ = name;
+            }
+            ImGui::EndCombo();
+        }
+    }
     ImGui::BeginDisabled(!bad.empty());
     const bool go = ImGui::Button("Create") || (enter && bad.empty());
     ImGui::EndDisabled();
@@ -1701,7 +1957,7 @@ void ScriptPanel::draw_name_dialog() {
         if (dialog_ == "number") {
             const std::string what = selected_.size() == 1 ? "$" + name_ : "";
             script.edit("New number", [&](Graph& g) {
-                g.variables.push_back({name_, "", 0, ""});
+                g.variables.push_back({name_, number_owner_, 0, ""});
                 // The If that asked for it.
                 if (!what.empty()) {
                     if (const GraphNode* n = g.find(*selected_.begin()); n && n->kind == NodeKind::flow && n->name == "branch" && (n->args.empty() || n->args[0].empty())) {
@@ -1890,6 +2146,19 @@ void ScriptPanel::test_run(std::vector<SimEvent> events) {
     run_test();
 }
 
+void ScriptPanel::test_when_checked(std::vector<SimEvent> events) {
+    events_ = std::move(events);
+    step_ = 0, skip_ = 0;
+    result_.reset();
+    test_later_ = true;
+}
+
+void ScriptPanel::forget_test() {
+    events_.clear();
+    result_.reset();
+    test_later_ = test_due_ = tested_once_ = false;
+}
+
 void ScriptPanel::run_test() {
     if (test_job_) {
         test_due_ = true;
@@ -1919,6 +2188,7 @@ void ScriptPanel::run_test() {
     int last = 0;
     for (const SimEvent& e : events_) last = std::max(last, e.time);
     work->options.end = last + 60000;
+    work->options.cvars = {{"g_gametype", 2}}; // objectives, as most servers have it
     const CompiledGraph& c = work->script->compiled;
     for (std::uint32_t b = 0; b < c.nodes.size(); ++b) {
         for (std::uint32_t h = 0; h < c.nodes[b].size(); ++h) {
@@ -1940,6 +2210,49 @@ void ScriptPanel::run_test() {
     });
 }
 
+std::optional<SimEvent> ScriptPanel::event_of(const GraphNode& n) const {
+    if (n.kind != NodeKind::event) return std::nullopt;
+    if (map_event(n.name)) return SimEvent{1000, holder_name(n.id), "trigger", holder_trigger};
+    SimEvent e{1000, n.block, n.name, n.args.empty() ? "" : n.args[0]};
+    if (iequals(n.name, "pain")) e.param = std::to_string(std::max(0, std::atoi(e.param.c_str()) - 1)) + " " + e.param;
+    return e;
+}
+
+std::string ScriptPanel::plain_step(const SimStep& s) const {
+    if (!tested_) return {};
+    const NodeId id = tested_->compiled.node_at(s.place);
+    const GraphNode* node = id ? tested_->graph.find(id) : nullptr;
+    const ScriptCatalogue& catalogue = *editor_.script.catalogue;
+    switch (s.kind) {
+    case SimStep::Kind::event: return node && node->kind == NodeKind::event ? node_title(*node, catalogue) + (map_event(node->name) ? "" : ": " + node->block) + (node->args.empty() || map_event(node->name) ? "" : " (" + node->args[0] + ")") : "";
+    case SimStep::Kind::action: {
+        if (!node || node->kind == NodeKind::event) return {};
+        const std::string detail = node_summary(*node, catalogue);
+        return "    " + node_title(*node, catalogue) + (detail.empty() ? "" : ":  " + detail);
+    }
+    case SimStep::Kind::note:
+    case SimStep::Kind::error: return "    " + s.text;
+    case SimStep::Kind::discarded: return node && node->kind == NodeKind::action && tested_->graph.next(id) ? "    The rest of what ran before is skipped." : "";
+    default: return {};
+    }
+}
+
+std::vector<std::string> ScriptPanel::plain_result() const {
+    std::vector<std::string> out;
+    if (!result_) return out;
+    std::string last;
+    for (const SimStep& s : result_->steps) {
+        const std::string text = plain_step(s);
+        // A node can be several actions in the script.
+        if (text.empty() || text == last) continue;
+        last = text;
+        char time[32];
+        std::snprintf(time, sizeof time, "%5.1f s  ", s.time / 1000.0);
+        out.push_back(time + text);
+    }
+    return out;
+}
+
 void ScriptPanel::draw_test() {
     ScriptSession& script = editor_.script;
     const float unit = ImGui::GetFontSize();
@@ -1954,14 +2267,8 @@ void ScriptPanel::draw_test() {
     // What happens, and when.
     std::vector<std::pair<std::string, SimEvent>> choices;
     for (const Graph::NodePtr& n : script.graph().nodes) {
-        if (n->kind != NodeKind::event || iequals(n->name, "spawn")) continue;
-        if (map_event(n->name)) {
-            choices.emplace_back(node_title(*n, *script.catalogue), SimEvent{0, holder_name(n->id), "trigger", holder_trigger});
-            continue;
-        }
-        SimEvent e{0, n->block, n->name, n->args.empty() ? "" : n->args[0]};
-        if (iequals(n->name, "pain")) e.param = std::to_string(std::max(0, std::atoi(e.param.c_str()) - 1)) + " " + e.param;
-        choices.emplace_back(n->block + ": " + node_title(*n, *script.catalogue) + (e.param.empty() ? "" : " " + (n->args.empty() ? "" : n->args[0])), e);
+        const auto e = n->kind == NodeKind::event && !iequals(n->name, "spawn") ? event_of(*n) : std::nullopt;
+        if (e) choices.emplace_back((map_event(n->name) ? "" : n->block + ": ") + node_title(*n, *script.catalogue) + (n->args.empty() || map_event(n->name) ? "" : " " + n->args[0]), *e);
     }
     ImGui::SetNextItemWidth(unit * 16);
     if (ImGui::BeginCombo("##event", "Let something happen...")) {
@@ -2030,7 +2337,9 @@ void ScriptPanel::draw_test() {
                 char time[32];
                 std::snprintf(time, sizeof time, "%7.2f  ", s.time / 1000.0);
                 const std::string who = s.entity < tested_->compiled.script.blocks.size() ? tested_->compiled.script.blocks[s.entity].name + ": " : "";
-                if (ImGui::Selectable((time + who + s.text).c_str(), i == step_)) {
+                const std::string plain = plain_step(s);
+                const std::string dull = s.text.empty() ? s.kind == SimStep::Kind::waiting ? "waits" : s.kind == SimStep::Kind::finished ? "done" : s.kind == SimStep::Kind::stopped ? "stops here" : "goes on" : s.text;
+                if (ImGui::Selectable((time + (plain.empty() ? who + dull : plain)).c_str(), i == step_)) {
                     step_ = i;
                     if (const NodeId id = tested_->compiled.node_at(s.place)) show_node(id);
                 }
@@ -2082,7 +2391,23 @@ void ScriptPanel::draw_test() {
 }
 
 void ScriptPanel::draw_bottom() {
+    const std::size_t found = editor_.script.checked().problems.size();
+    if (!bottom_open_) {
+        // Closed, so that the nodes have more room.
+        const std::string problems = "Problems" + (found ? " (" + std::to_string(found) + ")" : std::string());
+        const char* names[] = {"Script text", "Test run", problems.c_str(), "In the game"};
+        const char* help[] = {"The script as the game reads it. You can also write there.", "Lets things happen and shows what the script does, step by step, without the game.", "Everything that is wrong or unusual in the script.", "What the script does in the running game."};
+        const int count = play && (play->live().on || !play->live().steps.empty()) ? 4 : 3;
+        for (int i = 0; i < count; ++i) {
+            if (i) ImGui::SameLine();
+            if (ImGui::Button(names[i])) show_tab(i);
+            tooltip(help[i]);
+        }
+        return;
+    }
     if (!ImGui::BeginTabBar("##bottom")) return;
+    if (ImGui::TabItemButton("Hide", ImGuiTabItemFlags_Trailing | ImGuiTabItemFlags_NoTooltip)) bottom_open_ = false;
+    tooltip("More room for the nodes. The buttons below them bring this back.");
     const auto tab = [&](const char* name, int number, auto draw_it) {
         if (ImGui::BeginTabItem(name, nullptr, want_tab_ == number ? ImGuiTabItemFlags_SetSelected : 0)) {
             draw_it();
@@ -2091,8 +2416,7 @@ void ScriptPanel::draw_bottom() {
     };
     tab("Script text", 0, [&] { draw_text(); });
     tab("Test run", 1, [&] { draw_test(); });
-    const std::size_t count = editor_.script.checked().problems.size();
-    tab(("Problems" + (count ? " (" + std::to_string(count) + ")" : std::string()) + "###problems").c_str(), 2, [&] { draw_problems(); });
+    tab(("Problems" + (found ? " (" + std::to_string(found) + ")" : std::string()) + "###problems").c_str(), 2, [&] { draw_problems(); });
     if (play && (play->live().on || !play->live().steps.empty())) tab("In the game", 3, [&] { draw_live(); });
     want_tab_ = -1;
     ImGui::EndTabBar();
@@ -2146,6 +2470,11 @@ void ScriptPanel::draw_bar() {
     ImGui::SameLine();
     if (ImGui::Button("Show all")) frame_ = Frame::all;
     ImGui::SameLine();
+    if (on_learn) {
+        if (ImGui::Button("Learn")) on_learn();
+        tooltip("Guided lessons for every node, on a small practice map. They show you where to click.");
+        ImGui::SameLine();
+    }
     ImGui::AlignTextToFramePadding();
     if (function_.empty()) ImGui::TextDisabled("%s", script.document().history().modified() ? "Saved together with the map. It has changes." : "Saved together with the map.");
     else ImGui::TextColored(colors::accent, "Inside the function %s", function_.c_str());
@@ -2157,9 +2486,10 @@ void ScriptPanel::draw() {
     refresh();
     draw_outside();
     draw_bar();
+    draw_health();
     const float unit = ImGui::GetFontSize();
     const ImVec2 room = ImGui::GetContentRegionAvail();
-    const bool narrow = room.x < unit * 48;
+    const bool narrow = room.x < unit * 48 && !(hint_ && (hint_->what == LessonState::Do::event || hint_->what == LessonState::Do::number));
     if (!narrow) {
         if (ImGui::BeginChild("##names", {unit * 13, 0}, ImGuiChildFlags_ResizeX)) draw_names(unit * 13);
         ImGui::EndChild();
@@ -2167,19 +2497,21 @@ void ScriptPanel::draw() {
     }
     const float right = std::min(unit * 20, room.x * 0.4f);
     if (ImGui::BeginChild("##middle", {-right - ImGui::GetStyle().ItemSpacing.x, 0}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        if (want_tab_ >= 0) bottom_open_ = true;
         const float bar = unit * 0.45f, height = std::max(ImGui::GetContentRegionAvail().y - bar, unit * 4);
-        if (ImGui::BeginChild("##canvas", {0, std::floor(height * share_)}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav)) draw_canvas(ImGui::GetContentRegionAvail());
+        const float tall = bottom_open_ ? height * share_ : height - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.y * 2;
+        if (ImGui::BeginChild("##canvas", {0, std::floor(std::max(tall, unit * 2))}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav)) draw_canvas(ImGui::GetContentRegionAvail());
         ImGui::EndChild();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 0});
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##divide", {std::max(ImGui::GetContentRegionAvail().x, 1.0f), bar});
-        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        if (bottom_open_ && (ImGui::IsItemHovered() || ImGui::IsItemActive())) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
             ImGui::GetWindowDrawList()->AddRectFilled({at.x, at.y + bar * 0.3f}, {at.x + ImGui::GetItemRectSize().x, at.y + bar * 0.7f}, ImGui::GetColorU32(colors::accent));
         }
-        if (ImGui::IsItemActive()) share_ = std::clamp(share_ + ImGui::GetIO().MouseDelta.y / height, 0.15f, 0.9f);
+        if (bottom_open_ && ImGui::IsItemActive()) share_ = std::clamp(share_ + ImGui::GetIO().MouseDelta.y / height, 0.15f, 0.9f);
         ImGui::PopStyleVar();
-        if (ImGui::BeginChild("##bottom", {0, 0})) draw_bottom();
+        if (ImGui::BeginChild("##bottom", {0, 0}, 0, bottom_open_ ? 0 : ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) draw_bottom();
         ImGui::EndChild();
     }
     ImGui::EndChild();

@@ -7,6 +7,7 @@
 #include "ui/inspector.h"
 #include "ui/outliner.h"
 #include "ui/guide.h"
+#include "ui/lesson_panel.h"
 #include "ui/play.h"
 #include "ui/release_panel.h"
 #include "ui/sky_panel.h"
@@ -30,6 +31,8 @@ public:
     GameSetup& setup() { return setup_; }
     Play& play() { return play_; }
     ScriptPanel& script() { return script_; }
+    LessonPanel& learn() { return learn_; }
+    void show_learn() { show_learn_ = focus_learn_ = true; }
     BotPanel& bots() { return bots_; }
     ReleasePanel& release() { return release_; }
     SkyPanel& sky() { return sky_; }
@@ -79,6 +82,7 @@ private:
     Outliner outliner_;
     Play play_;
     ScriptPanel script_;
+    LessonPanel learn_;
     Guide guide_;
     bool look_changed_ = false;
     BotPanel bots_;
@@ -95,7 +99,7 @@ private:
 
     bool quit_ = false, reset_layout_ = false;
     bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
-    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false, show_bots_ = true, focus_bots_ = false;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false, show_bots_ = true, focus_bots_ = false, show_learn_ = false, focus_learn_ = false;
     bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog
     bool ask_unsaved_ = false, ask_conflict_ = false;

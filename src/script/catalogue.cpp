@@ -40,11 +40,16 @@ ScriptArg read_arg(const json& in) {
         return out;
     }
     if (const std::size_t colon = type.find(':'); colon != std::string::npos) {
+        bool labeled = false;
         for (std::size_t at = colon + 1; at <= type.size();) {
             const std::size_t end = std::min(type.find('|', at), type.size());
-            out.words.push_back(type.substr(at, end - at));
+            std::string word = type.substr(at, end - at), shown = word;
+            if (const std::size_t equal = word.find('='); equal != std::string::npos) shown = word.substr(equal + 1), word.resize(equal), labeled = true;
+            out.words.push_back(std::move(word));
+            out.labels.push_back(std::move(shown));
             at = end + 1;
         }
+        if (!labeled) out.labels.clear();
         type.resize(colon);
     }
     const auto it = std::find_if(std::begin(types), std::end(types), [&](const auto& t) { return type == t.first; });

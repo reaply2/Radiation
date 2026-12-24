@@ -38,6 +38,7 @@ struct ScriptArg {
     std::string name, text;
     ArgType type = ArgType::text;
     std::vector<std::string> words; // the choices, or the spellings of a fixed word
+    std::vector<std::string> labels; // what people see for each choice. Empty when the words are clear
     std::string preset;             // for a new node
     bool optional = false;
     // What works. Outside it the game stops or does nonsense.

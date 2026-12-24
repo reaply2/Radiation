@@ -28,6 +28,8 @@ std::vector<const NodeOffer*> search_nodes(const std::vector<NodeOffer>& offers,
 
 // "When dynamite is planted", or the name when the catalogue does not know it.
 std::string node_title(const GraphNode& node, const ScriptCatalogue& catalogue);
+// A value as people say it, such as "Axis" for 0 or "1.5 s" for 1500.
+std::string value_words(const ScriptArg* arg, const std::string& value);
 // The settings in a few words, such as "gate_open  60  wait".
 std::string node_summary(const GraphNode& node, const ScriptCatalogue& catalogue);
 

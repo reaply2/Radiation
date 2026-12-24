@@ -19,6 +19,7 @@ struct Settings {
     std::string profile;               // name of the active one
     std::vector<std::string> recent;   // maps, newest first
     std::set<std::string> favourites;  // asset names
+    std::set<std::string> lessons_done; // their ids
     std::map<std::string, std::string> tags; // asset name to words
     std::map<std::string, std::string> shortcuts; // action id to keys, only changed ones
     std::string layout;                // of the panels, in Dear ImGui's own format

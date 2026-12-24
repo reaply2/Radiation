@@ -25,7 +25,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_) {
     release_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.find_skies = [this] {
@@ -61,6 +61,16 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
     views_.leak_line = [this]() -> const std::vector<Vec3>& { return play_.leak_line(); };
     script_.on_open = [this] { show_script(); };
     script_.on_pick = [this] { focus_map_ = true; };
+    script_.on_learn = [this] { learn_.list(), show_learn(); };
+    script_.on_objective = [this] { actions_.run("script.objective"); };
+    script_.on_lesson = [this](const GraphNode& node, bool only_ask) {
+        const Lesson* lesson = editor_.lessons ? editor_.lessons->about(node, *editor_.script.catalogue) : nullptr;
+        if (lesson && !only_ask) show_learn(), learn_.start(*lesson);
+        return lesson != nullptr;
+    };
+    learn_.when_saved = [this](std::function<void()> then) { when_saved(std::move(then)); };
+    learn_.on_script = [this] { show_script(); };
+    learn_.on_play = [this] { actions_.run("play.play"); };
     bots_.on_open_tool = [this] { views_.tools().choose(Tool::bots), focus_map_ = true; };
     bots_.on_look = [this](Vec3 p) { views_.look_at(p); };
     bots_.camera = [this] { return std::pair(views_.camera().position, views_.camera().forward()); };
@@ -213,6 +223,7 @@ void Workbench::add_actions() {
     actions_.add({"window.bots", "Bots", "Where bots walk, what they want, and what they do when something happens.", ImGuiMod_Shift | ImGuiKey_F4, 0, [this] { show_bots(); }, {}, {}});
     actions_.add({"bots.generate", "Generate waypoints", "Looks where players can go in this map. Waypoints that you made stay.", 0, 0, [this] { show_bots(); editor_.bots.generate({}); }, [this] { return !editor_.bots.generating(); }, {}});
     actions_.add({"help.first_map", "Your first map", "A list of steps from an empty map to playing it with bots. It notices what you have done.", 0, 0, [this] { guide_.open = !guide_.open; }, {}, [this] { return guide_.open; }});
+    actions_.add({"help.learn", "Learn scripting", "Guided lessons for every script node, on a small practice map. They show you where to click.", 0, 0, [this] { learn_.list(), show_learn(); }, {}, {}});
     actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
@@ -297,7 +308,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
-        items({"help.first_map", "help.about"});
+        items({"help.first_map", "help.learn", "", "help.about"});
         ImGui::EndMenu();
     }
     const std::string title = editor_.title() + (editor_.modified() ? " *" : "");
@@ -413,6 +424,8 @@ void Workbench::draw_tools() {
     if (!guide_.open && editor_.path().empty()) {
         if (ImGui::Button("Your first map", {room, 0})) actions_.run("help.first_map");
         tooltip("Shows the steps from an empty map to playing it, one after the other.");
+        if (ImGui::Button("Learn scripting", {room, 0})) actions_.run("help.learn");
+        tooltip("Guided lessons that show how to use each script node.");
     }
     heading("Build");
     tool(Tool::room, "Room");
@@ -1122,14 +1135,28 @@ void Workbench::draw(double seconds, float seconds_passed) {
         if (!ImGui::FindWindowSettingsByID(ImHashStr("###Script"))) {
             if (const ImGuiWindow* map = ImGui::FindWindowByName("Map"); map && map->DockId) ImGui::SetNextWindowDockID(map->DockId, ImGuiCond_FirstUseEver);
         }
-        if (focus_script_) ImGui::SetNextWindowFocus();
-        focus_script_ = false;
+        // Two windows cannot come forward in one frame.
+        if (focus_script_ && !focus_learn_) ImGui::SetNextWindowFocus(), focus_script_ = false;
         std::size_t wrong = 0;
         for (const GraphProblem& p : editor_.script.checked().problems) wrong += p.severity == Severity::error;
         if (ImGui::Begin(("Script" + (wrong ? " (" + std::to_string(wrong) + ")" : std::string()) + "###Script").c_str(), &show_script_)) script_.draw();
         else script_.hidden();
         ImGui::End();
     } else script_.hidden();
+    learn_.update();
+    if (show_learn_) {
+        // Beside the Script window, where both can be seen.
+        if (!ImGui::FindWindowSettingsByID(ImHashStr("###Learn"))) {
+            if (const ImGuiWindow* beside = ImGui::FindWindowByName("Inspector"); beside && beside->DockId) ImGui::SetNextWindowDockID(beside->DockId, ImGuiCond_FirstUseEver);
+            else ImGui::SetNextWindowSize({ImGui::GetFontSize() * 26, ImGui::GetFontSize() * 36}, ImGuiCond_FirstUseEver);
+        }
+        if (focus_learn_) ImGui::SetNextWindowFocus();
+        focus_learn_ = false;
+        if (ImGui::Begin("Learn###Learn", &show_learn_)) learn_.draw();
+        ImGui::End();
+        // Without the window nobody could follow the frames.
+        if (!show_learn_ && learn_.lesson()) script_.set_hint(std::nullopt);
+    }
     panel("Tools", show_tools_, [&] { draw_tools(); });
     if (show_bots_) {
         if (!ImGui::FindWindowSettingsByID(ImHashStr("###Bots"))) {

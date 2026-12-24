@@ -706,6 +706,7 @@ std::string fix_label(const GraphProblem& p) {
     case Kind::remove_value: return p.node ? "Remove \"" + p.fix.from + "\"" : "";
     case Kind::add_event: return "Add that event";
     case Kind::wait_before: return p.node ? "Wait a second before it" : "";
+    case Kind::to_top: return p.node ? "Move it to the top" : "";
     case Kind::add_brackets: return p.node ? "Add the brackets" : "";
     case Kind::add_wait: return p.fix_node ? "Let the move before wait" : "";
     case Kind::remove_node: return p.node ? "Delete it" : "";
@@ -713,6 +714,19 @@ std::string fix_label(const GraphProblem& p) {
     case Kind::share_number: return "Let all scripts share it";
     }
     return {};
+}
+
+// Puts the nodes of an event below each other, as far as it is one line.
+static void arrange_chain(Graph& graph, NodeId event) {
+    float y = graph.find(event)->y;
+    const float x = graph.find(event)->x;
+    std::size_t steps = 0;
+    for (NodeId id = event; id && steps++ <= graph.nodes.size(); id = graph.next(id)) {
+        GraphNode* n = graph.change(id);
+        n->x = x, n->y = y;
+        y += node_size(*n).h + 22;
+        if (output_count(*n) > 1) break;
+    }
 }
 
 Result<NodeId> apply_fix(Graph& graph, const GraphProblem& p) {
@@ -774,6 +788,39 @@ Result<NodeId> apply_fix(Graph& graph, const GraphProblem& p) {
         }
         graph.wires.push_back({made, p.node, 0, 0});
         return made;
+    }
+    case Kind::to_top: {
+        if (!node) return refuse();
+        NodeId event = 0;
+        for (const Graph::NodePtr& n : graph.nodes) {
+            if (n->kind != NodeKind::event) continue;
+            const auto chain = graph.chain(n->id);
+            if (std::find(chain.begin(), chain.end(), p.node) != chain.end()) event = n->id;
+        }
+        const auto into = [&](NodeId id) { return std::find_if(graph.wires.begin(), graph.wires.end(), [&](const GraphWire& w) { return w.to == id; }); };
+        // This one and what else sets up the match right after it.
+        static const std::set<std::string> rules{"wm_number_of_objectives", "wm_objective_status", "wm_axis_respawntime", "wm_allied_respawntime", "wm_set_round_timelimit", "wm_set_defending_team", "wm_setwinner", "wm_set_main_objective"};
+        NodeId last = p.node;
+        while (const NodeId next = graph.next(last)) {
+            const GraphNode* n = graph.find(next);
+            if (n->kind != NodeKind::action || !rules.contains(ascii_lower(n->name))) break;
+            last = next;
+        }
+        const auto before = into(p.node);
+        if (!event || before == graph.wires.end() || before->from == event) return refuse();
+        const GraphWire old = *before;
+        const NodeId first = graph.next(event), after = graph.next(last);
+        graph.disconnect(old.from, old.pin);
+        graph.disconnect(last, 0);
+        graph.disconnect(event, 0);
+        if (auto s = graph.connect({event, p.node, 0, 0}); !s) return s.error();
+        if (auto s = graph.connect({last, first, 0, 0}); !s) return s.error();
+        if (after) {
+            if (auto s = graph.connect({old.from, after, old.pin, 0}); !s) return s.error();
+        }
+        // Below each other again.
+        arrange_chain(graph, event);
+        return p.node;
     }
     case Kind::add_brackets: {
         if (!node || node->args.size() < 6 || node->args[2] == "(") return refuse();

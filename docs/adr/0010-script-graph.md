@@ -21,6 +21,8 @@ Date: 2026-12-23. Status: accepted.
   - Every such event has its own script, so it does not cut short other events. The same is true for At the same time and Now and later.
   - Adding or comparing two numbers goes through twelve bits, because a script can only add what is written in it. That is why they reach from 0 to 4095.
   - A `script_multiplayer` is added when the script has a block `game_manager` and the map has none.
+- **Lessons are data that a test can do** (2026-12-24). `lessons.json` lists the nodes that a lesson builds, why, what happens in the test at the end, and what must come out. `look_at` compares that with the graph and says what is missing, so somebody can work in any order and undo steps. A test does every lesson, runs the checks on the result and compares the simulation. Another one fails when an event, an action or a flow node has no lesson. The practice map is made by code from plain entities, so nothing of the game is bundled.
+- **The practice map does not count as unsaved** while only its script changed, so nobody is asked about it. As soon as the map itself is changed, it is a map like all others.
 - **The checks know the map** (2026-12-24). The lists in `script.json` say which things are gone after the start, which cannot be used, which need a player, and which event reaches which thing. They come from the code of both games. A test runs the checks on six maps of the installed game with their real entities, and no error may appear there. An error means that the game stops or that the action can never work, a warning that something does nothing.
 
 ## Consequences

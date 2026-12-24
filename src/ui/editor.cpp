@@ -229,7 +229,7 @@ void Editor::load_model(const std::string& name) {
 
 // ---- The open map
 
-std::string Editor::title() const { return path_.empty() ? "untitled" : file_name(path_); }
+std::string Editor::title() const { return !path_.empty() ? file_name(path_) : practicing() ? "Practice map" : "untitled"; }
 
 void Editor::use_document(std::unique_ptr<MapDocument> document, Scene scene, fs::path path, std::optional<FileStamp> stamp) {
     live_.reset();
@@ -268,6 +268,18 @@ void Editor::new_map() {
     script.clear();
     bots.use({});
     script.watch({});
+}
+
+bool Editor::open_practice() {
+    if (practicing() && path_.empty() && document_->history().state() == practice_state_) {
+        script.clear();
+        return true;
+    }
+    new_map();
+    if (!edit("Practice map", [&](MapEdit& e) { return add_practice_map(*document_, e, *catalogue, {settings.texture, settings.floor_texture, settings.ceiling_texture}); })) return false;
+    practice_version_ = document_version;
+    practice_state_ = document_->history().state();
+    return true;
 }
 
 void Editor::open(const fs::path& path) { open_file(path, std::nullopt); }

@@ -171,12 +171,25 @@ The attackers win when the wall, the documents and the vehicle that you added ar
 
 A script decides what happens in a map: doors that open after an event, messages, moving things, winning. Open the **Script** window beside the map (F4), or right-click a thing in the map and choose **Add script**. The game reads the script from `<map>.script`, which the editor saves together with your map.
 
+### Learn it step by step
+
+**Help > Learn scripting** has 204 short lessons, one or more for each event and each node. The button is also at the top of **Tools** and in the Script window, and each node has **Learn this node** in its settings.
+
+- The lessons open a small practice map with a gate, a crate, a tank, a truck and more. If your own map has changes, you are asked to save them first, and **Back to my map** opens it again.
+- You build a real script yourself. The next place to click has an orange frame, and the text says what to do and why. The lesson notices when it is done. **Do it for me** does one step.
+- **Try it** plays the script and tells in plain words what happened.
+- **Use it in my map** puts the nodes of the lesson into the script of your map. Then choose your own things in them. The editor marks what is still missing.
+- Finished lessons have a green name. Begin with the chapter **Start here**: six lessons that show how everything works.
+
+### Nodes
+
 A red node is an **event**, such as "When somebody uses it". When it happens, the nodes below run from top to bottom.
 
-- **Add a node:** drag from the dot below a node, or press Space, and write what should happen in plain words, such as "play a sound" or "open". Enter takes the first one. The name that the game uses stands beside it.
+- **Add a node:** click the blue plus below a node, or press Space. The list has groups that open with a click. You can also write what should happen in plain words, such as "play a sound" or "open". Enter takes the first one. The name that the game uses stands beside it.
 - **Write a whole sentence:** `wait 2 s, then announce The gate opens, then trigger gate open_up` makes three nodes with their settings. Names in your map and your numbers are understood, also as `if hits is 3`, `add 1 to hits`, `repeat 5 times every 2 s` or `wait until hits is at least 2`. The green text shows what will be added.
 - **Often used here:** before you write anything, the list begins with what usually comes next, and with what this script did there before. Empty names are filled in when the editor can tell what you mean.
-- **Change it:** click a node. Its settings are on the right, with an explanation and an example. **Pick** lets you click the thing in the map that you mean. Sounds, paths and names have lists.
+- **Change it:** click a node. Its settings are on the right, with an explanation and an example. **Pick** lets you click the thing in the map that you mean. Sounds, paths and names have lists. Times are in seconds. A setting that is still empty is orange, and the node says what to choose. **Try it** on an event lets it happen in a test run.
+- **The line above the nodes** says whether the script has mistakes. **Show** goes to the worst one, and the button beside it repairs it when that is possible.
 - **Move around:** drag with the right button, and turn the wheel to zoom. Drag on empty ground to select several nodes. Copy, paste, delete and undo work as in the map. This window has its own undo steps.
 - **Decide something:** the flow nodes do what a script cannot do by itself: If, Repeat, One at random, Count to, Only once, Gate, One after the other, and these:
   - **If several** compares two or more numbers at once. All must fit, or any one.
@@ -191,13 +204,14 @@ A red node is an **event**, such as "When somebody uses it". When it happens, th
 - **More to use:** In turns, At the same time, Now and later, Not too often, Count down, If a number against another, Calculate, Show a message in the middle, Sound for everybody, Sound at a place, Explosion, Smoke, Shake the view, Danger zone, and A team wins. Where something happens is the place of a thing in the map. An empty `info_notnull` with a targetname is enough. Compile the map again after you add one, because these nodes put invisible entities into the compiled map.
 - **Functions:** select nodes that belong together and choose **Make a function of them...** to use them in more than one place, with settings of their own.
 
-Below the nodes are three pages:
+Three buttons below the nodes open these pages, and **Hide** closes them:
 
 - **Script text** is what the game reads. Click a line to go to its node. **Edit as text** lets you write it yourself, and nodes that you did not touch stay as they are.
 - **Test run** plays the script without the game. Press **Let something happen...** to send an event, and drag the time to see what ran, what waits, and all numbers. A red dot on a node stops the run there. This is a simulation of the script only, without players and physics.
 - **Problems** lists mistakes. The game does not start a map with an unknown action, so look here first. Many have a button that repairs them: it corrects a misspelled name, adds the event that is missing, or puts in a wait. The settings of the node have the same button.
   - It knows what stops the game while a map runs, such as an empty message, a speed of 0, a colour of the fog without brackets, or a wait at random between two times that are too close.
   - It knows what the things in your map can do. A light, for example, is gone when the map starts, so no script can find it. The lists of names leave out what does not fit the node.
+  - It warns when the list of objectives would come only after a countdown, and moves it to the top of the event.
   - It checks for the game that you chose, because the original game and ET: Legacy differ.
   - An empty list means that no known mistake is in the script. It cannot tell whether the script does what you had in mind, so try it with **Test run** and in the game.
 

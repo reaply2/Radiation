@@ -103,6 +103,8 @@ Status App::start(const AppOptions& options) {
     else editor_->report(catalogue.error());
     if (auto scripts = ScriptCatalogue::load(path_from_utf8(base ? base : "") / "data" / "catalogue")) editor_->script.catalogue = std::make_shared<ScriptCatalogue>(std::move(*scripts));
     else editor_->report(scripts.error());
+    if (auto lessons = Lessons::load(path_from_utf8(base ? base : "") / "data" / "catalogue", *editor_->script.catalogue)) editor_->lessons = std::make_shared<Lessons>(std::move(*lessons));
+    else editor_->report(lessons.error());
     if (settings_error) editor_->report(*settings_error);
     auto renderer = MapRenderer::create();
     if (!renderer) return renderer.error();

@@ -30,7 +30,7 @@ SettingsFiles write_settings(const Settings& s) {
     for (const CompilePreset& p : s.presets) presets.push_back({{"name", p.name}, {"bsp", p.bsp}, {"vis", p.vis}, {"light", p.light}});
     const LaunchOptions& l = s.play;
     const json play{{"screen", static_cast<int>(l.screen)}, {"width", l.width}, {"height", l.height}, {"team", l.team}, {"class", l.player_class}, {"bots", l.bots}, {"watch_script", l.watch_script}, {"arguments", l.arguments}};
-    const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
+    const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
                    {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"texture", s.texture}, {"floor_texture", s.floor_texture},
@@ -63,6 +63,7 @@ Result<Settings> load_settings(const fs::path& folder) {
     };
     get("profile", s.profile);
     get("recent", s.recent);
+    get("lessons_done", s.lessons_done);
     get("favourites", s.favourites);
     get("tags", s.tags);
     get("shortcuts", s.shortcuts);

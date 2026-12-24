@@ -313,6 +313,7 @@ private:
         bool ended = false;
         std::int32_t moving = -1; // a move that goes on while the script does too
         bool waited = false, paused = false;
+        int held = 0;
         for (std::size_t a = 0; a < handler.actions.size(); ++a) {
             const ScriptAction& action = handler.actions[a];
             place_.action = static_cast<std::int32_t>(a);
@@ -333,6 +334,10 @@ private:
             // G_SpawnGEntityFromSpawnVars reads keys, and G_SpawnStringExt in g_spawn.c allows that only while the map is loaded.
             if (info->name == "create" && (paused || !starting_.contains({place_.block, place_.handler})))
                 add(Severity::error, "The game can only create something while the map starts. Here it stops with an error.", "Put this directly under 'When the map starts', before any wait. For something that appears later, place it in the map and use 'Show, hide or switch off'.");
+            // With a countdown in front of it, players have no list of objectives until that is over.
+            if (info->name == "wait" && !action.args.empty() && is_number(action.args[0], true)) held += to_int(action.args[0]);
+            if (info->name == "wm_number_of_objectives" && iequals(handler.event, "spawn") && held >= 5000)
+                add(Severity::warning, "The list of objectives comes only " + std::to_string(held / 1000) + " seconds after the start, because of the waits above it.", "Rules of the match belong directly under 'When the map starts', before any wait.", {Kind::to_top, {}, {}, {}});
             if (can_wait(*info, action)) paused = true;
             if (info->name == "abortifnotsingleplayer") ended = a + 1 < handler.actions.size();
             if (rounds_.contains({place_.block, place_.handler, place_.action})) add(Severity::error, "This event runs itself again at once, without a wait. The game stops with a crash.", "Put a wait before it.", {Kind::wait_before, {}, {}, {}});

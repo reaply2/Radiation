@@ -217,6 +217,22 @@ std::string node_title(const GraphNode& node, const ScriptCatalogue& catalogue) 
     }
 }
 
+std::string value_words(const ScriptArg* arg, const std::string& value) {
+    if (!arg) return value;
+    if (arg->type == ArgType::team && (value == "0" || value == "1")) return value == "0" ? "Axis" : "Allies";
+    if (arg->type == ArgType::boolean && (value == "0" || value == "1")) return value == "1" ? "yes" : "no";
+    if (arg->type == ArgType::milliseconds && !value.empty() && value.size() < 9 && value.find_first_not_of("0123456789") == std::string::npos) {
+        std::string text = std::to_string(std::stoi(value) / 1000);
+        std::string rest = std::to_string(1000 + std::stoi(value) % 1000).substr(1);
+        while (rest.ends_with("0")) rest.pop_back();
+        return text + (rest.empty() ? "" : "." + rest) + " s";
+    }
+    for (std::size_t i = 0; i < std::min(arg->labels.size(), arg->words.size()); ++i) {
+        if (iequals(arg->words[i], value)) return arg->labels[i];
+    }
+    return value;
+}
+
 std::string node_summary(const GraphNode& node, const ScriptCatalogue& catalogue) {
     std::string out;
     const auto add = [&](const std::string& word) {
@@ -225,14 +241,8 @@ std::string node_summary(const GraphNode& node, const ScriptCatalogue& catalogue
         out += word;
     };
     const auto plain = [](const ScriptArg* arg, const std::string& value) -> std::string {
-        if (!arg) return value;
-        if (arg->type == ArgType::team && (value == "0" || value == "1")) return value == "0" ? "Axis" : "Allies";
-        if (arg->type == ArgType::boolean && (value == "0" || value == "1")) return arg->name + (value == "1" ? ": yes" : ": no");
-        if (arg->type == ArgType::milliseconds && value.size() > 3 && value.size() < 9 && value.ends_with("00") && value.find_first_not_of("0123456789") == std::string::npos) {
-            const int ms = std::stoi(value);
-            return std::to_string(ms / 1000) + (ms % 1000 ? "." + std::to_string(ms % 1000 / 100) : "") + " s";
-        }
-        return value;
+        const std::string words = value_words(arg, value);
+        return arg && arg->type == ArgType::boolean && words != value ? arg->name + ": " + words : words;
     };
     if (node.kind == NodeKind::flow && node.name == "branch" && node.args.size() >= 3) {
         const std::string& what = node.args[0];

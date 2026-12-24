@@ -1433,6 +1433,316 @@ TEST_CASE("Pictures of nodes that need the map", "[.][tour11]") {
     w.keep((folder + "/tour11_turns.png").c_str());
 }
 
+// Does what the frames on the screen ask for, as somebody who follows a lesson does.
+static bool follow(Window& w, const char* picture = nullptr) {
+    LessonPanel& learn = w.app->workbench().learn();
+    ScriptPanel& panel = w.app->workbench().script();
+    script_settle(w);
+    for (int turn = 0; turn < 60 && learn.state().what != LessonState::Do::tryout; ++turn) {
+        const LessonState before = learn.state();
+        INFO(learn.lesson()->id << ", step " << before.step << ": " << before.text);
+        const ImVec2 at = panel.hint_place();
+        const bool dot = before.what == LessonState::Do::node, event = before.what == LessonState::Do::event;
+        if (at.x <= 0 || at.y <= 0) {
+            UNSCOPED_INFO("nothing is marked in " << learn.lesson()->id << ": " << before.text);
+            return false;
+        }
+        if (picture && (turn < 5 || before.what == LessonState::Do::connect)) w.keep((std::string(picture) + "_" + std::to_string(turn) + ".png").c_str());
+        if (dot || event) {
+            w.click(at);
+            script_settle(w);
+            if (picture && turn < 4) w.keep((std::string(picture) + "_" + std::to_string(turn) + "_list.png").c_str());
+            w.click(panel.hint_place()); // its row in the list
+        } else if (before.what == LessonState::Do::whose || before.what == LessonState::Do::setting) {
+            // The first click selects the node, then its setting has the frame.
+            w.click(at);
+            script_settle(w);
+            w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+            learn.do_it();
+        } else learn.do_it();
+        script_settle(w);
+        if (learn.state() == before) {
+            UNSCOPED_INFO("stuck in " << learn.lesson()->id << ": " << before.text);
+            if (picture) w.keep((std::string(picture) + "_stuck.png").c_str());
+            return false;
+        }
+    }
+    learn.try_it();
+    script_settle(w);
+    return learn.worked();
+}
+
+TEST_CASE("A lesson is followed with the mouse, and the own map comes back", "[window][learn]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    LessonPanel& learn = w.app->workbench().learn();
+    REQUIRE(editor.lessons);
+    w.dir.write("own.map", "{\n\"classname\" \"worldspawn\"\n\"message\" \"mine\"\n}\n");
+    editor.open(w.dir / "own.map");
+    script_settle(w);
+    w.app->workbench().actions().run("help.learn");
+    const Lesson& first = editor.lessons->all().front();
+    learn.start(first);
+    CHECK(editor.practicing());
+    CHECK_FALSE(editor.modified());
+    REQUIRE(follow(w));
+    CHECK(editor.settings.lessons_done.contains(first.id));
+    CHECK_FALSE(editor.modified()); // it can be left without a question
+    // A step can be taken back, and the lesson notices.
+    editor.undo_script();
+    script_settle(w);
+    CHECK(learn.state().what != LessonState::Do::tryout);
+    editor.redo_script();
+    script_settle(w);
+    CHECK(learn.state().what == LessonState::Do::tryout);
+    // Into the own map.
+    const std::size_t nodes = editor.script.graph().nodes.size();
+    learn.use_in_map();
+    script_settle(w);
+    script_settle(w);
+    CHECK(editor.path() == w.dir / "own.map");
+    CHECK_FALSE(editor.practicing());
+    CHECK(editor.script.graph().nodes.size() == nodes);
+    CHECK(editor.script.modified());
+    editor.undo_script();
+    CHECK(editor.script.graph().nodes.empty());
+    CHECK(learn.lesson() == nullptr);
+    // A changed practice map is a map like others.
+    learn.start(first);
+    script_settle(w);
+    editor.ready_room();
+    CHECK(editor.modified());
+    // It is not thrown away without a question.
+    const std::size_t things = editor.document().content().entities.size();
+    learn.start(first);
+    script_settle(w);
+    CHECK(editor.document().content().entities.size() == things);
+    learn.leave();
+    script_settle(w);
+    CHECK(editor.document().content().entities.size() == things);
+    CHECK(editor.path().empty());
+}
+
+TEST_CASE("Every lesson can be followed on the screen", "[.][learnall]") {
+    Window w(std::getenv("SPLINE_GAME"));
+    Editor& editor = w.app->editor();
+    LessonPanel& learn = w.app->workbench().learn();
+    const char* folder = std::getenv("SPLINE_KEEP_PICTURES");
+    const char* only = std::getenv("SPLINE_LESSON");
+    REQUIRE(editor.lessons);
+    w.app->workbench().show_learn();
+    int done = 0;
+    for (const Lesson& lesson : editor.lessons->all()) {
+        if (only && lesson.id != only) continue;
+        learn.start(lesson);
+        const bool good = follow(w, folder && (only || done == 0) ? (std::string(folder) + "/" + lesson.id).c_str() : nullptr);
+        if (folder && (only || !good || done % 20 == 0)) w.keep((std::string(folder) + "/" + lesson.id + "_end.png").c_str());
+        INFO(lesson.id);
+        CHECK(good);
+        ++done;
+    }
+    learn.list();
+    script_settle(w);
+    if (folder) w.keep((std::string(folder) + "/list.png").c_str());
+    std::printf("%d lessons\n", done);
+}
+
+TEST_CASE("The real game runs the script of every lesson", "[.][reallessons]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER"), *only = std::getenv("SPLINE_LESSON");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "reallessons";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    REQUIRE(editor.open_practice());
+    REQUIRE(editor.edit("Helpers of the test", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("info_notnull");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 64"); !s) return s;
+        return e.set_key(*id, "scriptname", "driver0");
+    }));
+    REQUIRE(w.app->settle(60));
+    const std::filesystem::path maps = home / "etmain/maps";
+
+    struct Job {
+        const Lesson* lesson = nullptr;
+        std::string text, name, output, missing;
+        std::vector<std::string> wanted; // actions, as the game writes them
+        int seconds = 0;
+        bool old = false;
+    };
+    const MapNames names = MapNames::from(editor.document().content());
+    const ScriptCatalogue& catalogue = *editor.script.catalogue;
+    std::vector<Job> jobs;
+    const auto words_of = [](const std::string& text) {
+        std::string out;
+        for (const std::string& word : split_script_words(text)) out += (out.empty() ? "" : " ") + ascii_lower(word);
+        return out;
+    };
+    for (const Lesson& lesson : editor.lessons->all()) {
+        if (only && lesson.id != only) continue;
+        auto graph = lesson_end(lesson, catalogue);
+        REQUIRE(graph);
+        Job job;
+        job.lesson = &lesson;
+        for (const Graph::NodePtr& n : graph->nodes) {
+            if (const ActionInfo* a = n->kind == NodeKind::action ? catalogue.action(n->name) : nullptr; a && !a->legacy) job.old = true;
+        }
+        if (job.old) continue; // only for the original game
+        // Nobody plays here. So the events come from a script instead of players.
+        std::vector<SimEvent> events = lesson_events(lesson, look_at(lesson, *graph, catalogue));
+        // These come by themselves.
+        const bool clock = lesson.id == "m_every" || lesson.id == "m_after" || lesson.id == "m_number";
+        if (clock) std::erase_if(events, [](const SimEvent& e) { return e.param == holder_trigger; });
+        std::string driver;
+        int before = 0, count = 0;
+        for (SimEvent& e : events) {
+            const std::string number = std::to_string(count++);
+            if (!iequals(e.event, "trigger")) {
+                for (const Graph::NodePtr& n : graph->nodes) {
+                    if (n->kind != NodeKind::event || !iequals(n->block, e.block) || !iequals(n->name, e.event)) continue;
+                    GraphNode* c = graph->change(n->id);
+                    c->name = "trigger", c->args = {"try" + number};
+                    e.event = "trigger", e.param = "try" + number;
+                    break;
+                }
+                for (int k = 0; k < count - 1 && !iequals(e.event, "trigger"); ++k) {
+                    if (iequals(events[static_cast<std::size_t>(k)].block, e.block)) e = {e.time, e.block, "trigger", events[static_cast<std::size_t>(k)].param};
+                }
+            }
+            const int time = e.time + 1000;
+            driver += "\t\twait " + std::to_string(std::max(time - before, 50)) + "\n\t\ttrigger " + e.block + " " + e.param + "\n";
+            before = time, e.time = time;
+        }
+        // The same way that a map goes into the game.
+        editor.script.document().replace(*graph);
+        editor.script.changed();
+        script_settle(w);
+        w.app->workbench().actions().run("play.compile");
+        for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+        INFO(lesson.id);
+        REQUIRE(play.good());
+        const auto written = read_file(maps / "untitled.script", 1 << 22);
+        const CompiledGraph compiled = compile_graph(*graph, catalogue, GameKind::etlegacy);
+        job.text = (written ? *written : std::string()) + "\ndriver0\n{\n\tspawn\n\t{\n" + driver + "\t}\n}\n";
+        SimOptions options;
+        options.with.catalogue = &catalogue, options.with.map = &names;
+        options.events = events;
+        options.end = before + 60000, options.max_steps = 3000;
+        options.cvars = {{"g_gametype", 2}};
+        options.warmup = true; // the match does not begin without players
+        std::set<std::string> known;
+        for (const SimStep& s : simulate_script(compiled.script, options).steps) {
+            if (s.kind != SimStep::Kind::action || s.time > before + (clock ? 62000 : 14000)) continue;
+            job.seconds = s.time / 1000;
+            if (known.insert(words_of(s.text)).second) job.wanted.push_back(words_of(s.text));
+        }
+        job.name = "l" + std::to_string(jobs.size());
+        std::filesystem::copy_file(maps / "untitled.bsp", maps / (job.name + ".bsp"), std::filesystem::copy_options::overwrite_existing);
+        REQUIRE(save_file(maps / (job.name + ".script"), job.text, {.backups = 0}));
+        jobs.push_back(std::move(job));
+    }
+    std::printf("%zu lessons\n", jobs.size());
+    profile.executable = path_from_utf8(server);
+    const auto look = [&](Job& job) {
+        std::set<std::string> ran;
+        const std::string_view mark = "GScript Action: ";
+        for (std::size_t at = job.output.find(mark); at != std::string::npos; at = job.output.find(mark, at + 1)) {
+            std::string line = job.output.substr(at + mark.size(), job.output.find('\n', at) - at - mark.size());
+            for (std::size_t c = line.find('^'); c != std::string::npos && c + 1 < line.size(); c = line.find('^', c)) line.erase(c, 2);
+            ran.insert(words_of(line));
+        }
+        job.missing.clear();
+        for (const std::string& s : job.wanted) {
+            // Which way chance goes is not known. The game writes keys without brackets.
+            if (job.lesson->id == "f_random" && (s.find("heads") != std::string::npos || s == "resetscript")) continue;
+            std::string plain = s;
+            std::erase_if(plain, [](char c) { return c == '{' || c == '}'; });
+            if (!ran.contains(s) && !ran.contains(words_of(plain))) job.missing += "    " + s + "\n";
+        }
+        return job.missing.empty();
+    };
+    std::atomic<std::size_t> next = 0;
+    const auto work = [&](int worker) {
+        for (std::size_t i = next++; i < jobs.size(); i = next++) {
+            Job& job = jobs[i];
+            auto command = launch_command(profile, job.name, home, editor.settings.play);
+            if (!command) continue;
+            command->hidden = true;
+            auto& a = command->arguments;
+            a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "net_port", std::to_string(28100 + worker), "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1", "+set", "g_gametype", "2"});
+            for (int run = 0; run < 25; ++run) {
+                job.output.clear();
+                const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(job.seconds + 25);
+                auto due = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                static_cast<void>(run_process(*command, [&](std::string_view text) { job.output += text; }, [&] {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now < due) return false;
+                    due = now + std::chrono::milliseconds(500);
+                    return now > end || look(job);
+                }));
+                if (job.output.find("GScript Action") != std::string::npos && job.output.find("Received signal 11") == std::string::npos) break;
+                if (job.output.find("G_Script") != std::string::npos && job.output.find("rror") != std::string::npos && run > 2) break;
+            }
+        }
+    };
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 6; ++i) workers.emplace_back(work, i);
+    for (std::thread& t : workers) t.join();
+    int good = 0;
+    for (Job& job : jobs) {
+        const bool ok = look(job) && job.output.find("Received signal 11") == std::string::npos;
+        good += ok;
+        if (!ok) {
+            std::printf("BAD %s %s\n%s", job.name.c_str(), job.lesson->id.c_str(), job.missing.c_str());
+            static_cast<void>(save_file(path_from_utf8(folder) / (job.lesson->id + ".txt"), job.output + "\n\n" + job.text, {.backups = 0}));
+        }
+        // What the game itself complains about.
+        for (std::size_t at = 0; at < job.output.size();) {
+            const std::size_t end = std::min(job.output.find('\n', at), job.output.size());
+            const std::string line = ascii_lower(job.output.substr(at, end - at));
+            if (line.find("g_script") != std::string::npos && line.find("error") != std::string::npos) std::printf("  %s: %s\n", job.lesson->id.c_str(), line.c_str());
+            at = end + 1;
+        }
+        CHECK(ok);
+    }
+    std::printf("%d of %zu\n", good, jobs.size());
+}
+
+TEST_CASE("Pictures of the easier script window", "[.][tour12]") {
+    Window w(std::getenv("SPLINE_GAME"));
+    const std::string folder = std::getenv("SPLINE_KEEP_PICTURES") ? std::getenv("SPLINE_KEEP_PICTURES") : "out";
+    Editor& editor = w.app->editor();
+    ScriptPanel& panel = w.app->workbench().script();
+    editor.new_map();
+    w.app->workbench().show_script();
+    script_settle(w);
+    w.keep((folder + "/tour12_empty.png").c_str());
+    w.app->workbench().actions().run("help.learn");
+    script_settle(w);
+    w.keep((folder + "/tour12_lessons.png").c_str());
+    panel.open_search("");
+    script_settle(w);
+    w.keep((folder + "/tour12_list.png").c_str());
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    if (const char* map = std::getenv("SPLINE_MAP")) {
+        editor.open(path_from_utf8(map));
+        script_settle(w);
+        w.app->workbench().show_script();
+        script_settle(w);
+        w.keep((folder + "/tour12_map.png").c_str());
+        for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s | %s\n", p.message.c_str(), fix_label(p).c_str());
+        for (const GraphProblem& p : std::vector<GraphProblem>(editor.script.checked().problems)) {
+            if (p.message.find("list of objectives") != std::string::npos) panel.repair(p);
+        }
+        script_settle(w);
+        w.keep((folder + "/tour12_repaired.png").c_str());
+        std::printf("%s\n", editor.script.checked().compiled.text.c_str());
+    }
+}
+
 TEST_CASE("Pictures of the script window", "[.][script-tour]") {
     Window w("C:/Program Files (x86)/ETLegacy32");
     Editor& editor = w.app->editor();

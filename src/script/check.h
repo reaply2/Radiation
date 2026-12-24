@@ -53,6 +53,7 @@ struct ScriptFix {
         remove_value, // the setting `from` goes
         add_event,    // `to` gets an event `from`, with a name for it after a space
         wait_before,  // a wait of one second in front of it
+        to_top,       // it and the rules of the match after it go to the top of the event
         add_brackets, // around the colour of the fog
         add_wait,     // the node at `place` gets the word wait
         remove_node,

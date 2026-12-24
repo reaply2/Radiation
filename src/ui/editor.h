@@ -11,6 +11,7 @@
 #include "map/prefab.h"
 #include "map/scene.h"
 #include "render/materials.h"
+#include "script/lesson.h"
 #include "script/templates.h"
 #include "ui/bot_session.h"
 #include "ui/script_session.h"
@@ -86,7 +87,12 @@ public:
     const Scene& scene() const { return scene_; }
     const std::filesystem::path& path() const { return path_; }
     std::string title() const;
-    bool modified() const { return document_->history().modified() || script.modified() || bots.modified(); } // the map, its script or its bot files
+    // The map, its script or its bot files. What a lesson does in the practice map does not count.
+    bool modified() const { return !(practicing() && path_.empty() && document_->history().state() == practice_state_) && (document_->history().modified() || script.modified() || bots.modified()); }
+    // The small map that the lessons use, with an empty script.
+    std::shared_ptr<const Lessons> lessons;
+    bool open_practice();
+    bool practicing() const { return practice_version_ == document_version && document_version != 0; }
     ScriptSession script{*this};
     BotSession bots{*this};
     void script_changed(); // for the copies after a crash
@@ -259,6 +265,7 @@ private:
     void look_for_old_prefabs();
     std::map<std::string, std::string> prefab_versions_;
     int objectives_ = 0;
+    std::uint64_t practice_version_ = UINT64_MAX, practice_state_ = 0;
     void use_document(std::unique_ptr<MapDocument> document, Scene scene, std::filesystem::path path, std::optional<FileStamp> stamp);
     void sync();
     void scene_changed(const Scene::Changes& changes);
