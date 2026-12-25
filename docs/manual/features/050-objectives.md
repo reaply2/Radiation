@@ -29,11 +29,15 @@ The attackers win when everything that counts is done. If you add a wall and a v
 
 Select a wall, a door or a model of yours before you press **Objective...**. The window then asks whether to **Make a new block for it** or to **Use the shapes that are selected now**. Your own things then explode or drive away.
 
+To let only a part of a wall break, use [Break...](breaking).
+
 The ground cannot be used for this, because the whole ground would go away.
 
 ## A map with a story
 
 Good maps have a chain: first the attackers build a bridge, then they capture the flag behind it, then they blow up the wall, and then they steal the documents. Each step opens the way to the next.
+
+**[Plan the match](plan)** makes such a chain in one step. By hand it goes like this:
 
 1. Add the objectives one after the other.
 2. Build the map around them, so that the second is behind the first.

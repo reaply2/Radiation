@@ -112,6 +112,7 @@ void Maker::open(Page page) {
 
 void Maker::close() {
     if (page_ != Page::none && page_ <= Page::scale) editor_.cancel_live();
+    if (page_ == Page::breaking) editor_.select(from_);
     page_ = Page::none;
 }
 
@@ -130,6 +131,7 @@ bool Maker::show() {
             made_ = {made->broken};
             return {};
         });
+        if (fine) editor_.select(made_); // so that one sees what will go
         break;
     case Page::landscape:
         fine = editor_.live("Landscape", [&](MapEdit& e) -> Status {

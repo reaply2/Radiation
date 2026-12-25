@@ -46,6 +46,14 @@ Those in the folder `common` are tools. Nobody sees them in the game, or only in
 
 **Tool surfaces** (T) shows and hides them.
 
+## Around a corner
+
+With **Paint**, Shift+click goes on around the corner: click the first side, then Shift+click the one beside it, and the picture continues without a break. Go around a pillar or along a bent wall like this. Alt+click takes the texture from a side first.
+
+## Sides that nobody sees
+
+**Change > Hide unseen sides** finds sides that other solid blocks cover completely, and stops the game from drawing them. It works on the selection, or on the whole map when nothing is selected. It never touches a side that could be seen, and one undo takes it back.
+
 ## Good to know
 
 - A pink checkerboard means that the texture is missing. [Problems](problems) lists all of them.

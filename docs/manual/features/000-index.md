@@ -26,7 +26,7 @@ Press F1 anywhere in the editor. The manual opens at the page that fits what you
 
 ## What is in it
 
-- **Features:** more than seventy chapters in the list on the left, from the first room to the finished file for players. Each one tells what the feature is for, shows how to use it step by step, and ends with tips and usual mistakes.
+- **Features:** more than eighty chapters in the list on the left, from the first room to the finished file for players. Each one tells what the feature is for, shows how to use it step by step, and ends with tips and usual mistakes.
 - [All nodes](all-nodes): one page for each node of the Script window. Every page has a picture of a small script that works, explains each setting, and says what the game really does with it, also where this is surprising.
 - [All things for the map](entities): every entity of the game with all its settings.
 - [All commands](commands): each command with its keys.

@@ -52,3 +52,5 @@ For roads, tunnels, craters and hills with one click, read [Shapes in the ground
 - To build a house: **Flatten** the place, then draw the floor of the house a little into the ground, so that no gap is left.
 - Performance: the game draws all ground that can be seen. Hills and walls that hide the rest help more than anything else.
 
+
+- To begin with a finished landscape and change it, see [A whole landscape](landscape).

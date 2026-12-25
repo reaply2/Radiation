@@ -216,6 +216,72 @@
   "name": "Repeat..."
  },
  {
+  "help": "Larger or smaller, by a factor or to an exact size.",
+  "id": "edit.scale",
+  "keys": "",
+  "name": "Scale..."
+ },
+ {
+  "help": "Finds a texture, a name or any other value in the whole map, and puts another one there.",
+  "id": "edit.replace",
+  "keys": "Ctrl+F",
+  "name": "Find and replace..."
+ },
+ {
+  "help": "All doors, all lights, or all blocks with the same texture, like the selected one.",
+  "id": "edit.alike",
+  "keys": "",
+  "name": "Select all of this kind"
+ },
+ {
+  "help": "Everything inside the box around the selection.",
+  "id": "edit.inside",
+  "keys": "",
+  "name": "Select what is inside"
+ },
+ {
+  "help": "Also everything that touches the box around the selection.",
+  "id": "edit.touching",
+  "keys": "",
+  "name": "Select what touches it"
+ },
+ {
+  "help": "Sides that other solid blocks cover completely are not drawn in the game any more. Works on the selection, or on the whole map when nothing is selected.",
+  "id": "edit.hide_unseen",
+  "keys": "",
+  "name": "Hide unseen sides"
+ },
+ {
+  "help": "A window, a crate or a wall that explodes, also with a ragged hole while the rest of the wall stays.",
+  "id": "build.break",
+  "keys": "Ctrl+B",
+  "name": "Make it break..."
+ },
+ {
+  "help": "Lift, door, fan, flickering light, teleporter, or an area that hurts or heals. Works without a script.",
+  "id": "build.behaviour",
+  "keys": "",
+  "name": "Give it a behaviour..."
+ },
+ {
+  "help": "Hills, a path, water, plants and mountains around it in one step.",
+  "id": "build.landscape",
+  "keys": "",
+  "name": "Whole landscape..."
+ },
+ {
+  "help": "Makes the ground level below the selected building, with soft slopes around it.",
+  "id": "build.fit_ground",
+  "keys": "",
+  "name": "Fit the ground to it"
+ },
+ {
+  "help": "The heights of the ground in grey, to change them in a paint program and use them again.",
+  "id": "build.height_picture",
+  "keys": "",
+  "name": "Save heights as a picture..."
+ },
+ {
   "help": "Ties everything that is selected together. One click then selects all of it, and a second click one part.",
   "id": "edit.group",
   "keys": "Ctrl+G",
@@ -340,6 +406,12 @@
   "id": "tool.arch",
   "keys": "",
   "name": "Arch"
+ },
+ {
+  "help": "Drag on the ground for its place. Each rock is different.",
+  "id": "tool.ball",
+  "keys": "",
+  "name": "Ball or rock"
  },
  {
   "help": "Pipes, rounded corners and smooth sheets.",
@@ -796,6 +868,42 @@
   "id": "window.script",
   "keys": "F4",
   "name": "Script"
+ },
+ {
+  "help": "An alarm, a lift with two buttons, an ambush and more. You only say which things they are for.",
+  "id": "script.recipes",
+  "keys": "Ctrl+F6",
+  "name": "Ready-made scripts..."
+ },
+ {
+  "help": "Gives something another name, in the map and in the script at once.",
+  "id": "edit.rename",
+  "keys": "Shift+F2",
+  "name": "Rename everywhere..."
+ },
+ {
+  "help": "Several objectives in an order, where each one opens the next, with spawn points that move along and the whole script.",
+  "id": "script.plan",
+  "keys": "Shift+F6",
+  "name": "Plan the match..."
+ },
+ {
+  "help": "Puts everything of another map file into the open one.",
+  "id": "file.import",
+  "keys": "",
+  "name": "Add a map to this one..."
+ },
+ {
+  "help": "Hides all lights, areas, models or other kinds of things while you work.",
+  "id": "view.kinds",
+  "keys": "",
+  "name": "Show and hide..."
+ },
+ {
+  "help": "How many blocks, things and textures there are, and how many the game allows.",
+  "id": "view.numbers",
+  "keys": "",
+  "name": "What the map holds..."
  },
  {
   "help": "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.",

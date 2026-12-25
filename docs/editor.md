@@ -155,6 +155,10 @@ The crates, the area where engineers can work, the links between them and the sc
 
 To change it later, select any part of it. The **Inspector** then has **Build something else instead**, **Put the crates elsewhere** and **Fit the area**. If crates stand outside of their area, **Problems** says so and has a button that repairs it.
 
+### Break, behave, scale
+
+The buttons **Break...** (Ctrl+B), **Behave...** and **Scale...** above the map work on the selection. A wall gets a ragged hole that explodes, a platform becomes a lift, and more. The map shows the result while you change the settings, and **Keep it** makes one undo step. **Landscape...** in the tools makes hills, a path, water and plants at once, and **Fit the ground to it** makes the ground level below a building. Details with pictures are in the manual (F1).
+
 ### Repeat and drop
 
 **Repeat** (Ctrl+Shift+D) makes many copies of what is selected, in a row, as stairs or in a circle. The map shows them while you change the numbers. **Drop** (End) lets everything selected fall down until it stands on something.
@@ -208,6 +212,8 @@ NetRadiant and the game see ordinary brushes and entities.
 Each one gets a new block, which you can change afterwards. When you have shapes of your own selected, the window asks whether to use those instead. They then go away when the objective is destroyed. The ground cannot be used, because the whole ground would go away.
 
 The attackers win when the wall, the documents and the vehicle that you added are all done. The rest helps them, but does not count. Move everything where you want it afterwards. One Undo takes back the map and the script together. Bots do not know these objectives yet.
+
+**Plan the match...** (Shift+F6) puts several objectives in an order, where each one opens the next, with spawn points that move along.
 
 ## Scripts
 
@@ -265,6 +271,10 @@ Three buttons below the nodes open these pages, and **Hide** closes them:
 **One rule surprises everybody:** a thing runs only one event at a time. If a second one comes while the first waits, and the second waits too, the rest of the first never runs. Problems tells you where this can happen, and the test run shows it.
 
 If you open a map that has a script already, it becomes nodes. Comments and everything you do not change stay in the file as they were. The places of the nodes, flow nodes and names are in `<map>.script.graph`, which the game does not need. If another program changes the script, a bar asks what to do: **Merge** takes over the events that changed, **Use the file** forgets your nodes, and **Keep mine** replaces the file at the next save.
+
+### Ready-made scripts, find, rename
+
+**Build > Ready-made scripts...** (Ctrl+F6) adds an alarm, a lift with two buttons, an ambush and more. **Find in the script** is on the left of the Script window (Ctrl+F). **Edit > Rename everywhere...** (Shift+F2) changes a name in the map and in the script at once. Ctrl+F in the map opens **Find and replace**.
 
 ### Watch the script in the game
 

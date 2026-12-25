@@ -21,6 +21,12 @@ Press **Select** or Q. Most other tools bring you back here after one use.
 
 **Edit > Select everything with the same texture** finds all blocks that use the texture of the selected one.
 
+Three more commands of the **Edit** menu choose many things at once:
+
+- **Select all of this kind:** all doors, all lights, or all blocks with the same texture, like the selected one.
+- **Select what is inside:** everything inside the box around the selection. Draw a block around a house, use this, and delete the block.
+- **Select what touches it:** also what only touches this box.
+
 ## Move
 
 - **Drag the thing itself.** In the 3D view it slides over the ground, in a flat view in the plane that you see.

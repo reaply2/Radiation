@@ -3002,7 +3002,23 @@ TEST_CASE("The real game runs a planned match on a whole landscape", "[.][realma
         const auto id = e.add_entity("info_notnull");
         if (!id) return id.error();
         if (auto s = e.set_key(*id, "origin", "0 0 1000"); !s) return s;
-        return e.set_key(*id, "scriptname", "helper");
+        if (auto s = e.set_key(*id, "scriptname", "helper"); !s) return s;
+        int i = 0;
+        for (const char* name : {"recipe_relay", "shell_1", "shell_2", "shell_3"}) {
+            const auto more = e.add_entity(i ? "info_notnull" : "target_relay");
+            if (!more) return more.error();
+            if (auto s = e.set_key(*more, "origin", std::to_string(200 * i++) + " 300 1000"); !s) return s;
+            if (auto s = e.set_key(*more, "targetname", name); !s) return s;
+        }
+        return {};
+    }));
+    REQUIRE(editor.script.edit("Recipes", [](Graph& g) -> Status {
+        for (const ScriptRecipe& r : script_recipes()) {
+            const std::vector<std::string> answers = r.id == "later" ? std::vector<std::string>{"4", "recipe_relay", "It is open"} : r.id == "shells" ? std::vector<std::string>{"shell_1", "shell_2", "shell_3", "3", "50"} : std::vector<std::string>{};
+            if (answers.empty()) continue;
+            if (auto made = add_recipe(g, r, answers); !made) return made.error();
+        }
+        return {};
     }));
     script_settle(w);
     editor.select({});
@@ -3037,7 +3053,7 @@ TEST_CASE("The real game runs a planned match on a whole landscape", "[.][realma
     }
     std::printf("---- the game\n%s\n", output.c_str());
     CHECK(lived());
-    for (const char* text : {"setstate main_gate_1_area invisible", "setstate main_gate_1_area default", "alertentity river_bridge_1_forward", "setstate old_city_1 default", "setstate secret_plans_1_goal default"}) {
+    for (const char* text : {"setstate main_gate_1_area invisible", "setstate main_gate_1_area default", "alertentity river_bridge_1_forward", "setstate old_city_1 default", "setstate secret_plans_1_goal default", "alertentity recipe_relay"}) {
         INFO(text);
         CHECK(output.find(std::string("GScript Action: ") + text) != std::string::npos);
     }

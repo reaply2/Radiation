@@ -1,7 +1,7 @@
 # Round shapes and curves
 group: Build
-text: Cylinders, cones, arches, pipes and smooth sheets.
-also: Cylinder, Cone, Arch, Curve
+text: Cylinders, cones, arches, balls, rocks, pipes and smooth sheets.
+also: Cylinder, Cone, Arch, Ball or rock, Curve
 
 ![A cylinder, a cone and an arch.](shapes.png)
 
@@ -14,6 +14,12 @@ Press the button and drag the base on the ground. For an arch, drag along the wa
 - **Thickness** (arch): how thick the stones around the opening are.
 
 These are ordinary blocks. You can cut them, hollow them, and give each side its own texture.
+
+## Ball or rock
+
+![A ball and three rocks.](balls.png)
+
+Press **Ball** and drag its size on the ground. Above the map, choose **Ball** or **Rock**. A rock gets another shape each time, so three of them already look like nature. Both are one solid block: players stand on them and bullets stop there.
 
 ## Curve
 

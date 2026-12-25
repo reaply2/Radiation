@@ -7,6 +7,7 @@
 #include "map/links.h"
 #include "script/manual.h"
 #include "script/templates.h"
+#include "ui/maker.h"
 #include "ui/theme.h"
 #include "vfs/plants.h"
 #include "vfs/model.h"
@@ -228,6 +229,7 @@ void own_game(const TempDir& dir) {
     texture("temperate_sd/road_gravel", rough({148, 138, 122}, 73, 0.6));
     texture("snow_sd/snow_01", rough({224, 230, 238}, 81, 0.16));
     texture("snow_sd/bigrock_rounded_faint", rough({190, 196, 204}, 83, 0.4));
+    texture("liquids_sd/siwa_water", rough({62, 104, 124}, 141, 0.35));
     texture("skies/evening", tga([](int x, int y) { return shade({120, 150, 190}, 0.85 + 0.4 * cloudy(x, y, 91)); }));
     texture("skies/noon", tga([](int x, int y) { return shade({140, 178, 220}, 0.85 + 0.35 * cloudy(x, y, 95)); }));
     texture("lights_sd/lamp_warm", tga([](int x, int y) { return shade({255, 226, 160}, 1.1 - std::hypot(x - 128, y - 128) / 300); }));
@@ -245,6 +247,7 @@ void own_game(const TempDir& dir) {
     for (const auto& [name, sun] : {std::pair("evening", "1 0.62 0.36 180 215 28"), std::pair("noon", "1 0.95 0.85 150 60 62")}) {
         s += "textures/skies/" + std::string(name) + "_sky\n{\n\tqer_editorimage textures/skies/" + name + ".tga\n\tsurfaceparm sky\n\tsurfaceparm noimpact\n\tsurfaceparm nolightmap\n\tq3map_sun " + sun + "\n\tq3map_surfacelight 70\n\tskyparms - 512 -\n\t{\n\t\tmap textures/skies/" + name + ".tga\n\t\ttcMod scale 2 2\n\t\ttcMod scroll 0.02 0\n\t}\n}\n";
     }
+    s += "textures/liquids_sd/siwa_water\n{\n\tqer_trans 0.7\n\tsurfaceparm trans\n\tsurfaceparm nonsolid\n\tsurfaceparm water\n\tcull disable\n\t{\n\t\tmap textures/liquids_sd/siwa_water.tga\n\t\tblendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA\n\t}\n}\n";
     s += "textures/lights_sd/lamp_warm\n{\n\tq3map_surfacelight 6000\n\tsurfaceparm nomarks\n\t{\n\t\tmap textures/lights_sd/lamp_warm.tga\n\t}\n}\n";
     // The plants show the pictures of the game. Here they get our own.
     const std::string trees = "models/mapobjects/tree_temperate_sd/", desert = "models/mapobjects/tree_desert_sd/", small = "models/mapobjects/plants_sd/";
@@ -1260,4 +1263,151 @@ TEST_CASE("Pictures of what nodes do in the map, for the manual", "[.][manual-pi
         std::filesystem::create_directories(file.parent_path(), ec);
         CHECK(save_file(file, encode_small_png(both), {.backups = 0}));
     }
+}
+
+TEST_CASE("Pictures of the windows that do a lot in one step, for the manual", "[.][manual-pictures][make]") {
+    Demo w(1500, 1060);
+    Editor& editor = w.editor();
+    Maker& maker = w.bench().maker();
+    using Page = Maker::Page;
+    w.rest();
+    const auto fresh = [&] {
+        maker.close();
+        w.run("edit.deselect"), w.run("edit.deselect");
+        editor.new_map();
+        editor.script.clear();
+        w.app->settle(5);
+    };
+    const auto box = [&](Vec3 a, Vec3 b, const char* texture) { return w.block("Block", {a, b}, texture); };
+    const auto show = [&](const char* name) {
+        w.app->settle(20);
+        w.map(name);
+    };
+
+    // A wall with a hole
+    fresh();
+    box({-400, -600, -16}, {700, 500, 0}, "egypt_floor_sd/floor_c06");
+    const ObjectId wall = box({-300, 0, 0}, {420, 32, 256}, "egypt_walls_sd/roughbrick01");
+    w.look({-150, -480, 190}, 72, -10);
+    editor.select({wall});
+    maker.open(Page::breaking);
+    maker.breaking.by = BreakBy::dynamite, maker.breaking.stuff = BreakStuff::brick, maker.breaking.hole = true, maker.breaking.rubble = true, maker.breaking.width = 150, maker.breaking.height = 140;
+    maker.breaking.place = Vec3{190, 16, 60};
+    maker.objective = true, maker.objective_name = "Bunker Wall", maker.change();
+    show("break");
+    maker.objective = false, maker.change();
+    w.app->settle(10);
+    REQUIRE(maker.keep());
+    editor.select({});
+    show("break-done");
+
+    // Behaviour and scale
+    fresh();
+    box({-400, -400, -16}, {600, 600, 0}, "egypt_floor_sd/floor_c06");
+    const ObjectId platform = box({120, 60, 0}, {280, 220, 16}, "metal_sd/plate_01");
+    w.look({-260, -300, 260}, 45, -22);
+    editor.select({platform});
+    maker.open(Page::behaviour);
+    show("behaviour");
+    maker.open(Page::scale);
+    maker.factor = {1.5, 1.5, 1.5}, maker.change();
+    show("scale");
+
+    // Balls and rocks
+    fresh();
+    box({-400, -400, -16}, {700, 700, 0}, "temperate_sd/dirt3");
+    unsigned seed = 0;
+    for (const auto& [kind, at, size, texture] : {std::tuple{ShapeKind::ball, Vec3{0, 200, 0}, 128.0, "metal_sd/plate_01"}, std::tuple{ShapeKind::rock, Vec3{190, 120, 0}, 144.0, "temperate_sd/rock_ugly_brown"}, std::tuple{ShapeKind::rock, Vec3{330, 330, 0}, 200.0, "temperate_sd/rock_grayvar"}, std::tuple{ShapeKind::rock, Vec3{190, 10, 0}, 64.0, "temperate_sd/rock_ugly_brown"}}) {
+        ShapeSpec s;
+        s.kind = kind, s.box = {at, at + Vec3{size, size, size * (kind == ShapeKind::ball ? 1 : 0.7)}}, s.sides = 12, s.seed = ++seed;
+        w.shape("Ball", s, {texture, texture, texture});
+    }
+    w.look({-120, -260, 210}, 55, -18);
+    show("balls");
+
+    // Landscapes
+    for (const auto& [name, theme, kind, wet] : {std::tuple{"land-hills", 0, LandKind::hills, false}, std::tuple{"land-coast", 0, LandKind::coast, true}}) {
+        fresh();
+        maker.theme = theme, maker.land.ground.clear(), maker.land.water = wet ? "x" : "";
+        maker.open(Page::landscape);
+        maker.land.kind = kind, maker.change();
+        w.app->settle(10);
+        w.look({-3300, -5200, 3300}, 50, -28);
+        show(name);
+    }
+    fresh();
+    maker.theme = 0, maker.land.ground.clear(), maker.land.water.clear(), maker.land.plants.clear();
+    maker.open(Page::landscape);
+    maker.land.kind = LandKind::hills, maker.change();
+    w.app->settle(10);
+    REQUIRE(maker.keep());
+    // A plan on it
+    maker.open(Page::plan);
+    maker.plan.stages = {{"bridge", "River Bridge", {}, {}, true}, {"dynamite", "Main Gate", {}, {}, true}, {"documents", "Secret Plans", {}, {}, false}};
+    maker.change();
+    w.app->settle(10);
+    w.look({-1500, -2300, 1500}, 60, -28);
+    show("plan");
+    REQUIRE(maker.keep());
+    editor.select({});
+    w.bench().show_script();
+    w.rest();
+    w.panel().frame_all();
+    w.shot("plan-script");
+    ImGui::SetWindowFocus("Map");
+    w.rest();
+    maker.open(Page::numbers);
+    show("numbers");
+    maker.open(Page::kinds);
+    show("kinds");
+
+    // Ground that fits a building
+    fresh();
+    REQUIRE(editor.edit("Ground", [&](MapEdit& e) -> Status {
+        TerrainSpec spec;
+        spec.x1 = spec.y1 = 2048, spec.texture = "temperate_sd/grass_dense1", spec.sky = "skies/noon_sky", spec.sky_height = 2400;
+        if (auto made = add_terrain(editor.document(), e, spec); !made) return made.error();
+        GroundSpec rough;
+        rough.shape = GroundShape::rough, rough.points = {{1024, 1024, 0}}, rough.width = 1900, rough.height = 260;
+        const auto made = add_ground_shape(editor.document(), e, rough);
+        return made ? Status() : Status(made.error());
+    }));
+    const ObjectId house = box({820, 820, 60}, {1180, 1120, 300}, "egypt_walls_sd/stucco03");
+    w.look({250, 60, 620}, 52, -22);
+    editor.select({house});
+    show("fit-before");
+    maker.fit_ground_to_selection();
+    editor.select({});
+    show("fit-after");
+
+    // Names, in the map and the script
+    fresh();
+    w.rooms();
+    w.furnish();
+    w.above();
+    const ObjectId button = box({300, 368, 40}, {332, 384, 72}, "metal_sd/rust_01");
+    REQUIRE(editor.edit("Button", [&](MapEdit& e) -> Status {
+        const auto made = make_entity(editor.document(), e, std::vector<ObjectId>{button}, "func_button");
+        return made ? e.set_key(*made, "targetname", "gate_button") : Status(made.error());
+    }));
+    w.thing("target_relay", {200, 100, 60}, {{"targetname", "main_gate"}});
+    maker.replace = ReplaceSpec{}, maker.replace.find = "stucco", maker.replace.with = "egypt_walls_sd/roughbrick01";
+    maker.open(Page::replace);
+    show("replace");
+    maker.open(Page::recipes);
+    maker.recipe = "countdown", maker.answers = {"gate_button", "main_gate", "10", "The gate opens in # seconds"};
+    show("recipes");
+    REQUIRE(maker.add_recipe_now());
+    maker.rename("main_gate");
+    maker.new_name = "north_gate";
+    ImGui::SetWindowFocus("Map");
+    show("rename");
+    maker.close();
+    w.bench().show_script();
+    w.panel().hide_bottom();
+    w.rest();
+    w.shot("recipe-script");
+    w.panel().find("gate");
+    w.rest();
+    w.shot("script-find");
 }
