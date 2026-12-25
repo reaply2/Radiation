@@ -10,6 +10,7 @@
 #include "ui/lesson_panel.h"
 #include "ui/play.h"
 #include "ui/release_panel.h"
+#include "ui/maker.h"
 #include "ui/sky_panel.h"
 #include "ui/script_panel.h"
 #include "ui/viewport.h"
@@ -36,6 +37,7 @@ public:
     BotPanel& bots() { return bots_; }
     ReleasePanel& release() { return release_; }
     SkyPanel& sky() { return sky_; }
+    Maker& maker() { return maker_; }
     void show_bots() { show_bots_ = focus_bots_ = true; }
     void show_script() { show_script_ = focus_script_ = true; }
     void open_manual(std::string page = {}); // or the page about what is in hand
@@ -94,6 +96,7 @@ private:
     BotPanel bots_;
     ReleasePanel release_;
     SkyPanel sky_;
+    Maker maker_;
     int objective_shapes_ = 0;  // 1 to use what is selected
     TemplateOptions objective_; // what the window for a new one shows
     bool ask_objective_ = false, ask_prefab_ = false;

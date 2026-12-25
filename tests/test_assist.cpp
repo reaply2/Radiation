@@ -1,10 +1,12 @@
 #include "script/assist.h"
 #include "script/ideas.h"
+#include "script/names.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <filesystem>
+#include <set>
 
 using namespace spline;
 
@@ -278,4 +280,99 @@ TEST_CASE("A graph tells what starts what, and says it in words", "[script][assi
     const auto self = told_events(g);
     REQUIRE(self.size() == 1);
     CHECK(g.find(self[0].second)->block == "a");
+}
+
+TEST_CASE("A name changes in the map and in the script at once", "[script][names]") {
+    MapDocument document;
+    MapEdit edit(document, "things");
+    const auto thing = [&](std::initializer_list<std::pair<const char*, const char*>> keys) {
+        const auto id = edit.add_entity("info_null");
+        REQUIRE(id);
+        for (const auto& [key, value] : keys) REQUIRE(edit.set_key(*id, key, value));
+        return *id;
+    };
+    const ObjectId gate = thing({{"classname", "script_mover"}, {"targetname", "gate"}, {"scriptname", "gate"}});
+    const ObjectId button = thing({{"classname", "func_button"}, {"target", "Gate"}, {"message", "gate"}});
+    const ObjectId sender = thing({{"classname", "target_script_trigger"}, {"target", "gate"}, {"ainame", "gate"}});
+    const ObjectId spawn = thing({{"classname", "team_WOLF_objective"}, {"description", "Old City"}});
+    Graph graph = import_script(parse_script("gate\n{\n\ttrigger gate\n\t{\n\t\tsetstate gate default\n\t\tplaysound gate\n\t}\n}\nother\n{\n\tspawn\n\t{\n\t\ttrigger gate gate\n\t\tsetautospawn \"Old City\" 0\n\t\tset\n\t\t{\n\t\t\ttarget gate\n\t\t\tmessage gate\n\t\t}\n\t}\n}\n").script);
+    graph.variables = {{"hits", "gate", 0, ""}};
+
+    CHECK_FALSE(bad_new_name(document.content(), graph, catalogue(), "gate", "").empty());
+    CHECK_FALSE(bad_new_name(document.content(), graph, catalogue(), "gate", "big gate").empty());
+    CHECK_FALSE(bad_new_name(document.content(), graph, catalogue(), "gate", "other").empty()); // a script has it
+    CHECK_FALSE(bad_new_name(document.content(), graph, catalogue(), "nothing", "x").empty());
+    CHECK_FALSE(bad_new_name(document.content(), graph, catalogue(), "game_manager", "x").empty());
+    CHECK(bad_new_name(document.content(), graph, catalogue(), "Old City", "New City").empty());
+
+    const auto done = rename_everywhere(document, edit, graph, catalogue(), "gate", "main_gate");
+    REQUIRE(done);
+    CHECK(done->map == 4);
+    CHECK(done->script == 5);
+    REQUIRE(rename_everywhere(document, edit, graph, catalogue(), "Old City", "New City"));
+    const auto value = [&](ObjectId id, const char* key) { return *document.content().entities[document.locate(id).entity].find(key); };
+    CHECK(value(gate, "targetname") == "main_gate");
+    CHECK(value(gate, "scriptname") == "main_gate");
+    CHECK(value(button, "target") == "main_gate");
+    CHECK(value(button, "message") == "gate"); // only text
+    CHECK(value(sender, "target") == "gate");  // the name of a trigger
+    CHECK(value(sender, "ainame") == "main_gate");
+    CHECK(value(spawn, "description") == "New City");
+    CHECK(graph.variables[0].owner == "main_gate");
+    const std::string text = write_script(compile_graph(graph, catalogue(), GameKind::etlegacy).script);
+    INFO(text);
+    for (const char* s : {"trigger gate\n", "setstate main_gate default", "playsound gate", "trigger main_gate gate", "setautospawn \"New City\" 0", "message gate"}) CHECK(text.find(s) != std::string::npos);
+}
+
+TEST_CASE("Nodes are found by any of their words", "[script][names]") {
+    World w;
+    CHECK(find_nodes(w.graph, catalogue(), "").empty());
+    REQUIRE(find_nodes(w.graph, catalogue(), "gate_top 100").size() == 1);
+    CHECK(find_nodes(w.graph, catalogue(), "GATE_TOP")[0].node == w.last);
+    CHECK(find_nodes(w.graph, catalogue(), "move to").size() == 1); // its plain title
+    CHECK(find_nodes(w.graph, catalogue(), "gate_top nothing").empty());
+    CHECK(find_nodes(w.graph, catalogue(), "g", 2).size() == 2);
+}
+
+TEST_CASE("Every ready-made script works without a mistake", "[script][names][recipes]") {
+    MapContent map;
+    const auto thing = [&](std::initializer_list<std::pair<const char*, const char*>> keys) {
+        Entity e;
+        e.id = map.next_id++;
+        for (const auto& [key, value] : keys) e.keys.push_back({key, value});
+        map.entities.push_back(e);
+    };
+    thing({{"classname", "worldspawn"}});
+    thing({{"classname", "script_multiplayer"}, {"scriptname", "game_manager"}});
+    thing({{"classname", "script_mover"}, {"targetname", "lift"}, {"scriptname", "lift"}, {"origin", "0 500 0"}});
+    for (const char* name : {"thing_1", "thing_2", "thing_3", "thing_4"}) thing({{"classname", "func_button"}, {"targetname", name}, {"origin", "0 0 0"}});
+    for (const char* name : {"mark_1", "mark_2"}) thing({{"classname", "path_corner"}, {"targetname", name}, {"origin", "0 0 100"}});
+    const MapNames names = MapNames::from(map);
+    Graph all;
+    std::set<std::string> ids;
+    for (const ScriptRecipe& recipe : script_recipes()) {
+        INFO(recipe.id);
+        CHECK(ids.insert(recipe.id).second);
+        std::vector<std::string> answers;
+        int things = 0, marks = 0;
+        for (const ScriptArg& ask : recipe.asks) {
+            answers.push_back(ask.type == ArgType::entity ? "thing_" + std::to_string(++things) : ask.type == ArgType::marker ? "mark_" + std::to_string(++marks) : ask.type == ArgType::scriptname ? "lift" : ask.preset);
+        }
+        CHECK(recipe_problem(recipe, answers).empty());
+        CHECK_FALSE(recipe_problem(recipe, {}).empty());
+        for (const bool together : {false, true}) {
+            Graph fresh;
+            Graph& g = together ? all : fresh;
+            const auto made = add_recipe(g, recipe, answers);
+            REQUIRE(made);
+            CHECK_FALSE(made->empty());
+            if (together) continue; // together some of them wait in the same script
+            for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+                for (const GraphProblem& p : check_graph(g, compile_graph(g, catalogue(), game), {&catalogue(), game, &names, {}, {}, {}})) {
+                    INFO(p.message);
+                    CHECK(p.severity < Severity::warning);
+                }
+            }
+        }
+    }
 }

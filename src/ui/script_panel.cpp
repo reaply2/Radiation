@@ -256,6 +256,7 @@ bool ScriptPanel::command(std::string_view id, bool only_ask) {
     });
     if (id == "edit.select_all") return run(true, [&] { for (const Shown& s : shown_) selected_.insert(s.node->id); });
     if (id == "edit.deselect") return run(true, [&] { if (search_open_) search_open_ = false; else if (drag_ != Drag::none) script.document().drop_preview(), drag_ = Drag::none; else selected_.clear(); });
+    if (id == "edit.replace") return run(true, [&] { find_focus_ = true; });
     if (id == "view.frame") return run(true, [&] { frame_ = selected_.empty() ? Frame::all : Frame::selection; });
     if (id == "view.frame_all") return run(true, [&] { frame_ = Frame::all; });
     return false;
@@ -464,6 +465,8 @@ void ScriptPanel::use_idea(const ScriptIdea& given) {
 void ScriptPanel::draw_ideas() {
     const auto ideas = editor_.script.checked_ptr(); // stays while the list is drawn
     const float unit = ImGui::GetFontSize();
+    if (on_recipes && ImGui::Button("Ready-made scripts...")) on_recipes(), ImGui::CloseCurrentPopup();
+    tooltip("An alarm, a lift with two buttons, an ambush and more. You only say which things they are for.");
     ImGui::TextUnformatted("Whole scripts that fit the things in your map");
     if (ideas->ideas.empty()) ImGui::TextDisabled("Nothing more to suggest. Place doors, things to move, objectives or flags, and look again.");
     ImGui::PushTextWrapPos(unit * 30);
@@ -1970,10 +1973,32 @@ void ScriptPanel::draw_settings() {
 
 // ---- Left side
 
+void ScriptPanel::find(const std::string& text) { find_ = text, find_focus_ = true; }
+
 void ScriptPanel::draw_names(float width) {
     ScriptSession& script = editor_.script;
     const Graph& graph = script.graph();
     static_cast<void>(width);
+    if (std::exchange(find_focus_, false)) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##find", "Find in the script", &find_);
+    tooltip("Any words of a node: what it does, a name in it, a message or a note. Ctrl+F comes here.");
+    if (!find_.empty()) {
+        if (found_text_ != find_ || found_version_ != script.document().version()) found_text_ = find_, found_version_ = script.document().version(), found_nodes_ = find_nodes(graph, *script.catalogue, find_);
+        ImGui::TextDisabled(found_nodes_.empty() ? "Nothing like this" : found_nodes_.size() == 1 ? "1 node" : found_nodes_.size() >= 200 ? "The first %zu nodes" : "%zu nodes", found_nodes_.size());
+        const NodeId before = selected_.size() == 1 ? *selected_.begin() : 0;
+        for (const FoundNode& f : found_nodes_) {
+            ImGui::PushID(static_cast<int>(f.node));
+            if (ImGui::Selectable("##found", f.node == before, 0, {0, ImGui::GetTextLineHeight() * 2})) show_node(f.node);
+            const ImVec2 low = ImGui::GetItemRectMin();
+            ImDrawList* list = ImGui::GetWindowDrawList();
+            list->AddText({low.x + 2, low.y}, ImGui::GetColorU32(ImGuiCol_Text), f.title.c_str());
+            list->AddText({low.x + 2, low.y + ImGui::GetTextLineHeight()}, ImGui::GetColorU32(ImGuiCol_TextDisabled), f.detail.c_str());
+            ImGui::PopID();
+        }
+        if (ImGui::Button("Clear")) find_.clear();
+        return;
+    }
     ImGui::SeparatorText("Scripts");
     std::vector<std::pair<std::string, std::vector<const GraphNode*>>> blocks;
     std::unordered_map<std::string, std::size_t> known;
@@ -1996,6 +2021,7 @@ void ScriptPanel::draw_names(float width) {
                 pan_ = {p.x - 60, p.y - 60};
                 open_pending(std::move(p));
             }
+            if (on_rename && !name.empty() && ImGui::MenuItem("Rename everywhere...")) on_rename(name);
             if (ImGui::MenuItem("Show in the map")) {
                 for (const MapNames::Named& n : script.names->scriptnames) {
                     if (iequals(n.name, name) && editor_.on_show) {

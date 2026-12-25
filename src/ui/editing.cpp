@@ -208,6 +208,58 @@ void Editor::paste(const std::string& text, std::optional<Vec3> center) {
         })) select(std::move(made));
 }
 
+void Editor::select_alike() {
+    if (!targets("find more of").empty()) select(all_alike(*document_, selection_));
+}
+
+void Editor::select_in_box(bool touching) {
+    if (targets("look around").empty()) return;
+    const Aabb box = selection_bounds();
+    std::vector<ObjectId> found = inside([&](const Aabb& b) {
+        for (int i = 0; i < 3; ++i) {
+            if (touching ? b.min[i] > box.max[i] + 0.01 || b.max[i] < box.min[i] - 0.01 : b.min[i] < box.min[i] - 0.01 || b.max[i] > box.max[i] + 0.01) return false;
+        }
+        return true;
+    });
+    if (!touching) std::erase_if(found, [&](ObjectId id) { return selected(id); }); // the frame itself is not meant
+    if (found.empty()) return report(Severity::info, "There is nothing else inside of it.");
+    select(std::move(found));
+}
+
+void Editor::hide_covered() {
+    std::size_t count = 0;
+    const auto solid = [&](const std::string& name) {
+        if (is_sky(name)) return true;
+        const auto* entry = assets ? assets->shaders.find("textures/" + name) : nullptr;
+        return !entry || !(entry->def.opacity < 1 || entry->def.blend() != BlendMode::none || std::any_of(entry->def.stages.begin(), entry->def.stages.end(), [](const ShaderStage& s) { return s.alpha_above >= 0; }) || entry->def.nodraw || entry->def.fog);
+    };
+    if (!edit("Hide unseen sides", [&](MapEdit& e) -> Status {
+            const auto done = hide_covered_sides(*document_, e, selection_, solid);
+            if (!done) return done.error();
+            count = *done;
+            return {};
+        }) && !count) return;
+    report(Severity::info, count ? std::to_string(count) + " sides that other blocks cover are not drawn any more." : "No side is covered completely by other blocks.");
+}
+
+void Editor::import_map(const std::filesystem::path& path) {
+    jobs.submit("Read map", [this, path](Job&) {
+        auto loaded = std::make_shared<Result<LoadedMap>>(load_map_file(path));
+        jobs.post_to_main([this, loaded, path] {
+            if (!*loaded) return report(loaded->error());
+            std::vector<ObjectId> made;
+            if (!edit("Add another map", [&](MapEdit& e) -> Status {
+                    auto copies = e.insert((*loaded)->parsed.map, {});
+                    if (!copies) return copies.error();
+                    made = std::move(*copies);
+                    return {};
+                })) return;
+            report(Severity::info, "Added " + std::to_string(made.size()) + " objects of " + path_to_utf8(path.filename()) + ". They are selected, so you can move them all at once.");
+            select(std::move(made));
+        });
+    });
+}
+
 void Editor::nudge(Vec3 offset) {
     if (!selection_.empty()) edit("Move", [&](MapEdit& e) { return e.transform(selection_, Transform::move(offset), settings.texture_lock); });
 }
@@ -429,6 +481,13 @@ Extent Editor::extent() const {
     };
 }
 
+bool Editor::edit_both(const std::string& what, const std::function<Status(MapEdit&, Graph&)>& change) {
+    Graph graph = script.graph();
+    const std::string label = std::string(objective_step) + what + " (" + std::to_string(++objectives_) + ")";
+    if (!edit(label.c_str(), [&](MapEdit& e) { return change(e, graph); })) return false;
+    return script.edit(label.c_str(), [&](Graph& g) { g = std::move(graph); return Status{}; });
+}
+
 bool Editor::add_objective(TemplateOptions options) {
     options.extent = extent();
     if (options.name.empty() && options.id != "match") {
@@ -621,7 +680,25 @@ void Editor::hide_others() {
     show_changes();
 }
 
+void Editor::set_kind_hidden(ThingKind kind, bool hide) {
+    hidden_kinds_ = hide ? hidden_kinds_ | (1u << static_cast<int>(kind)) : hidden_kinds_ & ~(1u << static_cast<int>(kind));
+    const MapContent& map = document_->content();
+    const auto set = [&](ObjectId id) {
+        if (hide) hidden_.objects.insert(id);
+        else hidden_.objects.erase(id);
+    };
+    for (const Entity& e : map.entities) {
+        if (e.primitives.empty()) {
+            if (&e != &map.entities.front() && kind_of(map, e, nullptr) == kind) set(e.id);
+        } else for (const PrimitivePtr& p : e.primitives) if (kind_of(map, e, p.get()) == kind) set(p->id);
+    }
+    std::vector<ObjectId> left = selection_;
+    if (hide && std::erase_if(left, [&](ObjectId id) { return hidden_.objects.contains(id); })) select(std::move(left));
+    show_changes();
+}
+
 void Editor::show_all() {
+    hidden_kinds_ = 0;
     hidden_ = {};
     show_changes();
 }

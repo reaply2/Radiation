@@ -6,6 +6,7 @@
 #include "map/building.h"
 #include "map/check.h"
 #include "map/edit.h"
+#include "map/everyday.h"
 #include "map/io.h"
 #include "map/group.h"
 #include "map/prefab.h"
@@ -143,6 +144,8 @@ public:
     void select_all();
     void select_inverse();
     void select_same_texture();
+    void select_alike();    // all of the same kind
+    void select_in_box(bool touching); // what is inside the box around the selection, or touches it
     std::vector<ObjectId> inside(const std::function<bool(const Aabb&)>& test) const; // whole objects, groups as one
     // The entity when it is a brush entity such as a group or a door, or the object itself.
     ObjectId whole(ObjectId object) const;
@@ -158,6 +161,8 @@ public:
     // A ready-made objective: things in the map and nodes in the script.
     Extent extent() const; // how large loaded models are
     bool add_objective(TemplateOptions options);
+    // Changes the map and the script as one undo step.
+    bool edit_both(const std::string& what, const std::function<Status(MapEdit&, Graph&)>& change);
 
     // ---- Changes to the selection, each one undo step
     void delete_selection();
@@ -176,6 +181,8 @@ public:
     void ungroup(const std::string& name);
     void make_entity(std::string_view classname);
     void set_detail(bool detail);
+    void hide_covered(); // sides that nobody can see get caulk
+    void import_map(const std::filesystem::path& path); // everything of another map, in a job
     void connect_selection();
     void ready_room();
     void snap_to_grid();
@@ -215,6 +222,8 @@ public:
     bool object_locked(ObjectId id) const { return locked_.contains(id); }
     void set_object_locked(ObjectId id, bool lock);
     std::map<std::string, std::vector<ObjectId>> selection_sets; // until the map is closed
+    void set_kind_hidden(ThingKind kind, bool hide); // those that are there now
+    bool kind_hidden(ThingKind kind) const { return (hidden_kinds_ >> static_cast<int>(kind)) & 1; }
     int active_layer = 0; // for new objects
 
     // ---- Drops from the asset browser
@@ -305,6 +314,7 @@ private:
     std::unique_ptr<MapEdit> live_;
     std::string live_error_;
     Scene::Hidden hidden_;
+    unsigned hidden_kinds_ = 0;
     std::unordered_set<ObjectId> locked_;
     std::unordered_set<int> locked_layers_;
     std::uint64_t autosaved_state_ = 0;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace spline {
@@ -413,6 +414,38 @@ std::vector<Brush> make_shape(const ShapeSpec& spec) {
             if (spec.kind == ShapeKind::cylinder) points.push_back(p);
         }
         if (spec.kind == ShapeKind::cone) points.push_back({spec.box.center().x, spec.box.center().y, spec.box.max.z});
+        hull_into(out, points, spec);
+        break;
+    }
+    case ShapeKind::ball: {
+        // Rings of points from the bottom to the top. Each side is flat.
+        const int rings = std::clamp(sides / 2, 2, 8), across = std::clamp(sides, 4, 16);
+        const Vec3 c = spec.box.center(), half = spec.box.size() * 0.5;
+        std::vector<Vec3> points{{c.x, c.y, spec.box.min.z}, {c.x, c.y, spec.box.max.z}};
+        for (int r = 1; r < rings; ++r) {
+            const double up = std::numbers::pi * r / rings;
+            for (int i = 0; i < across; ++i) {
+                const double turn = 2 * std::numbers::pi * (i + 0.5) / across;
+                points.push_back({c.x + std::sin(up) * std::cos(turn) * half.x, c.y + std::sin(up) * std::sin(turn) * half.y, c.z - std::cos(up) * half.z});
+            }
+        }
+        hull_into(out, points, spec);
+        break;
+    }
+    case ShapeKind::rock: {
+        // Points in every direction, some nearer than others, on whole numbers.
+        std::uint32_t state = spec.seed * 2654435761u + 12345u;
+        const auto random = [&] { state ^= state << 13, state ^= state >> 17, state ^= state << 5; return (state >> 8) / 16777216.0; };
+        const Vec3 c = spec.box.center(), half = spec.box.size() * 0.5;
+        const int count = std::clamp(sides + 6, 10, 40);
+        std::vector<Vec3> points;
+        for (int i = 0; i < count; ++i) {
+            const double up = 1 - 2 * (i + 0.5) / count, ring = std::sqrt(1 - up * up), turn = i * 2.39996 + random() * 0.9, far = 0.72 + 0.28 * random();
+            // The foot is wide, so that it lies there and does not roll.
+            const double low = up < -0.55 ? 1 : 0;
+            const Vec3 p{c.x + std::cos(turn) * std::max(ring, low * 0.7) * far * half.x, c.y + std::sin(turn) * std::max(ring, low * 0.7) * far * half.y, low > 0 ? spec.box.min.z : c.z + up * far * half.z};
+            points.push_back({std::round(p.x), std::round(p.y), std::round(p.z)});
+        }
         hull_into(out, points, spec);
         break;
     }

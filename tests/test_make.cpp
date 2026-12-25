@@ -1,5 +1,7 @@
 // Things that the editor makes in one step.
+#include "core/platform.h"
 #include "map/breakable.h"
+#include "map/everyday.h"
 #include "map/check.h"
 #include "map/io.h"
 #include "map/landform.h"
@@ -175,4 +177,151 @@ TEST_CASE("The ground becomes level below a building", "[make][land]") {
     const GroundHeight ground(map.content());
     for (double x = -256; x <= 256; x += 64) for (double y = 1200; y <= 1700; y += 50) CHECK(*ground.at(x, y) == Approx(300).margin(0.2));
     CHECK_FALSE(fit_ground(map, e, {}, 256));
+}
+
+// ---- Everyday tools
+
+namespace {
+struct Small {
+    MapDocument map;
+    ObjectId box(Aabb at, const char* texture, bool commit = true) {
+        MapEdit e(map, "box");
+        ShapeSpec s;
+        s.box = at;
+        const auto made = add_shape(map, e, s, {texture, texture, texture});
+        REQUIRE(made);
+        if (commit) e.commit();
+        return made->front();
+    }
+    const Brush& brush(ObjectId id) const {
+        const auto at = map.locate(id);
+        REQUIRE(at.is_primitive());
+        return *map.content().entities[at.entity].primitives[at.primitive]->brush();
+    }
+    const Entity& entity(ObjectId id) const { return map.content().entities[map.locate(id).entity]; }
+};
+} // namespace
+
+TEST_CASE("Textures and values are found and replaced everywhere", "[make][replace]") {
+    Small s;
+    const ObjectId a = s.box({{0, 0, 0}, {64, 64, 64}}, "town/Brick_old"), b = s.box({{128, 0, 0}, {192, 64, 64}}, "town/wood");
+    MapEdit names(s.map, "names");
+    const ObjectId lamp = *names.add_entity("light");
+    REQUIRE(names.set_key(lamp, "targetname", "brick_lamp"));
+    names.commit();
+    const std::string before = write_map(s.map.content());
+
+    ReplaceSpec r{"brick", "stone"};
+    CHECK(find_all(s.map, r).surfaces == 6);
+    CHECK(find_all(s.map, r).values == 1);
+    CHECK(find_all(s.map, r, std::span(&b, 1)).objects.empty());
+    MapEdit e(s.map, "replace");
+    REQUIRE(replace_all(s.map, e, r));
+    e.commit();
+    CHECK(s.map.content().shaders.name(s.brush(a).faces[0].shader) == "town/stone_old");
+    CHECK(*s.entity(lamp).find("targetname") == "stone_lamp");
+    s.map.history().undo();
+    CHECK(write_map(s.map.content()) == before);
+
+    MapEdit bad(s.map, "bad");
+    CHECK_FALSE(replace_all(s.map, bad, {"brick", "two words"}));
+    CHECK_FALSE(replace_all(s.map, bad, {"nothing like it", "x"}));
+}
+
+TEST_CASE("Only sides that are covered completely stop being drawn", "[make][hide]") {
+    Small s;
+    // A wall that two crates cover together, and a window in front of another side.
+    const ObjectId wall = s.box({{0, 0, 0}, {128, 16, 128}}, "town/brick");
+    const ObjectId left = s.box({{0, 16, 0}, {64, 80, 128}}, "town/wood"), right = s.box({{64, 16, 0}, {128, 80, 128}}, "town/wood");
+    const ObjectId glass = s.box({{0, -8, 0}, {128, 0, 128}}, "town/glass");
+    const ObjectId half = s.box({{128, 0, 0}, {160, 16, 64}}, "town/wood");
+    MapEdit e(s.map, "hide");
+    const auto done = hide_covered_sides(s.map, e, {}, [](const std::string& n) { return n.find("glass") == std::string::npos; });
+    REQUIRE(done);
+    e.commit();
+    const auto hidden = [&](ObjectId id) { const Brush& b = s.brush(id); return std::count_if(b.faces.begin(), b.faces.end(), [&](const Face& f) { return s.map.content().shaders.name(f.shader) == "common/caulk"; }); };
+    CHECK(hidden(wall) == 1);  // towards the crates. Behind the glass it is seen
+    CHECK(hidden(left) == 2);  // towards the wall and towards the other crate
+    CHECK(hidden(right) == 2);
+    CHECK(hidden(glass) == 1); // the wall behind it is solid
+    CHECK(hidden(half) == 1);  // the whole of its end
+    CHECK(*done == 7);
+}
+
+TEST_CASE("Things of one kind are found, and the kinds cover everything", "[make][alike]") {
+    Small s;
+    const ObjectId a = s.box({{0, 0, 0}, {64, 64, 64}}, "town/brick"), b = s.box({{128, 0, 0}, {192, 64, 64}}, "town/brick"), c = s.box({{256, 0, 0}, {300, 64, 64}}, "town/wood");
+    MapEdit e(s.map, "x");
+    const auto door = make_entity(s.map, e, std::span(&c, 1), "func_door");
+    REQUIRE(door);
+    e.commit();
+    CHECK(all_alike(s.map, std::span(&a, 1)) == std::vector<ObjectId>{a, b});
+    CHECK(all_alike(s.map, std::span(&*door, 1)) == std::vector<ObjectId>{*door});
+    const MapContent& map = s.map.content();
+    CHECK(kind_of(map, map.entities[0], map.entities[0].primitives[0].get()) == ThingKind::structural);
+    CHECK(kind_of(map, s.entity(*door), s.entity(*door).primitives[0].get()) == ThingKind::parts);
+    for (int i = 0; i < thing_kinds; ++i) CHECK(std::string(to_string(static_cast<ThingKind>(i))).size() > 3);
+    const auto numbers = map_numbers(map);
+    CHECK(numbers[0].count == 3);
+    CHECK(std::any_of(numbers.begin(), numbers.end(), [](const MapNumber& n) { return n.limit == 1024 && n.count == 1 && n.name.starts_with("Things"); }));
+}
+
+TEST_CASE("Balls and rocks are solids of one piece", "[make][shapes]") {
+    for (const ShapeKind kind : {ShapeKind::ball, ShapeKind::rock}) {
+        for (int sides = 4; sides <= 32; sides += 4) {
+            for (unsigned seed = 1; seed < 12; ++seed) {
+                ShapeSpec s;
+                s.kind = kind, s.sides = sides, s.seed = seed;
+                s.box = {{-64, -96, 0}, {64, 96, 80}};
+                const auto made = make_shape(s);
+                REQUIRE(made.size() == 1);
+                const BrushShape shape = build_shape(made[0]);
+                INFO(sides << " " << seed << " " << to_string(shape.problem));
+                REQUIRE(shape.usable());
+                CHECK(shape.bounds.min.z == Approx(0).margin(0.6));
+                CHECK(shape.bounds.size().x <= 129);
+                CHECK(shape.bounds.size().x > 70);
+                if (kind == ShapeKind::ball) break;
+            }
+        }
+    }
+}
+
+TEST_CASE("Behaviours have the keys that the game reads", "[make][behaviour]") {
+    const auto catalogue = Catalogue::load(spline::path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+    REQUIRE(catalogue);
+    for (const BehaviourInfo& info : behaviours()) {
+        INFO(info.id);
+        Small s;
+        const ObjectId a = s.box({{0, 0, 0}, {96, 8, 128}}, "town/wood");
+        const std::string before = write_map(s.map.content());
+        MapEdit e(s.map, "behave");
+        const auto made = add_behaviour(s.map, e, *catalogue, std::span(&a, 1), {info.id, info.usual, info.usual_speed});
+        REQUIRE((made || (UNSCOPED_INFO(made.error().text()), false)));
+        e.commit();
+        for (const ObjectId id : *made) {
+            const Entity& x = s.entity(id);
+            const EntityClass* c = catalogue->find(x.classname());
+            REQUIRE(c);
+            if (const std::string* target = x.find("target")) {
+                CHECK(std::any_of(s.map.content().entities.begin(), s.map.content().entities.end(), [&](const Entity& o) { return o.find("targetname") && *o.find("targetname") == *target; }));
+            }
+        }
+        const Entity& first = s.entity(made->front());
+        const std::string id = info.id;
+        if (id == "lift") {
+            CHECK(first.classname() == "func_plat");
+            CHECK(bounds_of(*first.primitives[0]).min.z == 128); // drawn at the top
+            CHECK(*first.find("height") == "128");
+            CHECK_FALSE(first.find("targetname"));
+        }
+        if (id == "fan") {
+            CHECK(*first.find("spawnflags") == "9");
+            CHECK(first.primitives.size() == 2);
+        }
+        if (id == "button_door") CHECK(made->size() == 3);
+        if (id == "teleport") CHECK(made->size() == 2);
+        s.map.history().undo();
+        CHECK(write_map(s.map.content()) == before);
+    }
 }

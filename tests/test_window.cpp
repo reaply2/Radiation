@@ -2767,3 +2767,278 @@ TEST_CASE("F1 opens the page of what is in hand, and the manual lists every comm
         CHECK(text->find("\"name\": \"" + a.name + "\"") != std::string::npos);
     }
 }
+
+TEST_CASE("The windows that do a lot in one step show it, keep it, and one undo takes it back", "[window][maker]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    Maker& maker = w.app->workbench().maker();
+    const std::string before = write_map(editor.document().content());
+    const ObjectId red = editor.document().content().entities[0].primitives[0]->id;
+    const auto steps = [&] { return editor.document().history().position(); };
+    const auto frames = [&] { for (int i = 0; i < 4; ++i) w.app->draw_frame(1, 0.016f); };
+    const auto back = [&] {
+        editor.undo();
+        w.app->settle(2);
+        CHECK(write_map(editor.document().content()) == before);
+        CHECK_FALSE(editor.script.graph().nodes.size() > 0);
+    };
+    using Page = Maker::Page;
+
+    // Nothing selected: it says so instead of showing an empty window.
+    w.run("edit.deselect"), w.run("edit.deselect");
+    maker.open(Page::breaking);
+    CHECK(maker.page() == Page::none);
+
+    editor.select({red});
+    maker.open(Page::breaking);
+    maker.breaking.hole = true, maker.breaking.width = maker.breaking.height = 64, maker.breaking.rubble = true, maker.change();
+    frames();
+    CHECK(editor.live_active());
+    const auto at = steps();
+    REQUIRE(maker.keep());
+    CHECK(steps() == at + 1);
+    CHECK(maker.page() == Page::none);
+    CHECK(std::any_of(editor.document().content().entities.begin(), editor.document().content().entities.end(), [](const Entity& e) { return e.classname() == "func_explosive"; }));
+    back();
+
+    // As an objective it has a script too, and the rubble still appears.
+    editor.select({red});
+    maker.open(Page::breaking);
+    maker.breaking.by = BreakBy::dynamite, maker.breaking.hole = true, maker.breaking.width = maker.breaking.height = 64, maker.breaking.rubble = true, maker.objective = true, maker.change();
+    frames();
+    REQUIRE(maker.keep());
+    for (const Entity& e : editor.document().content().entities) {
+        if (e.classname() != "func_explosive") continue;
+        for (const auto& k : e.keys) UNSCOPED_INFO(k.key << "=" << k.value);
+        REQUIRE(e.find("target"));
+        CHECK(e.find("scriptname"));
+        CHECK(std::any_of(editor.document().content().entities.begin(), editor.document().content().entities.end(), [&](const Entity& o) { return o.find("targetname") && *o.find("targetname") == *e.find("target"); }));
+    }
+    CHECK(editor.script.graph().nodes.size() > 5);
+    back();
+
+    maker.open(Page::plan);
+    frames();
+    CHECK(editor.live_active());
+    REQUIRE(maker.keep());
+    CHECK(editor.script.graph().nodes.size() > 20);
+    back();
+
+    editor.select({red});
+    maker.open(Page::behaviour);
+    frames();
+    REQUIRE(maker.keep());
+    back();
+
+    editor.select({red});
+    maker.open(Page::scale);
+    maker.factor = {2, 2, 2}, maker.change();
+    frames();
+    CHECK(editor.selection_bounds().size().x == 256);
+    // Escape and Cancel take it back without an undo step.
+    const auto still = steps();
+    maker.close();
+    CHECK(steps() == still);
+    CHECK(write_map(editor.document().content()) == before);
+
+    maker.open(Page::replace);
+    maker.replace.find = "red", maker.replace.with = "green";
+    frames();
+    maker.open(Page::numbers);
+    frames();
+    maker.open(Page::kinds);
+    frames();
+    editor.set_kind_hidden(ThingKind::structural, true);
+    CHECK(editor.object_hidden(red));
+    editor.set_kind_hidden(ThingKind::structural, false);
+    CHECK_FALSE(editor.object_hidden(red));
+
+    // A name changes in the map and in the script, and one Undo brings both back.
+    ScriptPanel& script = w.app->workbench().script();
+    REQUIRE(editor.edit("Name", [&](MapEdit& e) -> Status {
+        auto id = e.add_entity("func_button");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "targetname", "bell"); !s) return s;
+        auto other = e.add_entity("target_relay");
+        if (!other) return other.error();
+        return e.set_key(*other, "targetname", "light");
+    }));
+    maker.open(Page::recipes);
+    frames();
+    maker.recipe = "countdown", maker.answers = {"bell", "light", "5", "# seconds"};
+    frames();
+    REQUIRE(maker.add_recipe_now());
+    const auto uses = [&](const char* name) { return count_name(editor.document().content(), editor.script.graph(), *editor.script.catalogue, name); };
+    CHECK(uses("bell").script == 1);
+    maker.rename("bell");
+    maker.new_name = "big_bell";
+    frames();
+    REQUIRE(maker.rename_now());
+    CHECK_FALSE(uses("bell").any());
+    CHECK(uses("big_bell").map == 1);
+    CHECK(uses("big_bell").script == 1);
+    editor.undo();
+    CHECK(uses("bell").map == 1);
+    CHECK(uses("bell").script == 1);
+    script.find("light");
+    frames();
+    script.find("");
+    editor.undo_script();
+    maker.close();
+    back();
+
+    // The ground tool leads to it, and a small landscape is quick.
+    maker.open(Page::landscape);
+    frames();
+    CHECK_FALSE(editor.live_active()); // not before the first click
+    maker.land.width = maker.land.depth = 2048, maker.change();
+    frames();
+    REQUIRE(maker.keep());
+    CHECK(editor.document().content().entities.size() > 1);
+    back();
+}
+
+// Everything new in one map: looked at, compiled, and run by the server of the game.
+TEST_CASE("The real game runs a planned match on a whole landscape", "[.][realmake]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    Maker& maker = w.app->workbench().maker();
+    editor.settings.brightness = 1.4;
+    GameProfile& profile = editor.settings.profiles[0];
+    const std::filesystem::path home = path_from_utf8(folder) / "realmake";
+    profile.home_path = home;
+    const auto keep = [&](const char* name) {
+        w.app->settle(40);
+        w.keep((std::string(folder) + "/" + name + ".png").c_str());
+    };
+    using Page = Maker::Page;
+    const auto timed = [&](const char* what, const auto& run) {
+        const auto t = std::chrono::steady_clock::now();
+        run();
+        std::printf("%s: %.0f ms\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+    };
+    if (!std::getenv("SPLINE_ONLY_PLAY")) {
+        const LandKind kinds[] = {LandKind::hills, LandKind::valley, LandKind::mountains, LandKind::dunes, LandKind::coast, LandKind::islands};
+        for (int i = 0; i < 6; ++i) {
+            maker.open(Page::landscape);
+            maker.theme = i == 3 ? 1 : i == 2 ? 2 : 0;
+            maker.land.ground.clear();
+            maker.land.water = i >= 4 || i == 1 ? "x" : "";
+            maker.close();
+            maker.open(Page::landscape); // reads the theme
+            maker.land.kind = kinds[i];
+            maker.change();
+            w.app->draw_frame(1, 0.016f);
+            maker.change();
+            timed(to_string(kinds[i]), [&] { w.app->draw_frame(1, 0.016f); });
+            w.look({-4300, -4300, 2600}, 45, -28);
+            keep(("land_" + std::to_string(i)).c_str());
+            maker.close();
+        }
+    }
+    maker.theme = 0, maker.land.ground.clear(), maker.land.water = "x";
+    maker.open(Page::landscape);
+    maker.land.kind = LandKind::hills;
+    maker.change();
+    w.app->draw_frame(1, 0.016f);
+    REQUIRE(maker.keep());
+    maker.plan.stages = {{"bridge", "River Bridge", {}, {}, true}, {"dynamite", "Main Gate", {}, {}, true}, {"flag", "Old City", {}, {}, false}, {"documents", "Secret Plans", {}, {}, false}};
+    timed("plan", [&] { maker.open(Page::plan); w.app->draw_frame(1, 0.016f); });
+    w.look({-4300, -2600, 1900}, 28, -25);
+    keep("plan");
+    REQUIRE(maker.keep());
+    script_settle(w);
+    keep("plan_done");
+    // A house with all behaviours, and walls that break, at the start.
+    const Vec3 start = maker.plan.from;
+    double shift = 0;
+    for (const BehaviourInfo& b : behaviours()) {
+        INFO(b.id);
+        std::vector<ObjectId> box;
+        REQUIRE(editor.edit("Box", [&](MapEdit& e) -> Status {
+            ShapeSpec s;
+            const Vec3 at = start + Vec3{200, -600 + shift, 8};
+            s.box = {at, at + Vec3{16, 96, 128}};
+            auto made = add_shape(editor.document(), e, s, {"egypt_walls_sd/bigblock02", "egypt_walls_sd/bigblock02", "egypt_walls_sd/bigblock02"});
+            if (!made) return made.error();
+            box = *made;
+            return {};
+        }));
+        editor.select(box);
+        maker.open(Page::behaviour);
+        maker.behaviour = {b.id, b.usual, b.usual_speed}, maker.change();
+        w.app->draw_frame(1, 0.016f);
+        REQUIRE(maker.keep());
+        shift += 160;
+    }
+    for (int i = 0; i < 3; ++i) {
+        std::vector<ObjectId> box;
+        REQUIRE(editor.edit("Box", [&](MapEdit& e) -> Status {
+            ShapeSpec s;
+            const Vec3 at = start + Vec3{-200, -500 + i * 360.0, 4};
+            s.box = {at, at + Vec3{24, 320, 160}};
+            auto made = add_shape(editor.document(), e, s, {"egypt_walls_sd/bigblock02", "egypt_walls_sd/bigblock02", "egypt_walls_sd/bigblock02"});
+            if (!made) return made.error();
+            box = *made;
+            return {};
+        }));
+        editor.select(box);
+        maker.open(Page::breaking);
+        maker.breaking.hole = i > 0, maker.breaking.rubble = i > 0, maker.breaking.by = i == 2 ? BreakBy::dynamite : BreakBy::satchel, maker.objective = i == 2, maker.objective_name = "Bunker Wall";
+        maker.change();
+        w.app->draw_frame(1, 0.016f);
+        if (i == 2) w.look(start + Vec3{-900, -300, 320}, 20, -12), keep("break");
+        REQUIRE(maker.keep());
+    }
+    // The dynamite objective comes to the four of the plan. What players would do:
+    REQUIRE(editor.script.edit("Try it", [](Graph& g) {
+        add_script_text(g, "game_manager\n{\n\ttrigger try\n\t{\n\t\twait 3000\n\t\ttrigger game_manager stage1_done\n\t\twait 1000\n\t\talertentity main_gate_1\n\t\twait 1000\n\t\ttrigger old_city_1 allied_capture\n\t\twait 1000\n\t\talertentity bunker_wall_1\n\t\twait 1000\n\t}\n}\nhelper\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\ttrigger game_manager try\n\t}\n}\n");
+        return Status{};
+    }));
+    REQUIRE(editor.edit("Helper", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("info_notnull");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 1000"); !s) return s;
+        return e.set_key(*id, "scriptname", "helper");
+    }));
+    script_settle(w);
+    editor.select({});
+    editor.fix_all();
+    script_settle(w);
+    for (const Problem& p : editor.problems()) std::printf("MAP %s %s\n", p.text.c_str(), p.hint.c_str());
+    for (const GraphProblem& p : editor.script.checked().problems) std::printf("SCRIPT %s %s\n", p.message.c_str(), p.hint.c_str());
+    w.look(start + Vec3{-1200, -900, 700}, 40, -20);
+    keep("start");
+    editor.save(path_from_utf8(folder) / "realmake.map", true);
+    w.app->settle(20);
+    Play& play = w.app->workbench().play();
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+    for (const std::string& line : play.log()) std::printf("%s\n", line.c_str());
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    if (!server) return;
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "realmake", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1"});
+    std::string output;
+    const auto lived = [&] { return output.find("Received signal 11") == std::string::npos && output.find("Game Initialization completed") != std::string::npos; };
+    for (int run = 0; run < 25; ++run) {
+        output.clear();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+        if (lived()) break;
+    }
+    std::printf("---- the game\n%s\n", output.c_str());
+    CHECK(lived());
+    for (const char* text : {"setstate main_gate_1_area invisible", "setstate main_gate_1_area default", "alertentity river_bridge_1_forward", "setstate old_city_1 default", "setstate secret_plans_1_goal default"}) {
+        INFO(text);
+        CHECK(output.find(std::string("GScript Action: ") + text) != std::string::npos);
+    }
+}

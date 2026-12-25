@@ -26,7 +26,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_), maker_(editor, views_, window) {
     manual_ = program_folder / "manual";
     release_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.compile = [this] { start_play(Play::Mode::compile); };
@@ -62,6 +62,13 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         else list->AddRectFilled(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGuiCol_FrameBg));
         list->AddRect(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGui::IsItemHovered() ? colors::accent : colors::quiet));
     };
+    maker_.draw_texture = views_.tools().draw_texture;
+    maker_.name_for = [this](const Entity& e, const char* key) { return script_.new_entity_name(e, key); };
+    maker_.on_node = [this](NodeId id) { show_script(), script_.show_node(id); };
+    script_.on_rename = [this](const std::string& name) { maker_.rename(name); };
+    script_.on_recipes = [this] { maker_.open(Maker::Page::recipes); };
+    views_.tools().on_make = [this](const char* id) { actions_.run(id); };
+    views_.tools().terrain.on_landscape = [this] { maker_.open(Maker::Page::landscape); };
     views_.tools().terrain.draw_model = [this](const std::string& name, float side, bool on) {
         const ImVec2 at = ImGui::GetCursorScreenPos(), end{at.x + side, at.y + side};
         const bool pressed = ImGui::InvisibleButton(name.c_str(), {side, side});
@@ -148,6 +155,17 @@ void Workbench::add_actions() {
     change("edit.join", "Join", "Makes one brush of several, if the result has no dents.", 0, [this] { editor_.join(); }, brushes);
     change("edit.drop", "Drop to the ground", "Everything selected falls down until it stands on something.", ImGuiKey_End, [this] { editor_.drop_to_ground(); }, some, true);
     change("edit.repeat", "Repeat...", "Many copies in a row, as stairs, or in a circle, such as fence posts or columns.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D, [this] { show_repeat_ = true; }, some);
+    change("edit.scale", "Scale...", "Larger or smaller, by a factor or to an exact size.", 0, [this] { maker_.open(Maker::Page::scale); }, some);
+    actions_.add({"edit.replace", "Find and replace...", "Finds a texture, a name or any other value in the whole map, and puts another one there.", ImGuiMod_Ctrl | ImGuiKey_F, 0, [this] { maker_.open(Maker::Page::replace); }, {}, {}});
+    change("edit.alike", "Select all of this kind", "All doors, all lights, or all blocks with the same texture, like the selected one.", 0, [this] { editor_.select_alike(); }, some);
+    change("edit.inside", "Select what is inside", "Everything inside the box around the selection.", 0, [this] { editor_.select_in_box(false); }, some);
+    change("edit.touching", "Select what touches it", "Also everything that touches the box around the selection.", 0, [this] { editor_.select_in_box(true); }, some);
+    change("edit.hide_unseen", "Hide unseen sides", "Sides that other solid blocks cover completely are not drawn in the game any more. Works on the selection, or on the whole map when nothing is selected.", 0, [this] { editor_.hide_covered(); }, {});
+    change("build.break", "Make it break...", "A window, a crate or a wall that explodes, also with a ragged hole while the rest of the wall stays.", ImGuiMod_Ctrl | ImGuiKey_B, [this] { maker_.open(Maker::Page::breaking); }, some);
+    change("build.behaviour", "Give it a behaviour...", "Lift, door, fan, flickering light, teleporter, or an area that hurts or heals. Works without a script.", 0, [this] { maker_.open(Maker::Page::behaviour); }, some);
+    change("build.landscape", "Whole landscape...", "Hills, a path, water, plants and mountains around it in one step.", 0, [this] { maker_.open(Maker::Page::landscape); }, {});
+    change("build.fit_ground", "Fit the ground to it", "Makes the ground level below the selected building, with soft slopes around it.", 0, [this] { maker_.fit_ground_to_selection(); }, some);
+    change("build.height_picture", "Save heights as a picture...", "The heights of the ground in grey, to change them in a paint program and use them again.", 0, [this] { maker_.save_height_picture(); }, {});
     change("edit.group", "Group", "Ties everything that is selected together. One click then selects all of it, and a second click one part.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
     change("edit.ungroup", "Ungroup", "Takes the group apart. Everything in it stays where it is.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G, [this] { editor_.ungroup(); }, some);
     change("edit.detail", "Make detail", "For small things that do not close a room.", 0, [this] { editor_.set_detail(true); }, brushes);
@@ -245,10 +263,16 @@ void Workbench::add_actions() {
     actions_.add({"help.pages", "All pages of the manual", "Its first page, with the list and the search.", 0, 0, [this] { open_manual("index"); }, {}, {}});
     actions_.add({"help.manual", "Manual", "Every node and every feature with pictures and examples. Opens the page about the node or the tool that is chosen.", ImGuiKey_F1, 0, [this] { open_manual(); }, {}, {}});
     actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
+    actions_.add({"script.recipes", "Ready-made scripts...", "An alarm, a lift with two buttons, an ambush and more. You only say which things they are for.", ImGuiMod_Ctrl | ImGuiKey_F6, 0, [this] { maker_.open(Maker::Page::recipes); }, {}, {}});
+    actions_.add({"edit.rename", "Rename everywhere...", "Gives something another name, in the map and in the script at once.", ImGuiMod_Shift | ImGuiKey_F2, 0, [this] { maker_.open(Maker::Page::rename); }, {}, {}});
+    actions_.add({"script.plan", "Plan the match...", "Several objectives in an order, where each one opens the next, with spawn points that move along and the whole script.", ImGuiMod_Shift | ImGuiKey_F6, 0, [this] { maker_.open(Maker::Page::plan); }, {}, {}});
+    actions_.add({"file.import", "Add a map to this one...", "Puts everything of another map file into the open one.", 0, 0, [this] { ask_map_to_open(window_, editor_.jobs, editor_.path().parent_path(), [this](fs::path path) { editor_.import_map(path); }); }, {}, {}});
+    actions_.add({"view.kinds", "Show and hide...", "Hides all lights, areas, models or other kinds of things while you work.", 0, 0, [this] { maker_.open(Maker::Page::kinds); }, {}, {}});
+    actions_.add({"view.numbers", "What the map holds...", "How many blocks, things and textures there are, and how many the game allows.", 0, 0, [this] { maker_.open(Maker::Page::numbers); }, {}, {}});
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
     // While the Script window has the focus, these work on its nodes.
-    for (const char* id : {"edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select_all", "edit.deselect", "view.frame", "view.frame_all"}) {
+    for (const char* id : {"edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select_all", "edit.deselect", "edit.replace", "view.frame", "view.frame_all"}) {
         Action* action = actions_.find(id);
         action->run = [this, id, old = action->run] {
             if (script_.focused()) static_cast<void>(script_.command(id, false));
@@ -268,7 +292,7 @@ std::string Workbench::manual_page_in_hand() const {
         return node ? manual_page(manual_key(*node, *editor_.script.catalogue)) : "script-window";
     }
     if (bots_.focused()) return "bots";
-    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}};
+    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "rename"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Show and hide", "kinds"}};
     if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
         const std::string name = window->RootWindow->Name;
         for (const auto& [begin, page] : windows) if (name.starts_with(begin)) return page;
@@ -289,6 +313,7 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::cylinder:
     case Tool::cone:
     case Tool::arch:
+    case Tool::ball:
     case Tool::curve: return "round-shapes";
     case Tool::entity: return "things";
     case Tool::path: return "path";
@@ -340,11 +365,11 @@ void Workbench::draw_menus() {
             }
             ImGui::EndMenu();
         }
-        items({"file.save", "file.save_as", "file.release", "", "file.games", "file.reload_assets", "", "file.quit"});
+        items({"file.save", "file.save_as", "file.release", "file.import", "", "file.games", "file.reload_assets", "", "file.quit"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
-        items({"edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "", "edit.select_all", "edit.invert", "edit.same_texture", "edit.deselect", "", "edit.hide", "edit.hide_others", "edit.show_all", "", "edit.palette", "edit.shortcuts", "edit.preferences"});
+        items({"edit.undo", "edit.redo", "", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "", "edit.select_all", "edit.invert", "edit.same_texture", "edit.alike", "edit.inside", "edit.touching", "edit.deselect", "", "edit.replace", "edit.rename", "", "edit.hide", "edit.hide_others", "edit.show_all", "", "edit.palette", "edit.shortcuts", "edit.preferences"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Build")) {
@@ -352,17 +377,17 @@ void Workbench::draw_menus() {
             if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
             actions_.menu_item(t.id);
         }
-        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "script.objective", "bots.generate"});
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.landscape", "build.fit_ground", "build.height_picture", "", "script.objective", "script.plan", "script.recipes", "bots.generate"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
-        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "edit.drop", "edit.repeat", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "",
+        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "edit.drop", "edit.repeat", "edit.scale", "", "build.break", "build.behaviour", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "edit.hide_unseen", "",
                "edit.apply_texture", "edit.fit", "", "prefab.make", "prefab.update", "prefab.unlink", "prefab.refresh", "", "window.sky"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
         items({"view.textured", "view.lit", "view.lightmap", "view.game", "view.wireframe", "view.flat", "view.overdraw", "", "view.four", "view.grid", "view.grid_smaller", "view.grid_larger", "", "view.inside", "view.edges", "view.tools", "view.entities", "view.animate", "",
-               "view.frame", "view.frame_all"});
+               "view.frame", "view.frame_all", "", "view.kinds", "view.numbers"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Play")) {
@@ -506,6 +531,7 @@ void Workbench::draw_tools() {
     tool(Tool::cylinder, "Cylinder");
     tool(Tool::cone, "Cone");
     tool(Tool::arch, "Arch");
+    tool(Tool::ball, "Ball");
     tool(Tool::curve, "Curve");
     tool(Tool::terrain, "Ground");
     tool(Tool::site, "Buildable");
@@ -529,6 +555,10 @@ void Workbench::draw_tools() {
     button("window.sky", "Sky", "5 3 7 5 5 7 3 5 5 3,5 0 5 2,5 8 5 10,0 5 2 5,8 5 10 5,2 2 3 3,7 7 8 8,8 2 7 3,3 7 2 8", sky_.shown);
     if (ImGui::Button("Objective...", {room, 0})) actions_.run("script.objective");
     tooltip("Blow up a wall, steal documents, build a bridge, capture a flag and more. The script comes with it.");
+    if (ImGui::Button("Plan the match...", {room, 0})) actions_.run("script.plan");
+    tooltip("Several objectives in an order, with spawn points that move along and the whole script.");
+    if (ImGui::Button("Landscape...", {room, 0})) actions_.run("build.landscape");
+    tooltip("Hills, a path, water, plants and mountains around it in one step.");
     if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
     tooltip("All entities of the game.");
     if (ImGui::BeginPopup("##more")) {
@@ -545,7 +575,7 @@ void Workbench::draw_tools() {
 
 void Workbench::draw_start(ImVec2 low, ImVec2 high) {
     const MapContent& map = editor_.document().content();
-    if (editor_.loading() || map.entities.size() > 1 || (!map.entities.empty() && !map.entities[0].primitives.empty()) || views_.tools().tool() != Tool::select || views_.flying()) return;
+    if (editor_.loading() || map.entities.size() > 1 || (!map.entities.empty() && !map.entities[0].primitives.empty()) || views_.tools().tool() != Tool::select || views_.flying() || maker_.page() != Maker::Page::none) return;
     const float unit = ImGui::GetFontSize();
     const ImVec2 size{unit * 27, unit * 13};
     if (high.x - low.x < size.x || high.y - low.y < size.y) return;
@@ -731,6 +761,7 @@ void Workbench::draw_context_menu() {
         else if (editor_.selection().size() == 1) ImGui::TextDisabled("%s", to_text(editor_.selection()[0], editor_.document()).c_str());
         else ImGui::TextDisabled("%zu objects", editor_.selection().size());
         items({"edit.duplicate", "edit.delete", "view.frame", ""});
+        items({"build.break", "build.behaviour", "edit.alike", ""});
         if (editor_.has_brushes()) {
             if (ImGui::BeginMenu("Make it a...")) {
                 // The usual ones first, the rest behind a search.
@@ -751,7 +782,7 @@ void Workbench::draw_context_menu() {
         items({prefab_selected ? "prefab.update" : "prefab.make"});
         if (prefab_selected) items({"prefab.unlink"});
         if (std::any_of(editor_.selection().begin(), editor_.selection().end(), [&](ObjectId id) { return can_be_built(editor_.document(), id); }) && ImGui::MenuItem("Let engineers build it...")) views_.tools().choose(Tool::site);
-        items({"edit.drop", "edit.repeat", "script.add", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
+        items({"edit.drop", "build.fit_ground", "edit.repeat", "edit.scale", "script.add", "edit.rename", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
     } else {
         items({"tool.room", "tool.block", "tool.opening", "", "place.allies", "place.axis", "place.light", "place.model", ""});
     }
@@ -1344,6 +1375,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
     release_.update();
     release_.draw();
     sky_.draw();
+    maker_.draw();
     setup_.draw();
     guide_.draw();
     if (std::exchange(look_changed_, false)) {

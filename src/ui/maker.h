@@ -1,0 +1,88 @@
+#pragma once
+// The windows that do a lot in one step: things that break, whole landscapes,
+// the plan of a match, behaviours, scaling, find and replace, and what the map
+// holds. Everything is shown in the map while its settings change.
+#include "map/breakable.h"
+#include "map/everyday.h"
+#include "map/landform.h"
+#include "script/mission.h"
+#include "script/names.h"
+#include "ui/editor.h"
+
+struct SDL_Window;
+
+namespace spline {
+
+class Viewports;
+
+class Maker {
+public:
+    Maker(Editor& editor, Viewports& views, SDL_Window* window);
+
+    enum class Page { none, breaking, landscape, plan, behaviour, scale, replace, rename, recipes, numbers, kinds };
+    void open(Page page);
+    void close(); // takes back what was not kept
+    Page page() const { return page_; }
+    static const char* title(Page page);
+    void draw();
+    void fit_ground_to_selection();
+    void save_height_picture();
+    void load_height_picture(const std::filesystem::path& file); // in a job
+    std::function<void(const std::string&, float)> draw_texture;
+
+    // The settings, for tests and pictures too.
+    BreakSpec breaking;
+    bool objective = false;
+    std::string objective_name = "Old Wall";
+    bool allies_attack = true;
+    LandSpec land;
+    int theme = 0;
+    MissionSpec plan;
+    BehaviourSpec behaviour;
+    ReplaceSpec replace;
+    bool only_selection = false;
+    std::string old_name, new_name; // rename everywhere
+    std::string recipe = "alarm";
+    std::vector<std::string> answers;
+    std::function<std::string(const Entity&, const char*)> name_for; // a thing without a name
+    std::function<void(NodeId)> on_node; // shows it in the script
+    void rename(const std::string& name); // opens the window for this name
+    bool rename_now();
+    bool add_recipe_now();
+    Vec3 factor{1, 1, 1};
+    void change() { changed_ = begun_ = true; }
+    bool keep(); // makes one undo step of what is shown
+
+private:
+    bool show(); // what the settings say, in the map
+    void use_theme();
+    void begin_plan();
+    void draw_breaking(), draw_landscape(), draw_plan(), draw_behaviour(), draw_scale(), draw_replace(), draw_rename(), draw_recipes(), draw_numbers(), draw_kinds();
+    bool slider(const char* name, double& value, double low, double high, const char* help, const char* format = "%.0f", bool curved = false);
+    bool texture(const char* name, std::string& value);
+    bool thing(const char* name, const char* help, std::string& value, ArgType type);
+    std::string selected_name(const char* key); // gives it one when it has none
+    Vec3 looked_at() const; // on the floor in front of the camera
+    std::function<double(double, double, double)> floor() const;
+
+    Editor& editor_;
+    Viewports& views_;
+    SDL_Window* window_;
+    Page page_ = Page::none;
+    bool changed_ = false, fresh_ = false, begun_ = false;
+    std::vector<ObjectId> from_; // what was selected when it opened
+    Aabb size_;
+    double seconds_ = 0;         // that the last preview took
+    std::optional<LandResult> made_land_;
+    std::vector<ObjectId> made_;
+    std::string note_;
+    std::optional<std::array<Vec3, 2>> bases_; // of the last landscape
+    Replaced found_;
+    NameUses uses_;
+    std::string name_key_, bad_name_;
+    std::uint64_t found_state_ = UINT64_MAX;
+    std::vector<MapNumber> numbers_;
+    std::uint64_t numbers_state_ = UINT64_MAX;
+};
+
+} // namespace spline

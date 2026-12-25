@@ -13,7 +13,7 @@
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path, bots, terrain, site };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site };
 
 struct ToolInfo {
     Tool tool;
@@ -70,6 +70,7 @@ public:
     std::vector<ShownArrow> shown_arrows() const;
 
     // For the pickers in the options.
+    std::function<void(const char* id)> on_make; // runs an action of this name
     std::function<void(const std::string& name, float side)> draw_texture;
     bool animating() const { return (play_path_ && !links_.empty()) || terrain.sculpting(); } // a path is played, or the ground moves
     double view_yaw = 0; // new spawn points look the same way as the camera
@@ -178,6 +179,7 @@ private:
 
 public:
     // Something that engineers build. First a click on it, then one for the crates.
+    bool rock_ = false; // of the ball tool
     enum class Site { thing, crates, move_crates, other_thing };
     void change_site(const BuildingSite& site, Site step);
     TemplateOptions site;

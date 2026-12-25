@@ -29,6 +29,7 @@ constexpr ToolInfo tools[] = {
     {Tool::cylinder, "tool.cylinder", "Cylinder", "Drag on the ground for its base.", "1 2 5 1 9 2 5 3 1 2,1 2 1 8 5 9 9 8 9 2", 0},
     {Tool::cone, "tool.cone", "Cone", "Drag on the ground for its base.", "5 1 1 8 5 9 9 8 5 1", 0},
     {Tool::arch, "tool.arch", "Arch", "Drag along the wall that it stands in.", "1 9 1 4 3 1 7 1 9 4 9 9 7 9 7 5 6 3 4 3 3 5 3 9 1 9", 0},
+    {Tool::ball, "tool.ball", "Ball or rock", "Drag on the ground for its place. Each rock is different.", "3 1 7 1 9 3 9 7 7 9 3 9 1 7 1 3 3 1,1 5 5 7 9 5", 0},
     {Tool::curve, "tool.curve", "Curve", "Pipes, rounded corners and smooth sheets.", "1 9 1 6 3 3 6 1 9 1,4 9 4 7 5 5 7 4 9 4,1 9 4 9,9 1 9 4", 0},
     {Tool::opening, "tool.opening", "Door or window", "Click a wall for a door, or drag an opening of any size.", "1 9 1 1 9 1 9 9,3 9 3 3 7 3 7 9,6 6 6 7", ImGuiKey_H},
     {Tool::cut, "tool.cut", "Cut in two", "Draw a line across a brush.", "2 1 8 9,8 1 2 9,1 5 3 5,4 5 6 5,7 5 9 5", ImGuiKey_C},
@@ -45,7 +46,7 @@ const ToolInfo& info(Tool tool) {
     return *std::find_if(std::begin(tools), std::end(tools), [&](const ToolInfo& t) { return t.tool == tool; });
 }
 
-bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::curve; }
+bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::ball || t == Tool::curve; }
 
 ShapeKind kind_of(Tool t) {
     switch (t) {
@@ -55,6 +56,7 @@ ShapeKind kind_of(Tool t) {
     case Tool::cylinder: return ShapeKind::cylinder;
     case Tool::cone: return ShapeKind::cone;
     case Tool::arch: return ShapeKind::arch;
+    case Tool::ball: return ShapeKind::ball;
     default: return ShapeKind::block;
     }
 }
@@ -756,7 +758,8 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
     const std::string label_text = std::string("Add ") + ascii_lower(info(tool_).name);
     editor_.live(label_text.c_str(), [&](MapEdit& e) -> Status {
         ShapeSpec spec;
-        spec.kind = kind_of(tool_);
+        spec.kind = tool_ == Tool::ball && rock_ ? ShapeKind::rock : kind_of(tool_);
+        spec.seed = static_cast<unsigned>(std::llround(start_.x * 7 + start_.y * 131 + start_.z * 17) & 0xffffff) + 1;
         spec.box = box;
         spec.heading = heading;
         spec.sides = s.sides;
@@ -1144,7 +1147,25 @@ void Tools::click(const PaneInput& pane) {
             return editor_.report(Severity::info, "Took the texture " + names.name(shader) + ".");
         }
         const std::string texture = editor_.settings.texture;
+        // Around a corner: the picture goes on where the last side ended.
+        if (io.KeyShift && brush && editor_.copied_face && editor_.copied_format == brush->format) {
+            const Face from = *editor_.copied_face;
+            const auto side = static_cast<std::size_t>(face.side);
+            const BrushShape shape = build_shape(*brush);
+            if (side < shape.sides.size() && shape.sides[side].size() >= 3) {
+                Face now = brush->faces[side];
+                now.shader = from.shader;
+                wrap_texture(from, now, brush->format, shape.sides[side]);
+                const FaceFormat format = brush->format;
+                if (editor_.edit("Paint around the corner", [&](MapEdit& e) { return e.change(std::span(&face.brush, 1), [&](Primitive& p) { std::get<Brush>(p.data).faces[side] = now; return Status{}; }); })) editor_.copied_face = now, editor_.copied_format = format;
+            }
+            return editor_.select_face(face, io.KeyCtrl);
+        }
         editor_.edit("Paint", [&](MapEdit& e) { return brush ? e.set_face_shader(face.brush, static_cast<std::size_t>(face.side), texture) : e.set_shader(std::span(&face.brush, 1), texture); });
+        // Shift+click on the next side goes on from here.
+        if (const auto at = editor_.document().locate(face.brush); at.found() && at.is_primitive()) {
+            if (const Brush* now = editor_.document().content().entities[at.entity].primitives[at.primitive]->brush()) editor_.copied_face = now->faces[static_cast<std::size_t>(face.side)], editor_.copied_format = now->format;
+        }
         if (brush) editor_.select_face(face, io.KeyCtrl);
         else editor_.select({face.brush});
         return;
@@ -1784,7 +1805,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     case Tool::rotate: text = "Drag a ring to turn. Ctrl turns freely"; break;
     case Tool::points: text = "Click a point, Ctrl+click adds, a frame takes many. Then drag them"; break;
     case Tool::cut: text = line_ready_ ? "Enter keeps both parts. The buttons above keep only one" : "Draw a line across the brush that you want to cut"; break;
-    case Tool::paint: text = "Click paints one side. Alt+click takes the texture from a side. Pick others in Assets below"; break;
+    case Tool::paint: text = "Click paints one side. Shift+click goes on around the corner with the picture unbroken. Alt+click takes the texture from a side"; break;
     case Tool::opening: text = "Click a wall for this size, or drag your own"; break;
     case Tool::site:
         text = site_step_ == Site::thing ? "1 of 2: click the thing that engineers will build. Ctrl+click takes several" : site_step_ == Site::crates ? "2 of 2: click where the crates stand. Engineers use their pliers there" : site_step_ == Site::move_crates ? "Click the new place of the crates" : "Click the thing that engineers will build instead";
@@ -1875,6 +1896,17 @@ void Tools::draw_options() {
         ImGui::SameLine();
         if (ImGui::Button("Ungroup")) editor_.ungroup();
         tooltip("Takes the group apart. Everything in it stays where it is.");
+        if (on_make) {
+            ImGui::SameLine(0, unit);
+            if (ImGui::Button("Break...")) on_make("build.break");
+            tooltip("A window, a crate or a wall that explodes, also with a ragged hole while the rest of the wall stays.");
+            ImGui::SameLine();
+            if (ImGui::Button("Behave...")) on_make("build.behaviour");
+            tooltip("Lift, door, fan, flickering light, teleporter, or an area that hurts or heals. Works without a script.");
+            ImGui::SameLine();
+            if (ImGui::Button("Scale...")) on_make("edit.scale");
+            tooltip("Larger or smaller, by a factor or to an exact size.");
+        }
         ImGui::EndDisabled();
         if (tool_ == Tool::rotate) number("Steps of", turn_step_, 1, 90, "Degrees. Hold Ctrl to turn freely.");
         ImGui::SameLine(0, unit);
@@ -1948,11 +1980,19 @@ void Tools::draw_options() {
     case Tool::cone:
     case Tool::stairs:
     case Tool::arch:
+    case Tool::ball:
     case Tool::curve:
         number("Height", s.block_height, 1, 4096, "How high new ones are. Drag the upper dot to change it later.");
         if (tool_ == Tool::stairs) number("Step", s.step, 1, 64, "Height of one step. Players climb at most 18.");
         if (tool_ == Tool::arch) number("Thickness", s.wall, 1, 256, "Of the arch");
-        if (tool_ == Tool::cylinder || tool_ == Tool::cone || tool_ == Tool::arch) {
+        if (tool_ == Tool::ball) {
+            int rock = rock_;
+            ImGui::SameLine(0, unit);
+            choice("Ball", rock, 0);
+            choice("Rock", rock, 1);
+            rock_ = rock != 0;
+        }
+        if (tool_ == Tool::cylinder || tool_ == Tool::cone || tool_ == Tool::arch || tool_ == Tool::ball) {
             auto sides = static_cast<double>(s.sides);
             number("Sides", sides, 3, 64, "More look rounder and cost more");
             s.sides = static_cast<int>(sides);

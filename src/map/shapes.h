@@ -8,7 +8,7 @@
 
 namespace spline {
 
-enum class ShapeKind { block, room, ramp, stairs, cylinder, cone, arch };
+enum class ShapeKind { block, room, ramp, stairs, cylinder, cone, arch, ball, rock };
 enum class CurveKind { sheet, pipe, quarter, end_cap, cone };
 
 // Which way ramps and stairs go up, and which way an arch or quarter faces.
@@ -19,6 +19,7 @@ struct ShapeSpec {
     Aabb box; // of the solid. For a room, of the space inside.
     Heading heading = Heading::east;
     int sides = 16;    // of cylinders, cones and arches
+    unsigned seed = 1; // of rocks
     double wall = 16;  // thickness for rooms and arches
     double step = 16;  // height of one stair. Players climb at most 18, see STEPSIZE in bg_public.h.
     ShaderId shader = 0, floor = 0, ceiling = 0; // floor and ceiling only for rooms

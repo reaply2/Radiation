@@ -46,7 +46,7 @@ Result<MissionResult> add_mission(const MissionSpec& s, MapDocument& document, M
             const auto id = add_point_entity(edit, catalogue, team ? "team_CTF_bluespawn" : "team_CTF_redspawn", p + Vec3{0, 0, 32}, angle);
             if (!id) return id.error();
             // 2 is STARTACTIVE. Others wait for alertentity, see Use_Team_Spawnpoint in g_team.c.
-            if (active) if (auto st = edit.set_key(*id, "spawnflags", "2"); !st) return st;
+            if (auto st = edit.set_key(*id, "spawnflags", active ? "2" : "0"); !st) return st;
             if (!name.empty()) if (auto st = edit.set_key(*id, "targetname", name); !st) return st;
             into.push_back(*id);
         }
@@ -139,17 +139,14 @@ Result<MissionResult> add_mission(const MissionSpec& s, MapDocument& document, M
         text += "\t}\n}\n";
         add_script_text(graph, text);
     }
-    std::string locked;
+    // The areas look for what they belong to in their first moments, see
+    // Think_SetupObjectiveInfo in g_trigger.c, so they are locked a little later.
+    // Each does it in a script of its own, where no other event can cut the wait short.
+    const auto lock = [&](const std::string& block, const std::string& what) { add_script_text(graph, block + "\n{\n\tspawn\n\t{\n\t\twait 500\n" + what + "\t}\n}\n"); };
     for (std::size_t i = 0; i < s.stages.size(); ++i) {
-        if (s.in_order && i) locked += wait_for(i, false);
-        if (s.stages[i].spawns_move && s.stages[i].id != "flag") locked += "\t\tsetstate " + out.bases[i] + "_forward_area invisible\n"; // nobody can choose it yet
-    }
-    if (!locked.empty()) {
-        // The areas look for what they belong to in their first moments, see
-        // Think_SetupObjectiveInfo in g_trigger.c, so they are locked a little later.
-        add_script_text(graph, "game_manager\n{\n\ttrigger " + prefix + "s_lock\n\t{\n\t\twait 500\n" + locked + "\t}\n}\n");
-        // An event of its own, started at the end of the first one, so that nothing there has to wait for it.
-        add_script_text(graph, "game_manager\n{\n\tspawn\n\t{\n\t\ttrigger game_manager " + prefix + "s_lock\n\t}\n}\n");
+        if (s.in_order && i) lock(out.bases[i] + (s.stages[i].id == "vehicle" ? "_stop2" : "_area"), wait_for(i, false));
+        const std::string forward = out.bases[i] + "_forward_area";
+        if (s.stages[i].spawns_move && s.stages[i].id != "flag") lock(forward, "\t\tsetstate " + forward + " invisible\n"); // nobody can choose it yet
     }
     return out;
 }

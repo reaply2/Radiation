@@ -2,6 +2,7 @@
 // The Script window: a canvas with nodes, the settings of the chosen one, the
 // script as text, and a test run without the game.
 #include "script/assist.h"
+#include "script/names.h"
 #include "script/lesson.h"
 #include "ui/editor.h"
 #include "ui/play.h"
@@ -46,6 +47,10 @@ public:
     void use_idea(const ScriptIdea& idea);
     void open_ideas() { ideas_opening_ = true; } // the list of them
     void select(NodeId id) { selected_ = {id}; }
+    std::string new_entity_name(const Entity& entity, const char* key) const; // for a thing without one
+    void find(const std::string& text); // opens the search in the script
+    std::function<void(const std::string&)> on_rename; // in the map and the script
+    std::function<void()> on_recipes;
 
     // What a lesson wants next. The place to click gets a frame.
     struct Hint {
@@ -148,11 +153,14 @@ private:
     void draw_canvas_hint(ImDrawList* list, ImVec2 low, ImVec2 high);
     void draw_empty(ImVec2 low, ImVec2 high);
     void run_test();
-    std::string new_entity_name(const Entity& entity, const char* key) const;
 
     Editor& editor_;
     std::string function_; // the one that is shown, empty for the script itself
     std::set<NodeId> selected_;
+    std::string find_, found_text_;     // in the list on the left
+    std::vector<FoundNode> found_nodes_;
+    std::uint64_t found_version_ = 0;
+    bool find_focus_ = false;
     ImVec2 pan_{-40, -40}, origin_{}, size_{};
     float zoom_ = 1;
     Frame frame_ = Frame::all;

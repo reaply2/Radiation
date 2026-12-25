@@ -28,6 +28,8 @@ void SDLCALL answered(void* data, const char* const* files, int) {
 }
 
 constexpr SDL_DialogFileFilter map_filter[] = {{"Map files", "map"}, {"All files", "*"}};
+constexpr SDL_DialogFileFilter picture_filter[] = {{"Pictures", "png;tga;jpg;jpeg"}, {"All files", "*"}};
+constexpr SDL_DialogFileFilter png_filter[] = {{"PNG picture", "png"}};
 #if defined(_WIN32)
 constexpr SDL_DialogFileFilter program_filter[] = {{"Programs", "exe"}, {"All files", "*"}};
 #else
@@ -56,6 +58,18 @@ void ask_map_to_save(SDL_Window* window, JobSystem& jobs, const fs::path& start,
 void ask_program(SDL_Window* window, JobSystem& jobs, const fs::path& start, PathAnswer answer) {
     Question* q = ask(jobs, start, std::move(answer));
     SDL_ShowOpenFileDialog(answered, q, window, program_filter, static_cast<int>(std::size(program_filter)), q->start.empty() ? nullptr : q->start.c_str(), false);
+}
+
+void ask_picture_to_open(SDL_Window* window, JobSystem& jobs, const fs::path& start, PathAnswer answer) {
+    Question* q = ask(jobs, start, std::move(answer));
+    SDL_ShowOpenFileDialog(answered, q, window, picture_filter, 2, q->start.empty() ? nullptr : q->start.c_str(), false);
+}
+void ask_picture_to_save(SDL_Window* window, JobSystem& jobs, const fs::path& start, PathAnswer answer) {
+    Question* q = ask(jobs, start, [answer = std::move(answer)](fs::path path) {
+        if (path.extension().empty()) path += ".png";
+        answer(std::move(path));
+    });
+    SDL_ShowSaveFileDialog(answered, q, window, png_filter, 1, q->start.empty() ? nullptr : q->start.c_str());
 }
 
 void GameSetup::open() {

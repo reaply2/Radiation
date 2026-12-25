@@ -523,6 +523,8 @@ void TerrainTool::draw_window(const std::function<void(const std::string&, float
         tooltip("Also makes a box of sky, which closes the map.");
         texture("Texture", editor_.settings.texture);
     }
+    if (on_landscape && ImGui::Button("Whole landscape...", {wide, 0})) on_landscape();
+    tooltip("Hills, a path, water, plants and mountains around it in one step.");
     if (!any) {
         if (mode != GroundMode::create) mode = GroundMode::create;
         ImGui::TextDisabled("Drag on the grid, or click once for a large piece.");

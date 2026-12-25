@@ -36,12 +36,14 @@ public:
     double apart = 1, vary = 0.25;   // 1 is the usual distance of each
     void use_model(const std::string& name); // chosen in Assets
     std::function<bool(const std::string&, float, bool)> draw_model; // a picture to click, with a frame when true
+    std::function<void()> on_landscape; // the window that makes all of it at once
 
     void input(const PaneInput& pane);
     void draw(const PaneInput& pane, ImDrawList* list);
     // The contents of the window "Ground".
     void draw_window(const std::function<void(const std::string&, float)>& draw_texture);
     std::string hint() const;
+    std::string sky_texture() const; // of the installed game, or empty
     bool cancel(); // Escape. False when there was nothing to end
     bool waiting() const { return mode == GroundMode::shape && follows_path(shape) && !points_.empty() && !placed(); } // for Enter
     bool dragging() const { return pressed_; }
@@ -53,7 +55,6 @@ private:
     std::optional<std::size_t> point_under(const PaneInput& pane) const;
     std::optional<Vec3> ground(const PaneInput& pane) const; // on existing ground
     std::optional<Vec3> flat_place(const PaneInput& pane) const; // where new ground begins
-    std::string sky_texture() const;
     void stroke(Vec3 at, double seconds);
 
     Editor& editor_;

@@ -295,7 +295,7 @@ Result<json> query_map(Workspace& ws, const json& args) {
 // ---- edits
 
 // In the order of ShapeKind, CurveKind and Heading in map/shapes.h.
-constexpr const char* shape_names[] = {"block", "room", "ramp", "stairs", "cylinder", "cone", "arch"};
+constexpr const char* shape_names[] = {"block", "room", "ramp", "stairs", "cylinder", "cone", "arch", "ball", "rock"};
 constexpr const char* curve_names[] = {"curved_sheet", "curved_pipe", "curved_corner", "curved_half", "curved_cone"};
 constexpr const char* heading_names[] = {"east", "north", "west", "south"};
 

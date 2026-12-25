@@ -38,8 +38,9 @@ std::optional<Wall> find_wall(const std::vector<BrushShape>& shapes, const std::
     double most = 0;
     for (std::size_t i = 0; i < shapes.size(); ++i) {
         for (std::size_t side = 0; side < shapes[i].sides.size(); ++side) {
-            const double area = area_of(shapes[i].sides[side]);
-            if (area > most * 1.001) most = area, wall.n = brushes[i]->faces[side].plane().normal;
+            const Vec3 n = brushes[i]->faces[side].plane().normal;
+            const double area = area_of(shapes[i].sides[side]) * (std::abs(n.z) < 0.7 ? 1.05 : 1); // a cube is a wall rather than a floor
+            if (area > most * 1.001) most = area, wall.n = n;
         }
     }
     if (most <= 0) return std::nullopt;
@@ -221,7 +222,7 @@ Result<BreakResult> make_breakable(MapDocument& document, MapEdit& edit, std::sp
     const int mass = static_cast<int>(std::clamp((size.x * size.y + size.y * size.z + size.x * size.z) / 80, 75.0, 800.0));
     std::vector<std::pair<const char*, std::string>> keys{{"type", ascii_lower(to_string(spec.stuff))}, {"health", std::to_string(std::clamp(spec.health, 1, 10000))}, {"mass", std::to_string(mass)}};
     if (spec.by != BreakBy::anything) keys.emplace_back("constructible_weaponclass", std::to_string(static_cast<int>(spec.by)));
-        if (with_models) keys.emplace_back("targetname", name); // the models look for it
+    if (with_models) keys.emplace_back("targetname", name); // the models look for it
     for (const auto& [key, value] : keys) if (auto s = edit.set_key(*made, key, value); !s) return s.error();
 
     if (spec.rubble && wall && !body.empty()) {
