@@ -624,6 +624,23 @@ void Inspector::draw() {
     if (editor_.selection().size() == 1) ImGui::SeparatorText(to_text(editor_.selection()[0], doc).c_str());
     else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
     draw_placement();
+    if (const auto site = building_site(doc, editor_.selection()[0])) {
+        ImGui::SeparatorText("Engineers build this");
+        const auto at = doc.locate(site->built);
+        const std::string* flags = at.found() ? doc.content().entities[at.entity].find("spawnflags") : nullptr;
+        ImGui::TextDisabled("%s, by the %s", site->name.c_str(), flags && (std::atoi(flags->c_str()) & 8) ? "Allies" : "Axis");
+        if (on_site) {
+            if (ImGui::Button("Build something else instead...")) on_site(*site, Tools::Site::other_thing);
+            tooltip("Then click another block or model in the map. The crates, the area and the script stay.");
+            if (!site->crates.empty()) {
+                if (ImGui::Button("Put the crates elsewhere...")) on_site(*site, Tools::Site::move_crates);
+                tooltip("Then click the place. The area where engineers can build moves along.");
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Fit the area")) editor_.edit("Fit the area", [&](MapEdit& e) { return fit_area(e, *site, editor_.extent()); });
+        tooltip("Puts it around the crates and around what they build, after you moved something.");
+    }
     if (const Primitive* one = primitive(now_.first)) {
         const Primitive& first = *one;
         if (const auto* raw = std::get_if<RawBlock>(&first.data)) ImGui::TextWrapped("This block is kept as it is: %s", raw->reason.c_str());

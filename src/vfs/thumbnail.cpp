@@ -79,7 +79,8 @@ Result<Image> make_thumbnail(const Vfs& vfs, const ShaderIndex& shaders, const s
     const auto refs = vfs.find_all(file);
     if (refs.empty()) return Error{ErrorCode::not_found, "there is no picture for this name.", name, ""};
     char key[32];
-    std::snprintf(key, sizeof key, "%016llx.png", static_cast<unsigned long long>(vfs.stamp(refs.front())));
+    // Models have another ending since their skins are used.
+    std::snprintf(key, sizeof key, is_model ? "%016llxs.png" : "%016llx.png", static_cast<unsigned long long>(vfs.stamp(refs.front())));
     const fs::path stored = cache / key;
     if (!cache.empty()) {
         if (const auto bytes = read_file(stored, 1 << 20)) {
@@ -90,8 +91,9 @@ Result<Image> make_thumbnail(const Vfs& vfs, const ShaderIndex& shaders, const s
     if (!bytes) return bytes.error();
     Image small;
     if (is_model) {
-        const auto model = parse_model(*bytes);
+        auto model = parse_model(*bytes);
         if (!model) return model.error();
+        dress_model(vfs, name, *model);
         std::map<std::string, Image> images;
         small = draw_model(*model, [&](const std::string& shader) -> const Image* {
             const auto [it, inserted] = images.try_emplace(shader);

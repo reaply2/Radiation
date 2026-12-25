@@ -107,16 +107,19 @@ void patch_mesh(const Patch& patch, Mesh& mesh, bool blends) {
         }
         return std::clamp(static_cast<int>(std::ceil(std::sqrt(bend / 8))), 1, 16);
     };
-    const int sx = steps_for(true), sy = steps_for(false);
+    const auto blend = blends && !patch.comments.empty() ? blend_of(patch) : std::nullopt;
+    // Paint on a middle point would not be seen without a step there.
+    const int sx = std::max(steps_for(true), blend ? 2 : 1), sy = std::max(steps_for(false), blend ? 2 : 1);
     const int columns = (patch.width - 1) / 2 * sx + 1, rows = (patch.height - 1) / 2 * sy + 1;
     std::vector<Sample> grid(static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows));
     const auto cell = [&](int x, int y) -> Sample& { return grid[static_cast<std::size_t>(x) * static_cast<std::size_t>(rows) + static_cast<std::size_t>(y)]; };
-    const auto blend = blends && !patch.comments.empty() ? blend_of(patch) : std::nullopt;
+    std::size_t layer = 0; // whose share the samples have
     const auto control = [&](int x, int y) {
         const PatchPoint& p = patch.at(x, y);
-        return Sample{p.position, p.s, p.t, blend && blend->on[static_cast<std::size_t>(x) * static_cast<std::size_t>(patch.height) + static_cast<std::size_t>(y)] ? 1.0 : 0.0};
+        return Sample{p.position, p.s, p.t, layer && blend->on[static_cast<std::size_t>(x) * static_cast<std::size_t>(patch.height) + static_cast<std::size_t>(y)] == layer ? 1.0 : 0.0};
     };
-    for (int x = 0; x < columns; ++x) {
+    const auto sample_all = [&] {
+      for (int x = 0; x < columns; ++x) {
         const int px = std::min(x / sx * 2, patch.width - 3);
         const double fx = static_cast<double>(x - px / 2 * sx) / sx;
         for (int y = 0; y < rows; ++y) {
@@ -126,7 +129,9 @@ void patch_mesh(const Patch& patch, Mesh& mesh, bool blends) {
             for (int i = 0; i < 3; ++i) line[i] = bezier(control(px + i, py), control(px + i, py + 1), control(px + i, py + 2), fy);
             cell(x, y) = bezier(line[0], line[1], line[2], fx);
         }
-    }
+      }
+    };
+    sample_all();
     for (int x = 0; x < columns; ++x) {
         for (int y = 0; y < rows; ++y) {
             const Vec3 dx = cell(std::min(x + 1, columns - 1), y).position - cell(std::max(x - 1, 0), y).position;
@@ -151,19 +156,24 @@ void patch_mesh(const Patch& patch, Mesh& mesh, bool blends) {
     }
     mesh.parts.push_back({patch.shader, 0, static_cast<std::uint32_t>(mesh.indices.size())});
     if (!blend) return;
-    // The same points again, a little higher, so that they win against the first layer.
-    const std::size_t points = mesh.vertices.size(), first = mesh.indices.size();
-    for (std::size_t i = 0; i < points; ++i) {
-        MeshVertex v = mesh.vertices[i];
-        for (std::size_t k = 0; k < 3; ++k) v.position[k] += static_cast<float>(v.normal[k]) / 32767 * 0.25f;
-        v.in_pixels = pack(-0.5 - grid[i].on / 2);
-        mesh.vertices.push_back(v);
+    // The same points again for each texture, a little higher, so that they win against the first one.
+    const std::size_t points = mesh.vertices.size(), triangles = mesh.indices.size();
+    for (layer = 1; layer <= blend->textures.size(); ++layer) {
+        sample_all();
+        const std::size_t begin = mesh.vertices.size(), first = mesh.indices.size();
+        for (std::size_t i = 0; i < points; ++i) {
+            MeshVertex v = mesh.vertices[i];
+            for (std::size_t k = 0; k < 3; ++k) v.position[k] += static_cast<float>(v.normal[k]) / 32767 * 0.25f * static_cast<float>(layer);
+            v.in_pixels = pack(-0.5 - grid[i].on / 2);
+            mesh.vertices.push_back(v);
+        }
+        for (std::size_t i = 0; i < triangles; i += 3) {
+            if (grid[mesh.indices[i]].on + grid[mesh.indices[i + 1]].on + grid[mesh.indices[i + 2]].on <= 0) continue;
+            for (std::size_t k = 0; k < 3; ++k) mesh.indices.push_back(mesh.indices[i + k] + static_cast<std::uint32_t>(begin));
+        }
+        // Also when it is empty, because the order tells which texture it is.
+        mesh.parts.push_back({blend_shader, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(mesh.indices.size() - first)});
     }
-    for (std::size_t i = 0; i < first; i += 3) {
-        if (grid[mesh.indices[i]].on + grid[mesh.indices[i + 1]].on + grid[mesh.indices[i + 2]].on <= 0) continue;
-        for (std::size_t k = 0; k < 3; ++k) mesh.indices.push_back(mesh.indices[i + k] + static_cast<std::uint32_t>(points));
-    }
-    if (mesh.indices.size() > first) mesh.parts.push_back({blend_shader, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(mesh.indices.size() - first)});
 }
 
 } // namespace

@@ -114,10 +114,38 @@ The first spawn point brings two more things that the game needs: a spawn area f
 **Ground** (M) makes hills and valleys.
 
 1. Drag on the grid for its size, or click for a large piece. It gets the current texture, a hidden floor below, and a box of sky around it, so that the map is closed.
-2. Choose **Raise**, **Lower**, **Smooth** or **Flatten** above the map, and hold the mouse button on the ground. **Size** and **Strength** change the brush. Shift turns raising into lowering.
+2. Choose **Raise**, **Lower**, **Smooth** or **Flatten** in the **Ground** window, and hold the mouse button on the ground. **Size** and **Strength** change the brush. Shift turns raising into lowering.
 3. For a path or rocks, click another texture in **Assets**, choose **Paint**, and draw. **Erase paint** brings the first one back.
 
-One stroke is one step of undo. Each piece of the ground (8 by 8 cells) can have one second texture. In the editor the border between the two looks grainy, in the game it is smooth. The paint is kept as a comment in the `.map` file, so it is lost when NetRadiant saves the map. The hills stay.
+**Shapes** make larger things at once:
+
+| Shape | How | What it does |
+|---|---|---|
+| Road, Ditch, Ridge | Click point after point, then Enter or a double click | Follows the way with soft sides, and paints it |
+| Tunnel | Click where it begins and where it ends, with bends between if you like, then Enter | Goes through the hill with walls, a floor, a round or flat ceiling, and lamps |
+| Hill, Plateau, Crater, Rough | Click | Shapes the ground around that place |
+| Hole | Click | Cuts through the ground, with walls and a floor |
+
+After placing a shape, its settings and its points still change it: move a slider, pick another texture, or drag a point. Escape or the next click on the ground is the end of that. Click a texture in the window to use the one that is chosen in **Assets**.
+
+**Scatter models** spreads trees, rocks or whatever model you chose in **Assets**, turned and sized a little differently each. Shift takes them away. **Paint steep places** puts a texture on everything that is steeper than the angle. **Finer** makes the cells half as large, for more detail.
+
+One stroke or shape is one step of undo. Each piece of the ground (8 by 8 cells) can have up to six textures, which blend into each other. In the editor the border between the two looks grainy, in the game it is smooth. The paint is kept as a comment in the `.map` file, so it is lost when NetRadiant saves the map. The hills stay.
+
+### Things that engineers build
+
+**Buildable** (K) makes a bridge, a ladder, a tank or anything else that engineers build with their pliers.
+
+1. Click what they build: a block, a shape or a model. Ctrl+click takes several. What was selected before is used as it is.
+2. Click where the crates stand.
+
+The crates, the area where engineers can work, the links between them and the script are made for you, as one step of undo. Above the map you choose the name, the team, how many seconds it takes, whether the other team can blow it up, and whether it is on the list of objectives.
+
+To change it later, select any part of it. The **Inspector** then has **Build something else instead**, **Put the crates elsewhere** and **Fit the area**. If crates stand outside of their area, **Problems** says so and has a button that repairs it.
+
+### Repeat and drop
+
+**Repeat** (Ctrl+Shift+D) makes many copies of what is selected, in a row, as stairs or in a circle. The map shows them while you change the numbers. **Drop** (End) lets everything selected fall down until it stands on something.
 
 ### Groups
 

@@ -2,6 +2,7 @@
 // The values of what is selected, and the textures of its sides.
 #include "ui/asset_browser.h"
 #include "ui/editor.h"
+#include "ui/tools.h"
 
 #include <imgui.h>
 
@@ -15,6 +16,7 @@ public:
     // Classes made from brushes, or those for a point. True when one was chosen.
     bool class_list(bool brushes, std::string& chosen);
     std::function<void()> show_models; // in the asset browser
+    std::function<void(const BuildingSite&, Tools::Site)> on_site; // the next click changes it
 
 private:
     void draw_map();

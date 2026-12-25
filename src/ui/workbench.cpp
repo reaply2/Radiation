@@ -47,6 +47,10 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         browser_.set_kind(AssetKind::model);
         ImGui::SetWindowFocus("Assets");
     };
+    inspector_.on_site = [this](const BuildingSite& site, Tools::Site step) {
+        views_.tools().change_site(site, step);
+        focus_map_ = true;
+    };
     views_.tools().draw_texture = [this](const std::string& name, float side) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##texture", {side, side});
@@ -130,6 +134,8 @@ void Workbench::add_actions() {
     change("edit.hollow", "Hollow", "Turns a solid brush into a room with walls.", 0, [this] { editor_.hollow(); }, brushes);
     change("edit.carve", "Cut out", "Removes the shape of the selected brushes from everything that they touch.", 0, [this] { editor_.carve(); }, brushes);
     change("edit.join", "Join", "Makes one brush of several, if the result has no dents.", 0, [this] { editor_.join(); }, brushes);
+    change("edit.drop", "Drop to the ground", "Everything selected falls down until it stands on something.", ImGuiKey_End, [this] { editor_.drop_to_ground(); }, some, true);
+    change("edit.repeat", "Repeat...", "Many copies in a row, as stairs, or in a circle, such as fence posts or columns.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D, [this] { show_repeat_ = true; }, some);
     change("edit.group", "Group", "Ties everything that is selected together. One click then selects all of it, and a second click one part.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
     change("edit.ungroup", "Ungroup", "Takes the group apart. Everything in it stays where it is.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G, [this] { editor_.ungroup(); }, some);
     change("edit.detail", "Make detail", "For small things that do not close a room.", 0, [this] { editor_.set_detail(true); }, brushes);
@@ -290,7 +296,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
-        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "",
+        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "edit.drop", "edit.repeat", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "",
                "edit.apply_texture", "edit.fit", "", "prefab.make", "prefab.update", "prefab.unlink", "prefab.refresh", "", "window.sky"});
         ImGui::EndMenu();
     }
@@ -380,8 +386,11 @@ void Workbench::draw_tools() {
     const float unit = ImGui::GetFontSize(), gap = ImGui::GetStyle().ItemSpacing.x * 0.6f;
     const float room = ImGui::GetContentRegionAvail().x;
     const int columns = std::max(1, static_cast<int>((room + gap) / (unit * 3.9f + gap)));
-    const ImVec2 size{std::floor((room - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns)), unit * 3.3f};
-    int column = 0;
+    const ImVec2 size{std::floor((room - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns)),
+                      // Lower buttons in a low window, so that all of them can be seen without scrolling.
+                      std::floor(std::clamp(tools_rows_ > 0 ? (ImGui::GetWindowHeight() - tools_rest_) / static_cast<float>(tools_rows_) : unit * 3.3f, unit * 2.4f, unit * 3.3f))};
+    const float low = (unit * 3.3f - size.y) / (unit * 0.9f); // from 0 to 1
+    int column = 0, rows = 0;
     const auto heading = [&](const char* text) {
         column = 0;
         ImGui::SeparatorText(text);
@@ -390,6 +399,7 @@ void Workbench::draw_tools() {
         Action* action = actions_.find(id);
         if (!action) return;
         if (column > 0) ImGui::SameLine(0, gap);
+        else ++rows;
         column = (column + 1) % columns;
         const bool enabled = !action->enabled || action->enabled();
         const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -400,10 +410,10 @@ void Workbench::draw_tools() {
         ImGui::PopID();
         if (on) ImGui::PopStyleColor();
         ImDrawList* list = ImGui::GetWindowDrawList();
-        const float side = unit * 1.7f;
-        draw_icon(list, icon, {at.x + (size.x - side) / 2, at.y + unit * 0.25f}, side, ImGui::GetColorU32(on ? colors::selected : colors::accent));
+        const float side = unit * (1.7f - 0.6f * low);
+        draw_icon(list, icon, {at.x + (size.x - side) / 2, at.y + unit * (0.25f - 0.1f * low)}, side, ImGui::GetColorU32(on ? colors::selected : colors::accent));
         const float width = ImGui::CalcTextSize(text).x;
-        list->AddText({at.x + std::max((size.x - width) / 2, 1.0f), at.y + size.y - unit * 1.25f}, ImGui::GetColorU32(ImGuiCol_Text), text);
+        list->AddText({at.x + std::max((size.x - width) / 2, 1.0f), at.y + size.y - unit * (1.25f - 0.15f * low)}, ImGui::GetColorU32(ImGuiCol_Text), text);
         ImGui::EndDisabled();
         const std::string keys = key_text(action->keys);
         tooltip((action->name + (keys.empty() ? "" : "  (" + keys + ")") + (action->help.empty() ? "" : "\n" + action->help)).c_str());
@@ -438,6 +448,7 @@ void Workbench::draw_tools() {
     tool(Tool::arch, "Arch");
     tool(Tool::curve, "Curve");
     tool(Tool::terrain, "Ground");
+    tool(Tool::site, "Buildable");
     heading("Change");
     tool(Tool::paint, "Paint");
     tool(Tool::points, "Corners");
@@ -445,6 +456,8 @@ void Workbench::draw_tools() {
     button("edit.hollow", "Hollow", "1 1 9 1 9 9 1 9 1 1,3 3 7 3 7 7 3 7 3 3", false);
     button("edit.carve", "Cut out", "1 3 1 9 7 9 7 7 3 7 3 3 1 3,4 1 9 1 9 6 4 6 4 1", false);
     button("edit.join", "Join", "1 3 5 3 5 1 9 1 9 7 5 7 5 9 1 9 1 3", false);
+    button("edit.repeat", "Repeat", "0 6 2 6 2 9 0 9 0 6,4 5 6 5 6 8 4 8 4 5,8 4 10 4 10 7 8 7 8 4", false);
+    button("edit.drop", "Drop", "3 0 7 0 7 4 3 4 3 0,5 4 5 8,3.5 6.5 5 8 6.5 6.5,1 9.5 9 9.5", false);
     heading("Place");
     place("place.allies", "Allies", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,2 9 3 5 7 5 8 9 2 9", "team_CTF_bluespawn");
     place("place.axis", "Axis", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,3 9 2 5 8 5 7 9 3 9", "team_CTF_redspawn");
@@ -466,6 +479,8 @@ void Workbench::draw_tools() {
         }
         ImGui::EndPopup();
     }
+    tools_rows_ = rows;
+    tools_rest_ = ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y - size.y * static_cast<float>(rows);
 }
 
 void Workbench::draw_start(ImVec2 low, ImVec2 high) {
@@ -582,6 +597,64 @@ void Workbench::draw_objective() {
     ImGui::EndPopup();
 }
 
+void Workbench::draw_repeat() {
+    if (!show_repeat_) return;
+    const float unit = ImGui::GetFontSize();
+    if (repeat_from_.empty()) {
+        repeat_from_ = editor_.selection();
+        const Aabb box = editor_.selection_bounds();
+        if (repeat_from_.empty() || box.empty()) return void(show_repeat_ = false);
+        const Vec3 size = box.size();
+        repeat_.offset = size.x >= size.y ? Vec3{0, std::max(size.y * 2, 64.0), 0} : Vec3{std::max(size.x * 2, 64.0), 0, 0};
+        repeat_.radius = std::max({size.x, size.y, 64.0}) * 2;
+        repeat_changed_ = true;
+        ImGui::SetNextWindowFocus();
+    }
+    const ImGuiWindow* map = ImGui::FindWindowByName("Map");
+    if (map) ImGui::SetNextWindowPos({map->Pos.x + unit, map->Pos.y + unit * 6}, ImGuiCond_FirstUseEver);
+    bool open = true, done = false;
+    if (ImGui::Begin("Repeat", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
+        int circle = repeat_.circle;
+        repeat_changed_ |= ImGui::RadioButton("In a row", &circle, 0);
+        ImGui::SameLine();
+        repeat_changed_ |= ImGui::RadioButton("In a circle", &circle, 1);
+        repeat_.circle = circle == 1;
+        const auto drag = [&](const char* name, double& value, double low, double high, const char* help) {
+            auto v = static_cast<float>(value);
+            ImGui::SetNextItemWidth(unit * 8);
+            if (ImGui::DragFloat(name, &v, 1, static_cast<float>(low), static_cast<float>(high), "%.6g", ImGuiSliderFlags_AlwaysClamp)) value = v, repeat_changed_ = true;
+            tooltip(help);
+        };
+        ImGui::SetNextItemWidth(unit * 8);
+        repeat_changed_ |= ImGui::SliderInt("How many", &repeat_.count, 2, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+        if (repeat_.circle) {
+            drag("Radius", repeat_.radius, 8, 8192, "From the middle of the circle to the first one, which stays where it is.");
+            drag("Degrees", repeat_.degrees, 10, 360, "360 is the whole circle.");
+            repeat_changed_ |= ImGui::Checkbox("Turn them along", &repeat_.turn);
+        } else {
+            drag("Along X", repeat_.offset.x, -8192, 8192, "From one to the next.");
+            drag("Along Y", repeat_.offset.y, -8192, 8192, "From one to the next.");
+            drag("Up", repeat_.offset.z, -8192, 8192, "From one to the next. With a number here they become stairs.");
+        }
+        if (repeat_changed_) {
+            repeat_changed_ = false;
+            editor_.live("Repeat", [&](MapEdit& e) { return repeat_objects(editor_.document(), e, repeat_from_, repeat_, editor_.settings.texture_lock); });
+        }
+        if (!editor_.live_error().empty()) ImGui::TextWrapped("%s", editor_.live_error().c_str());
+        if (ImGui::Button("Keep them", {unit * 6, 0})) done = true;
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", {unit * 6, 0}) || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape))) open = false;
+    }
+    ImGui::End();
+    // Another change of the map ends the preview, and choosing something else ends it too.
+    if (done && editor_.live_active()) editor_.finish_live();
+    if (done || !open || !editor_.live_active()) {
+        editor_.cancel_live();
+        show_repeat_ = false;
+        repeat_from_.clear();
+    }
+}
+
 void Workbench::draw_context_menu() {
     if (open_menu_) {
         open_menu_ = false;
@@ -617,7 +690,8 @@ void Workbench::draw_context_menu() {
         }
         items({prefab_selected ? "prefab.update" : "prefab.make"});
         if (prefab_selected) items({"prefab.unlink"});
-        items({"script.add", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
+        if (std::any_of(editor_.selection().begin(), editor_.selection().end(), [&](ObjectId id) { return can_be_built(editor_.document(), id); }) && ImGui::MenuItem("Let engineers build it...")) views_.tools().choose(Tool::site);
+        items({"edit.drop", "edit.repeat", "script.add", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
     } else {
         items({"tool.room", "tool.block", "tool.opening", "", "place.allies", "place.axis", "place.light", "place.model", ""});
     }
@@ -736,7 +810,7 @@ void Workbench::draw_problems() {
             ImGui::PushID(number);
             if (ImGui::SmallButton("Fix")) editor_.fix(p);
             ImGui::PopID();
-            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::make_visible ? "Puts a texture on it that can be seen. Undo takes it back." : p.fix == Fix::free_ground ? "Makes the ground normal again, and puts a new block on it for this. Undo takes it back." : p.fix == Fix::make_solid ? "Adds invisible shapes when the map is compiled, so that players and bullets stop at it. Undo takes it back." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
+            tooltip(p.fix == Fix::add_spawn_area || p.fix == Fix::add_view ? "Adds one at this spawn point. Undo takes it away." : p.fix == Fix::make_visible ? "Puts a texture on it that can be seen. Undo takes it back." : p.fix == Fix::fit_area ? "Puts the area around the crates and around what they build. Undo takes it back." : p.fix == Fix::free_ground ? "Makes the ground normal again, and puts a new block on it for this. Undo takes it back." : p.fix == Fix::make_solid ? "Adds invisible shapes when the map is compiled, so that players and bullets stop at it. Undo takes it back." : p.fix == Fix::remove_object ? "Removes it. Undo brings it back." : p.fix == Fix::remove_target ? "Removes the target. Undo brings it back." : "Removes the sides that do nothing. Undo brings them back.");
             ImGui::SameLine();
         }
         line(number++, p.severity, p.text, p.object);
@@ -1128,7 +1202,16 @@ void Workbench::draw(double seconds, float seconds_passed) {
             views_.frame_all();
         }
     }
+    const ImVec2 map_corner = ImGui::GetWindowPos();
     ImGui::End();
+    if (map_shown && views_.tools().tool() == Tool::terrain) {
+        TerrainTool& ground = views_.tools().terrain;
+        if (browser_.chosen_kind() == AssetKind::model && !browser_.chosen().empty()) ground.model = browser_.chosen();
+        const float unit = ImGui::GetFontSize();
+        ImGui::SetNextWindowPos({map_corner.x + unit * 0.7f, map_corner.y + unit * 6}, ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Ground", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing)) ground.draw_window(views_.tools().draw_texture);
+        ImGui::End();
+    }
     const std::size_t problems = editor_.problems().size() + editor_.missing().size() + (play_.result() ? play_.result()->items.size() : 0);
     const std::string problems_title = "Problems" + (problems ? " (" + std::to_string(problems) + ")" : std::string()) + "###Problems";
     const auto panel = [&](const char* name, bool& shown, auto draw_it) {
@@ -1195,6 +1278,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
     panel("Assets", show_assets_, [&] { browser_.draw(); });
 
     draw_objective();
+    draw_repeat();
     draw_prefab_question();
     if (!prefab_picture_.empty()) picture_of_prefab(std::exchange(prefab_picture_, {}));
     release_.update();

@@ -232,6 +232,59 @@ void Editor::turn(Vec3 axis, double degrees) {
     }
 }
 
+void Editor::drop_to_ground() {
+    const auto ids = targets("drop");
+    if (ids.empty()) return;
+    struct Unit {
+        std::vector<ObjectId> ids;
+        Aabb box;
+    };
+    std::vector<Unit> units;
+    std::set<ObjectId> seen;
+    const auto add_bounds = [&](ObjectId id, Aabb& box) {
+        if (const auto slot = scene_.find(id)) box.add(scene_.objects()[*slot].bounds);
+        else if (const auto at = document_->locate(id); at.found() && !at.is_primitive()) {
+            for (const PrimitivePtr& p : document_->content().entities[at.entity].primitives) if (const auto part = scene_.find(p->id)) box.add(scene_.objects()[*part].bounds);
+        }
+    };
+    for (const ObjectId id : ids) {
+        if (seen.contains(id)) continue;
+        Unit unit;
+        for (const ObjectId part : with_parts(document_->content(), id)) {
+            if (std::find(ids.begin(), ids.end(), part) == ids.end() && part != id) continue;
+            seen.insert(part);
+            unit.ids.push_back(part);
+            add_bounds(part, unit.box);
+        }
+        if (unit.ids.empty()) unit.ids.push_back(id), add_bounds(id, unit.box);
+        if (!unit.box.empty()) units.push_back(std::move(unit));
+    }
+    std::size_t moved = 0;
+    std::vector<std::pair<std::vector<ObjectId>, double>> falls;
+    for (const Unit& unit : units) {
+        const auto own = [&](const SceneObject& o) { return std::find(unit.ids.begin(), unit.ids.end(), o.id) != unit.ids.end() || std::find(unit.ids.begin(), unit.ids.end(), o.entity) != unit.ids.end(); };
+        // The middle and the corners, a little inside. The highest floor below one of them stops it.
+        const Vec3 c = unit.box.center(), half = unit.box.size() * 0.45;
+        const double start = unit.box.min.z + std::min(unit.box.size().z * 0.5, 16.0);
+        double floor = -1e30;
+        for (const auto& [x, y] : {std::pair(0, 0), std::pair(1, 1), std::pair(1, -1), std::pair(-1, 1), std::pair(-1, -1)}) {
+            for (const Hit& hit : scene_.pick({{c.x + half.x * x, c.y + half.y * y, start}, {0, 0, -1}})) {
+                const SceneObject& o = scene_.objects()[hit.object];
+                if (own(o) || !o.primitive) continue;
+                if (const auto at = document_->locate(o.entity); at.found() && document_->content().entities[at.entity].classname().starts_with("trigger_")) continue;
+                floor = std::max(floor, start - hit.distance);
+                break;
+            }
+        }
+        if (floor > -1e29 && std::abs(floor - unit.box.min.z) > 0.01) falls.emplace_back(unit.ids, std::round((floor - unit.box.min.z) * 8) / 8), ++moved;
+    }
+    if (falls.empty()) return report(Severity::info, "There is nothing below it, or it stands on the ground already.");
+    edit("Drop to the ground", [&](MapEdit& e) -> Status {
+        for (const auto& [parts, by] : falls) if (auto s = e.transform(parts, Transform::move({0, 0, by}), settings.texture_lock); !s) return s;
+        return {};
+    });
+}
+
 void Editor::flip(int axis) {
     if (const auto ids = targets("mirror"); !ids.empty()) {
         Vec3 factor{1, 1, 1};
@@ -369,7 +422,15 @@ void Editor::ready_room() {
         })) select(std::move(made));
 }
 
-bool Editor::add_objective(const TemplateOptions& options) {
+Extent Editor::extent() const {
+    return [this](ObjectId id) {
+        const auto slot = scene_.find(id);
+        return slot && scene_.model(scene_.objects()[*slot].model) ? scene_.objects()[*slot].bounds : Aabb{};
+    };
+}
+
+bool Editor::add_objective(TemplateOptions options) {
+    options.extent = extent();
     if (options.name.empty() && options.id != "match") {
         report(Severity::error, "Give the objective a name first, such as \"Old Wall\".");
         return false;
@@ -595,7 +656,7 @@ void Editor::set_object_locked(ObjectId id, bool lock) {
 // ---- Problems
 
 void Editor::fix(const Problem& problem) {
-    edit("Fix problem", [&](MapEdit& e) { return apply_fix(e, problem.object, problem.fix, solid_texture()); });
+    edit("Fix problem", [&](MapEdit& e) { return apply_fix(e, problem.object, problem.fix, solid_texture(), extent()); });
     if (problem.fix == Fix::free_ground && document_->locate(problem.object).found()) {
         select({problem.object});
         report(Severity::info, "The ground is ground again, and a new block stands in the middle of it. Move it to where you want it, together with the area around it.");
@@ -608,7 +669,7 @@ void Editor::fix_all() {
     edit("Fix problems", [&](MapEdit& e) -> Status {
         for (const Problem& p : all) {
             if (p.fix == Fix::none || !document_->locate(p.object).found()) continue;
-            if (auto s = apply_fix(e, p.object, p.fix, solid_texture()); !s) return s;
+            if (auto s = apply_fix(e, p.object, p.fix, solid_texture(), extent()); !s) return s;
             ++fixed;
         }
         return {};

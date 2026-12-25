@@ -2,8 +2,10 @@
 
 #include "core/platform.h"
 #include "map/sky.h"
+#include "map/solid.h"
 #include "map/tokenizer.h"
 #include "vfs/image.h"
+#include "vfs/map_sets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,6 +85,49 @@ std::string prepare_skies(MapContent& map, const ShaderIndex* shaders, std::vect
     return out;
 }
 
+std::string prepare_models(MapContent& map, const Vfs& vfs, const ShaderIndex& shaders) {
+    constexpr std::string_view moving = "lightingdiffuse";
+    std::string out;
+    std::set<std::string> written;
+    std::map<std::string, std::vector<std::string>> remaps; // by model
+    for (Entity& entity : map.entities) {
+        const std::string* name = entity.find("model");
+        if (!name || !iequals(entity.classname(), "misc_model")) continue;
+        const auto [it, first] = remaps.try_emplace(ascii_lower(*name));
+        if (first) {
+            const std::string file = model_file(vfs, *name);
+            const auto bytes = file.empty() ? Result<std::string>(Error{ErrorCode::not_found, "", "", ""}) : vfs.read(file);
+            const auto model = bytes ? parse_model(*bytes) : Result<Model>(bytes.error());
+            std::set<std::string> seen;
+            for (const Model::Surface& s : model ? model->surfaces : std::vector<Model::Surface>{}) {
+                const std::string shader = asset_stem(s.shader);
+                const ShaderIndex::Entry* entry = shaders.find(shader);
+                if (!entry || !seen.insert(shader).second) continue;
+                std::string body(entry->def.text);
+                const std::string low = ascii_lower(body);
+                std::string changed;
+                std::size_t from = 0;
+                for (std::size_t at = low.find(moving); at != std::string::npos; at = low.find(moving, from)) {
+                    changed += body.substr(from, at - from) + "exactVertex";
+                    from = at + moving.size();
+                }
+                if (from == 0) continue;
+                changed += body.substr(from);
+                char mark[20];
+                std::snprintf(mark, sizeof mark, "%08x", static_cast<unsigned>(hash64(changed)));
+                const std::string copy = std::string("textures/spline/model_") + mark;
+                if (written.insert(copy).second) out += std::string(copy_mark) + shader + "\n" + copy + "\n" + changed + "\n";
+                it->second.push_back(shader + ";" + copy);
+                if (!iequals(s.shader, shader)) it->second.push_back(s.shader + ";" + copy);
+            }
+        }
+        // What the user remapped stays.
+        if (it->second.empty() || std::any_of(entity.keys.begin(), entity.keys.end(), [](const KeyValue& kv) { return ascii_lower(kv.key).starts_with("_remap"); })) continue;
+        for (std::size_t i = 0; i < it->second.size(); ++i) entity.keys.push_back({"_remap" + std::to_string(i + 1), it->second[i]});
+    }
+    return out;
+}
+
 BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const std::string&)>& look_up) {
     BlendFiles out;
     std::set<std::string> written;
@@ -140,14 +185,25 @@ BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const
             const Patch* patch = primitive ? primitive->patch() : nullptr;
             const auto blend = patch ? blend_of(*patch) : std::nullopt;
             const bool ground = is_terrain(entity) && patch;
-            const bool two = blend && !iequals(blend->texture, map.shaders.name(patch->shader));
-            if (!two && !ground) continue;
+            // The textures by number. Paint with the texture of the patch itself is no paint.
+            std::vector<std::string> names{std::string(map.shaders.name(patch ? patch->shader : 0))};
+            std::vector<std::uint8_t> on;
+            std::set<std::uint8_t> seen;
+            if (blend) {
+                names.insert(names.end(), blend->textures.begin(), blend->textures.end());
+                for (std::uint8_t k : blend->on) {
+                    for (std::uint8_t first = 0; first < k; ++first) if (iequals(names[first], names[k])) k = first;
+                    on.push_back(k);
+                    seen.insert(k);
+                }
+            }
+            if (!blend && !ground) continue;
             auto changed = std::make_shared<Primitive>(*primitive);
             changed->raw = {};
             Patch& fresh = std::get<Patch>(changed->data);
             fresh.comments.clear();
-            if (!two || std::find(blend->on.begin(), blend->on.end(), 0) == blend->on.end()) {
-                const std::string texture = two ? blend->texture : std::string(map.shaders.name(patch->shader));
+            if (seen.size() < 2) {
+                const std::string texture = names[seen.empty() ? 0 : *seen.begin()];
                 fresh.shader = map.shaders.intern(ground ? smooth(texture) : texture);
                 primitive = std::move(changed);
                 continue;
@@ -177,29 +233,62 @@ BlendFiles prepare_blends(MapContent& map, const std::function<BlendSource(const
             where.width = static_cast<int>(xs.size()), where.height = static_cast<int>(ys.size());
             where.rgba.assign(xs.size() * ys.size() * 4, 0);
             const auto nearest = [](const std::vector<double>& v, double at) { return static_cast<std::size_t>(std::min_element(v.begin(), v.end(), [&](double a, double b) { return std::abs(a - at) < std::abs(b - at); }) - v.begin()); };
+            const std::size_t layers = names.size();
             for (std::size_t i = 0; i < patch->points.size(); ++i) {
                 const Vec3& p = patch->points[i].position;
                 const std::size_t x = nearest(xs, p.x), y = ys.size() - 1 - nearest(ys, p.y); // the first row is the largest y
-                for (std::size_t c = 0; c < 4; ++c) where.rgba[(y * xs.size() + x) * 4 + c] = blend->on[i] || c == 3 ? 255 : 0;
+                // It reads the number as pixel * layers / 256, see LoadEntityIndexMap in map.cpp.
+                for (std::size_t c = 0; c < 4; ++c) where.rgba[(y * xs.size() + x) * 4 + c] = static_cast<std::uint8_t>(c == 3 ? 255 : (on[i] * 256u + 128) / layers);
             }
-            const std::string picture = encode_tga(where), first = map.shaders.name(patch->shader);
+            const std::string picture = encode_tga(where);
+            std::string all;
+            for (const std::string& n : names) all += (all.empty() ? "" : "|") + ascii_lower(n);
             // Names come from the contents, so a change of the paint is a change of the map.
-            const std::string file = "spline/" + hex(hash64(picture)) + ".tga", name = "spline/" + hex(hash64(ascii_lower(first) + "|" + ascii_lower(blend->texture)));
+            const std::string file = "spline/" + hex(hash64(picture)) + ".tga", name = "spline/" + hex(hash64(all));
             out.pictures[file] = picture;
-            if (written.insert(name).second) {
-                const BlendSource a = look_up(first), b = look_up(blend->texture);
-                const std::string head = head_of(a);
+            // A patch gets one shader for the lowest and the highest number in it
+            // (GetIndexedShader), so three textures need smaller patches.
+            std::vector<PrimitivePtr> parts;
+            const auto pair_of = [&](const std::set<std::uint8_t>& numbers) {
                 const std::string full = "textures/" + name;
-                out.shader += full + "\n{\n" + head + "\tq3map_indexed\n" + base(a.image) + light + "}\n";
-                out.shader += full + "_0\n{\n" + head + base(a.image) + light + "}\n";
-                out.shader += full + "_1\n{\n" + head + base(b.image) + light + "}\n";
-                out.shader += full + "_0to1\n{\n" + head + base(a.image) + "\t{\n\t\tmap " + b.image + "\n\t\tblendFunc blend\n\t\talphaGen vertex\n\t}\n" + light + "}\n";
-            }
+                if (written.insert(name).second) out.shader += full + "\n{\n" + head_of(look_up(names[0])) + "\tq3map_indexed\n" + base(look_up(names[0]).image) + light + "}\n";
+                const auto low = *numbers.begin(), high = *numbers.rbegin();
+                const std::string own = name + "_" + std::to_string(low) + (low == high ? "" : "to" + std::to_string(high));
+                if (!written.insert(own).second) return;
+                const BlendSource a = look_up(names[low]);
+                out.shader += "textures/" + own + "\n{\n" + head_of(a) + base(a.image);
+                if (low != high) out.shader += "\t{\n\t\tmap " + look_up(names[high]).image + "\n\t\tblendFunc blend\n\t\talphaGen vertex\n\t}\n";
+                out.shader += light + "}\n";
+            };
             fresh.shader = map.shaders.intern(name);
+            if (seen.size() == 2) {
+                pair_of(seen);
+                parts.push_back(std::move(changed));
+            } else {
+                const Patch whole = fresh;
+                for (int x = 0; x + 2 < whole.width; x += 2) {
+                    for (int y = 0; y + 2 < whole.height; y += 2) {
+                        auto small = std::make_shared<Primitive>(*changed);
+                        small->id = map.next_id++;
+                        Patch& part = std::get<Patch>(small->data);
+                        part.width = part.height = 3;
+                        part.points.clear();
+                        std::set<std::uint8_t> here;
+                        for (int i = 0; i < 3; ++i) {
+                            for (int j = 0; j < 3; ++j) {
+                                part.points.push_back(whole.at(x + i, y + j));
+                                here.insert(on[static_cast<std::size_t>((x + i) * whole.height + y + j)]);
+                            }
+                        }
+                        pair_of(here);
+                        parts.push_back(std::move(small));
+                    }
+                }
+            }
             Entity own;
             own.id = map.next_id++;
-            for (const auto& [key, value] : {std::pair<const char*, std::string>{"classname", "func_group"}, {"_indexmap", file}, {"_layers", "2"}, {"_shader", name}}) own.keys.push_back({key, value, {}, {}, {}});
-            own.primitives.push_back(std::move(changed));
+            for (const auto& [key, value] : {std::pair<const char*, std::string>{"classname", "func_group"}, {"_indexmap", file}, {"_layers", std::to_string(layers)}, {"_shader", name}}) own.keys.push_back({key, value, {}, {}, {}});
+            own.primitives = std::move(parts);
             added.push_back(std::move(own));
             primitive.reset();
         }

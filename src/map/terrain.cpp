@@ -209,13 +209,20 @@ void sculpt(std::map<ObjectId, Patch>& patches, const SculptBrush& b) {
 std::optional<PatchBlend> blend_of(const Patch& patch) {
     for (const std::string& comment : patch.comments) {
         if (!comment.starts_with(mark)) continue;
-        const std::string_view text = std::string_view(comment).substr(mark.size());
+        std::string_view text = std::string_view(comment).substr(mark.size());
         const std::size_t space = text.rfind(' ');
         if (space == std::string_view::npos || space == 0 || text.size() - space - 1 != patch.points.size()) return std::nullopt;
-        PatchBlend out{std::string(text.substr(0, space)), {}};
-        for (const char c : text.substr(space + 1)) {
-            if (c != '0' && c != '1') return std::nullopt;
-            out.on.push_back(c == '1');
+        PatchBlend out;
+        const std::string_view digits = text.substr(space + 1);
+        for (std::string_view names = text.substr(0, space); !names.empty();) {
+            const std::size_t end = std::min(names.find(' '), names.size());
+            if (end > 0) out.textures.emplace_back(names.substr(0, end));
+            names.remove_prefix(std::min(end + 1, names.size()));
+        }
+        if (out.textures.empty() || out.textures.size() > max_blend) return std::nullopt;
+        for (const char c : digits) {
+            if (c < '0' || static_cast<std::size_t>(c - '0') > out.textures.size()) return std::nullopt;
+            out.on.push_back(static_cast<std::uint8_t>(c - '0'));
         }
         return out;
     }
@@ -224,28 +231,48 @@ std::optional<PatchBlend> blend_of(const Patch& patch) {
 
 void set_blend(Patch& patch, const std::optional<PatchBlend>& blend) {
     std::erase_if(patch.comments, [](const std::string& c) { return c.starts_with(mark); });
-    if (!blend || std::find(blend->on.begin(), blend->on.end(), 1) == blend->on.end()) return;
-    std::string text = std::string(mark) + blend->texture + " ";
-    for (const std::uint8_t on : blend->on) text += on ? '1' : '0';
+    if (!blend) return;
+    // Only the textures that are seen somewhere.
+    std::vector<std::uint8_t> number(blend->textures.size() + 1);
+    std::string text(mark);
+    std::uint8_t count = 0;
+    for (std::size_t i = 1; i < number.size(); ++i) {
+        if (std::find(blend->on.begin(), blend->on.end(), i) == blend->on.end()) continue;
+        number[i] = ++count;
+        text += blend->textures[i - 1] + " ";
+    }
+    if (count == 0) return;
+    for (const std::uint8_t on : blend->on) text += static_cast<char>('0' + (on < number.size() ? number[on] : 0));
     patch.comments.push_back(std::move(text));
 }
 
-bool paint_blend(Patch& patch, Vec3 center, double radius, const std::string& texture, bool on) {
+bool paint_blend(Patch& patch, const std::function<bool(Vec3)>& inside, const std::string& texture) {
+    std::vector<std::size_t> points;
+    for (std::size_t i = 0; i < patch.points.size(); ++i) {
+        if (inside(patch.points[i].position)) points.push_back(i);
+    }
+    if (points.empty()) return true;
     std::optional<PatchBlend> blend = blend_of(patch);
     if (!blend) {
-        if (!on) return true;
-        blend = PatchBlend{texture, std::vector<std::uint8_t>(patch.points.size())};
+        if (texture.empty()) return true;
+        blend = PatchBlend{{}, std::vector<std::uint8_t>(patch.points.size())};
     }
-    bool touched = false;
-    for (std::size_t i = 0; i < patch.points.size(); ++i) {
-        const Vec3& p = patch.points[i].position;
-        if (std::hypot(p.x - center.x, p.y - center.y) >= radius) continue;
-        if (on && !iequals(blend->texture, texture)) return false;
-        blend->on[i] = on;
-        touched = true;
+    std::size_t number = 0;
+    if (!texture.empty()) {
+        number = static_cast<std::size_t>(std::find_if(blend->textures.begin(), blend->textures.end(), [&](const std::string& t) { return iequals(t, texture); }) - blend->textures.begin());
+        if (number == blend->textures.size()) {
+            if (number == max_blend) return false;
+            blend->textures.push_back(texture);
+        }
+        ++number;
     }
-    if (touched) set_blend(patch, blend);
+    for (const std::size_t i : points) blend->on[i] = static_cast<std::uint8_t>(number);
+    set_blend(patch, blend);
     return true;
+}
+
+bool paint_blend(Patch& patch, Vec3 center, double radius, const std::string& texture) {
+    return paint_blend(patch, [&](Vec3 p) { return std::hypot(p.x - center.x, p.y - center.y) < radius; }, texture);
 }
 
 } // namespace spline

@@ -153,4 +153,8 @@ TEST_CASE("MD3 and MDC models are read", "[assets][model]") {
     std::string bad = make_model();
     bad[108 + 108 + 68] = 99; // a corner that does not exist
     CHECK_FALSE(parse_model(bad));
+    Model worn = *parse_model(make_model(false, ""));
+    CHECK(worn.surfaces[0].name == "plate");
+    wear_skin(worn, "tag_x,\r\nother,models/a\r\nPlate, models/test/worn\r\n,,,\n,");
+    CHECK(worn.surfaces[0].shader == "models/test/worn");
 }

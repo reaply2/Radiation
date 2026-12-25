@@ -249,7 +249,8 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
     };
     const bool skies = !sky_lights(r.map).empty();
     const bool models = has_solids(r.map);
-    const bool any = skies || models || std::any_of(r.map.entities.begin(), r.map.entities.end(), [&](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), needs); });
+    const bool still = std::any_of(r.map.entities.begin(), r.map.entities.end(), [](const Entity& e) { return iequals(e.classname(), "misc_model"); });
+    const bool any = skies || models || still || std::any_of(r.map.entities.begin(), r.map.entities.end(), [&](const Entity& e) { return is_terrain(e) || std::any_of(e.primitives.begin(), e.primitives.end(), needs); });
     std::optional<ShaderIndex> own;
     if (any && (!vfs || !shaders)) {
         if (auto mounted = Vfs::mount(r.profile)) {
@@ -262,6 +263,7 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
     if (models && vfs && shaders) add_solids(r.map, *vfs, *shaders, &model_notes);
     BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
     files.notes.insert(files.notes.end(), model_notes.begin(), model_notes.end());
+    if (still && vfs && shaders) files.shader += prepare_models(r.map, *vfs, *shaders);
     if (skies) files.shader += prepare_skies(r.map, shaders, files.notes);
     const fs::path game = r.work_folder / "etmain", script = game / "scripts" / ("spline_" + r.name + ".shader");
     // The compiler reads only the shader files that some shaderlist.txt names, or

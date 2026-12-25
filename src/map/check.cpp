@@ -1,5 +1,6 @@
-#include "map/solid.h"
 #include "map/check.h"
+#include "map/site.h"
+#include "map/solid.h"
 
 #include "core/platform.h"
 #include "map/brush_geometry.h"
@@ -47,6 +48,7 @@ const char* to_string(Fix fix) {
     case Fix::make_solid: return "Make it solid";
     case Fix::make_visible: return "Give it a texture";
     case Fix::free_ground: return "Take the ground out";
+    case Fix::fit_area: return "Fit the area";
     }
     return "";
 }
@@ -107,6 +109,25 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             const std::string* called = entity.find("targetname");
             add(Severity::warning, entity.id, "The ground of the map is part of " + (called ? *called : "a " + name) + ", so nothing of its own can be seen there, and the ground goes away together with it.", Fix::free_ground);
         }
+        // Engineers only build inside of the area, see TryConstructing in g_weapon.c.
+        if (const std::string* around = entity.find("target"); around && iequals(name, "misc_constructiblemarker") && !entity.primitives.empty()) {
+            const auto box_of = [](const PrimitivePtr& p) {
+                Aabb box;
+                if (p && p->brush()) for (const Vec3 c : corners_of(build_shape(*p->brush()))) box.add(c);
+                return box;
+            };
+            const Aabb crates = box_of(entity.primitives[0]);
+            for (const Entity& x : map.entities) {
+                const std::string* called = x.find("targetname");
+                if (crates.empty() || !called || !iequals(*called, *around) || !iequals(x.classname(), "trigger_objective_info") || x.primitives.empty()) continue;
+                const Vec3 c = crates.center();
+                if (std::none_of(x.primitives.begin(), x.primitives.end(), [&](const PrimitivePtr& p) {
+                        const Aabb b = box_of(p);
+                        return !b.empty() && c.x > b.min.x && c.x < b.max.x && c.y > b.min.y && c.y < b.max.y && c.z > b.min.z && c.z < b.max.z;
+                    })) add(Severity::warning, entity.id, "These crates stand outside of the area " + *called + ", so engineers cannot build there.", Fix::fit_area);
+                break;
+            }
+        }
         if (const std::string* target = entity.find("target"); target && !target->empty() && !names.contains(ascii_lower(*target))) {
             add(Severity::warning, entity.id, "The target \"" + *target + "\" does not exist.", Fix::remove_target);
         }
@@ -165,11 +186,15 @@ bool has_view(const MapContent& map) {
     return (teams & 3) == 3;
 }
 
-Status apply_fix(MapEdit& edit, ObjectId object, Fix fix, std::string_view texture) {
+Status apply_fix(MapEdit& edit, ObjectId object, Fix fix, std::string_view texture, const Extent& extent) {
     switch (fix) {
     case Fix::none: return {};
     case Fix::make_visible: return make_visible(edit, object, texture);
     case Fix::free_ground: return free_ground(edit, object, texture);
+    case Fix::fit_area: {
+        const auto site = building_site(edit.document(), object);
+        return site ? fit_area(edit, *site, extent) : Status(Error{ErrorCode::not_found, "these crates build nothing.", "", "Delete them, or press Buildable on the left to make new ones."});
+    }
     case Fix::make_solid: return edit.set_key(object, model_solid_key, "shape");
     case Fix::remove_object: return edit.remove(std::span(&object, 1));
     case Fix::add_spawn_area: {

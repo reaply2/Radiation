@@ -47,6 +47,14 @@ Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> id
 Result<ObjectId> make_entity(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, std::string_view classname);
 // Puts the texture on all sides that are not drawn. Tool brushes stay as they are.
 Status make_visible(MapEdit& edit, ObjectId object, std::string_view texture);
+struct Repeat {
+    int count = 5;        // with the first one
+    bool circle = false;
+    Vec3 offset{128, 0, 0};
+    double radius = 256, degrees = 360;
+    bool turn = true;
+};
+Status repeat_objects(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, const Repeat& repeat, bool lock);
 Status set_detail(MapEdit& edit, std::span<const ObjectId> ids, bool detail);
 
 // Gives the second entity a name when it has none, and points the first one at it.

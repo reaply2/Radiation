@@ -382,9 +382,13 @@ void MapRenderer::update(const Scene& scene, const Scene::Changes& changes, cons
     std::vector<MaterialId> known(shaders.size(), UINT32_MAX);
     const auto add_parts = [&](Geometry& g, std::span<const MeshPart> parts, const Primitive& primitive) {
         g.parts.reserve(parts.size());
+        std::optional<PatchBlend> blend;
+        std::size_t layer = 0; // the painted ones come in the order of their textures
         for (const MeshPart& p : parts) {
             if (p.shader == blend_shader) {
-                if (const auto blend = primitive.patch() ? blend_of(*primitive.patch()) : std::nullopt) g.parts.push_back({materials.find("textures/" + blend->texture), g.index + p.first, p.count});
+                if (!blend && primitive.patch()) blend = blend_of(*primitive.patch());
+                if (blend && layer < blend->textures.size() && p.count > 0) g.parts.push_back({materials.find("textures/" + blend->textures[layer]), g.index + p.first, p.count});
+                ++layer;
                 continue;
             }
             // The map leaves out "textures/", which q3map2 puts in front.

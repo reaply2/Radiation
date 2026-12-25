@@ -10,6 +10,8 @@
 
 namespace spline {
 
+class Vfs;
+
 struct Model {
     struct Vertex {
         std::array<float, 3> position;
@@ -20,11 +22,17 @@ struct Model {
         std::string shader; // as in the game, such as "models/mapobjects/tank/hull"
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices; // three per triangle, counter-clockwise from outside
+        std::string name; // skins use it
     };
     std::vector<Surface> surfaces;
     Aabb bounds;
 };
 
 Result<Model> parse_model(std::string_view data);
+
+// A model without pictures of its own gets them from a .skin file next to it,
+// as the crates of engineers do. The game does so with the key "skin".
+void wear_skin(Model& model, std::string_view skin);
+void dress_model(const Vfs& vfs, std::string_view name, Model& model);
 
 } // namespace spline

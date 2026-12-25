@@ -2,6 +2,7 @@
 // The tools on the left: what the mouse does in the map, the row of options
 // above it, and the arrows, dots and sizes that are drawn over it.
 #include "map/links.h"
+#include "map/site.h"
 #include "render/camera.h"
 #include "ui/actions.h"
 #include "ui/bot_tools.h"
@@ -12,7 +13,7 @@
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path, bots, terrain };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, curve, entity, path, bots, terrain, site };
 
 struct ToolInfo {
     Tool tool;
@@ -52,7 +53,7 @@ public:
     // Escape: first the running drag, then the tool, then the selection.
     void cancel();
     void stop_drag(); // takes it back
-    bool waiting() const { return line_ready_ || tool_ == Tool::path; } // for Enter
+    bool waiting() const { return line_ready_ || tool_ == Tool::path || (tool_ == Tool::terrain && terrain.waiting()); } // for Enter
     bool confirm(); // Enter. False when there was nothing to confirm
 
     const std::string& entity() const { return entity_; }
@@ -174,6 +175,21 @@ private:
     double turn_step_ = 15;
     std::string entity_ = "light", entity_key_, entity_value_;
     ObjectId last_path_ = 0;    // the point that the next one follows
+
+public:
+    // Something that engineers build. First a click on it, then one for the crates.
+    enum class Site { thing, crates, move_crates, other_thing };
+    void change_site(const BuildingSite& site, Site step);
+    TemplateOptions site;
+    Site site_step() const { return site_step_; }
+
+private:
+    void click_site(const PaneInput& pane);
+    void draw_site(const PaneInput& pane, ImDrawList* list) const;
+    std::vector<ObjectId> buildable_under(const PaneInput& pane) const;
+    Site site_step_ = Site::thing;
+    std::vector<ObjectId> site_things_;
+    BuildingSite site_changed_;
     bool curved_ = true, play_path_ = false;
     double level_ = 0;          // the height that was built on last
 

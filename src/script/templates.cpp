@@ -1,5 +1,6 @@
 #include "script/templates.h"
 
+#include "map/site.h"
 #include "core/platform.h"
 
 #include <algorithm>
@@ -185,10 +186,10 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
     // The selected brushes, or a new shape. Tells where they are.
     Aabb body;
     const auto main_part = [&](const char* classname, const Aabb& box, const Keys& keys) -> Status {
-        if (!options.brushes.empty() && !primitives_of(document.content(), document, options.brushes).empty()) {
-            body = bounds_of(document, options.brushes);
-            const auto id = make_entity(document, edit, options.brushes, classname);
-            return id ? set(*id, keys) : Status(id.error());
+        if (!options.brushes.empty()) {
+            const auto id = one_entity(document, edit, options.brushes, classname, base, body, options.extent);
+            if (!id) return id.error();
+            if (*id != 0) return set(*id, keys);
         }
         body = box;
         return solid(classname, box, options.texture, keys);
@@ -201,8 +202,8 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
     const auto materials = [&](Vec3 place, const char* whose) -> Status {
         const std::string id = base + "_materials";
         if (!catalogue.find("misc_constructiblemarker") || !catalogue.find("misc_gamemodel")) return {};
-        if (auto s = point("misc_gamemodel", place + Vec3{0, 0, 4}, {{"targetname", id}, {"model", "models/mapobjects/cmarker/cmarker_crates.md3"}, {"skin", std::string("models/mapobjects/cmarker/") + whose + "_crates.skin"}}); !s) return s;
-        if (auto s = solid("misc_constructiblemarker", {{place.x - 32, place.y - 32, place.z}, {place.x + 32, place.y + 32, place.z + 48}}, "common/clip", {{"targetname", id}, {"scriptname", id}, {"target", base + "_area"}, {"description", name}}); !s) return s;
+        if (auto s = point("misc_gamemodel", place + Vec3{0, 0, 4}, {{"_group", id}, {"targetname", id}, {"model", "models/mapobjects/cmarker/cmarker_crates.md3"}, {"skin", std::string("models/mapobjects/cmarker/") + whose + "_crates.skin"}}); !s) return s;
+        if (auto s = solid("misc_constructiblemarker", {{place.x - 32, place.y - 32, place.z}, {place.x + 32, place.y + 32, place.z + 48}}, "common/clip", {{"_group", id}, {"targetname", id}, {"scriptname", id}, {"target", base + "_area"}, {"description", name}}); !s) return s;
         const ObjectId marker = out.objects.back();
         ShapeSpec spec;
         spec.box = {{place.x - 4, place.y - 4, place.z}, {place.x + 4, place.y + 4, place.z + 8}};
@@ -336,33 +337,30 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         out.next += "Move the second area, " + base + "_goal, to where they must be taken.";
     } else if (options.id == "bridge") {
         // AXIS_CONSTRUCTIBLE 4, ALLIED_CONSTRUCTIBLE 8, see SP_func_constructible in g_mover.c.
-        if (auto s = main_part("func_constructible", box_of(at(-128, -48, 0), at(128, 48, 8)), {{"targetname", base}, {"scriptname", base}, {"spawnflags", attackers ? "8" : "4"}, {"constructible_class", "2"}, {"track", base}}); !s) return s.error();
+        // INVULNERABLE is 2.
+        Keys keys{{"targetname", base}, {"scriptname", base}, {"spawnflags", std::to_string((attackers ? 8 : 4) + (options.can_be_destroyed ? 0 : 2))}, {"constructible_class", "2"}, {"track", base}};
+        if (options.seconds > 0) keys.push_back({"constructible_duration", std::to_string(static_cast<int>(std::clamp(options.seconds, 0.5, 60.0) * 1000))});
+        if (auto s = main_part("func_constructible", box_of(at(-128, -48, 0), at(128, 48, 8)), keys); !s) return s.error();
+        const ObjectId built = out.objects.back();
         if (auto s = solid("trigger_objective_info", around(body, 64), "common/trigger", {{"target", base}, {"targetname", base + "_area"}, {"scriptname", base + "_area"}, {"track", "the " + name}, {"shortname", name}, {"spawnflags", attack_flag}, {"score", "10"}}); !s) return s.error();
         // Beside the end where one arrives.
         const Vec3 middle = body.center(), size = body.size();
         Vec3 spot = middle - forward * (std::abs(dot(size, forward)) / 2 + 24) + side * (std::abs(dot(size, side)) / 2 + 24);
         spot.z = body.min.z;
+        if (options.crates) spot = *options.crates;
         if (auto s = materials(spot, attackers ? "allied" : "axis"); !s) return s.error();
-        if (auto s = numbered(false); !s) return s.error();
-        script(R"(@x@
-{
-	built final
-	{
-		setstate @x@_materials invisible
-		wm_announce "@Attackers@ built the @name@!"
-		wm_objective_status @n@ @attack@ 1
-		wm_objective_status @n@ @defend@ 2
-	}
-
-	destroyed final
-	{
-		setstate @x@_materials default
-		wm_announce "@Defenders@ destroyed the @name@!"
-		wm_objective_status @n@ @attack@ 0
-		wm_objective_status @n@ @defend@ 0
-	}
-}
-)");
+        if (options.crates) {
+            if (const auto site = building_site(document, built)) {
+                if (auto s = fit_area(edit, *site, options.extent); !s) return s.error();
+            }
+        }
+        if (options.listed) {
+            if (auto s = numbered(false); !s) return s.error();
+        }
+        const auto status = [&](const char* attack, const char* defend) { return options.listed ? std::string("\t\twm_objective_status @n@ @attack@ ") + attack + "\n\t\twm_objective_status @n@ @defend@ " + defend + "\n" : std::string(); };
+        std::string text = "@x@\n{\n\tbuilt final\n\t{\n\t\tsetstate @x@_materials invisible\n\t\twm_announce \"@Attackers@ built the @name@!\"\n" + status("1", "2") + "\t}\n";
+        if (options.can_be_destroyed) text += "\n\tdestroyed final\n\t{\n\t\tsetstate @x@_materials default\n\t\twm_announce \"@Defenders@ destroyed the @name@!\"\n" + status("0", "0") + "\t}\n";
+        script(text + "}\n");
         out.next += "In the game only the crates are there at first, until somebody builds it. The area around it is where engineers can work.";
     } else if (options.id == "command_post") {
         // Two constructions with one name, one for each team, see

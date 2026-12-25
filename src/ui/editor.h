@@ -156,7 +156,8 @@ public:
     std::function<void(ObjectId)> on_show; // look at this object
 
     // A ready-made objective: things in the map and nodes in the script.
-    bool add_objective(const TemplateOptions& options);
+    Extent extent() const; // how large loaded models are
+    bool add_objective(TemplateOptions options);
 
     // ---- Changes to the selection, each one undo step
     void delete_selection();
@@ -166,6 +167,7 @@ public:
     void nudge(Vec3 offset);
     void turn(Vec3 axis, double degrees);
     void flip(int axis);
+    void drop_to_ground(); // each thing on its own, groups as one
     void hollow();
     void carve();
     void join();

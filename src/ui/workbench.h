@@ -52,6 +52,7 @@ private:
     void draw_start(ImVec2 low, ImVec2 high); // what to do with an empty map
     void draw_context_menu();
     void draw_objective();
+    void draw_repeat();
     void draw_recovery();
     void draw_prefab_question();
     void picture_of_prefab(const std::string& name);
@@ -91,6 +92,11 @@ private:
     int objective_shapes_ = 0;  // 1 to use what is selected
     TemplateOptions objective_; // what the window for a new one shows
     bool ask_objective_ = false, ask_prefab_ = false;
+    Repeat repeat_;
+    std::vector<ObjectId> repeat_from_; // empty until the window is open
+    bool show_repeat_ = false, repeat_changed_ = false;
+    float tools_rest_ = 0; // height of the tools without the rows of buttons
+    int tools_rows_ = 0;
     std::string prefab_text_, prefab_picture_;
     std::size_t leak_place_ = 0;
     std::filesystem::path compiled_for_; // the map whose compiled file is shown

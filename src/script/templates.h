@@ -1,8 +1,9 @@
 #pragma once
 // Ready-made objectives: the things in the map and the script that goes with them.
-#include "map/building.h"
+#include "map/site.h"
 #include "script/graph.h"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -25,6 +26,12 @@ struct TemplateOptions {
     Heading heading = Heading::east; // away from the viewer
     std::vector<ObjectId> brushes; // to use instead of a new shape
     std::string texture = "common/caulk"; // for new shapes
+    // Of things that engineers build
+    std::optional<Vec3> crates;  // where the crates stand, or beside it
+    bool listed = true;          // on the list of objectives
+    bool can_be_destroyed = true;
+    double seconds = 0;          // how long building takes, 0 for the usual time
+    Extent extent;               // how large models are, when somebody knows
 };
 
 struct TemplateResult {

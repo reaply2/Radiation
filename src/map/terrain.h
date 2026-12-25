@@ -1,11 +1,13 @@
 #pragma once
-// Ground made of patches: laying it out, sculpting it, and blending a second
-// texture over it. The painted places are kept in a comment inside the patch,
-//   // blend temperate_sd/rock 000110...
+// Ground made of patches: laying it out, sculpting it, and blending other
+// textures over it. The painted places are kept in a comment inside the patch,
+//   // blend temperate_sd/rock temperate_sd/mud 000110220...
 // with one digit per control point, because a .map file has no room for them.
+// 0 is the texture of the patch itself, 1 the first name, and so on.
 // Every other program ignores it and shows the first texture.
 #include "map/building.h"
 
+#include <functional>
 #include <map>
 #include <optional>
 
@@ -43,12 +45,15 @@ struct SculptBrush {
 void sculpt(std::map<ObjectId, Patch>& patches, const SculptBrush& brush);
 
 struct PatchBlend {
-    std::string texture;           // without "textures/"
-    std::vector<std::uint8_t> on;  // one per point, 0 or 1
+    std::vector<std::string> textures; // without "textures/", at most max_blend
+    std::vector<std::uint8_t> on;      // one per point: 0, or the number of a texture from 1
 };
+constexpr std::size_t max_blend = 6;
 std::optional<PatchBlend> blend_of(const Patch& patch); // nothing when there is none, or when it does not fit
 void set_blend(Patch& patch, const std::optional<PatchBlend>& blend);
-// Paints a circle seen from above. False when the patch blends with another texture already.
-bool paint_blend(Patch& patch, Vec3 center, double radius, const std::string& texture, bool on);
+// Paints the points inside. An empty texture brings the first one back. False
+// when the patch has as many textures as it can have.
+bool paint_blend(Patch& patch, const std::function<bool(Vec3)>& inside, const std::string& texture);
+bool paint_blend(Patch& patch, Vec3 center, double radius, const std::string& texture); // a circle seen from above
 
 } // namespace spline

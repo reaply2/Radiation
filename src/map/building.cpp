@@ -428,6 +428,29 @@ Status make_visible(MapEdit& edit, ObjectId object, std::string_view texture) {
     });
 }
 
+Status repeat_objects(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, const Repeat& r, bool lock) {
+    if (r.count < 2 || r.count > 256) return Error{ErrorCode::invalid_argument, "this works with 2 to 256 copies.", "", ""};
+    const MapContent one = copy_objects(document.content(), ids);
+    Aabb box = bounds_of(document, ids);
+    for (const ObjectId id : ids) {
+        const auto at = document.locate(id);
+        if (at.found() && !at.is_primitive() && document.content().entities[at.entity].primitives.empty()) box.add(entity_transform(document.content().entities[at.entity]).origin);
+    }
+    if (box.empty()) return nothing("there is nothing to repeat.", "Select something first.");
+    const Vec3 first = box.center(), middle = first - Vec3{r.radius, 0, 0};
+    // In a whole circle the last one would stand on the first.
+    const double step = r.degrees / (r.degrees >= 359.9 ? r.count : r.count - 1);
+    for (int i = 1; i < r.count; ++i) {
+        const Transform turn = Transform::rotate({0, 0, 1}, step * i, middle);
+        const auto made = edit.insert(one, r.circle ? r.turn ? Vec3{} : turn.apply(first) - first : r.offset * i);
+        if (!made) return made.error();
+        if (r.circle && r.turn) {
+            if (auto s = edit.transform(*made, turn, lock); !s) return s;
+        }
+    }
+    return {};
+}
+
 Status set_detail(MapEdit& edit, std::span<const ObjectId> ids, bool detail) {
     return edit.change(ids, [detail](Primitive& p) -> Status {
         if (auto* brush = std::get_if<Brush>(&p.data)) {

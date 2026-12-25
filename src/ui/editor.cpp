@@ -223,6 +223,7 @@ void Editor::load_model(const std::string& name) {
             system.post_to_main([this, error] { report(Severity::warning, error.text()); });
             return;
         }
+        dress_model(*files->vfs, file, *model);
         system.post_to_main([this, name, shared = std::make_shared<const Model>(std::move(*model))] { scene_changed(scene_.set_model(name, shared)); });
     });
 }

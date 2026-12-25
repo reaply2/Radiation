@@ -857,6 +857,227 @@ TEST_CASE("A tour of the ground, the compiled light and the guide", "[.][tour7]"
     keep("guide");
 }
 
+TEST_CASE("Things fall to the ground, and are repeated, with one step of undo", "[window][building]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    const auto block = [&](Aabb box) {
+        ObjectId id = 0;
+        REQUIRE(editor.edit("Block", [&](MapEdit& e) -> Status {
+            ShapeSpec spec;
+            spec.box = box;
+            const auto made = add_shape(editor.document(), e, spec, {"test/a", "test/a", "test/a"});
+            if (!made) return made.error();
+            id = (*made)[0];
+            return {};
+        }));
+        return id;
+    };
+    block({{-512, -512, -16}, {512, 512, 0}});
+    block({{0, 0, 0}, {64, 64, 40}});
+    const ObjectId high = block({{16, 16, 200}, {48, 48, 232}}), other = block({{200, 200, 100}, {232, 232, 132}});
+    w.app->settle(2);
+    editor.select({high, other});
+    const auto low = [&](ObjectId id) {
+        const std::vector one{id};
+        return bounds_of(editor.document(), one).min.z;
+    };
+    const std::size_t before = editor.document().history().position();
+    w.run("edit.drop");
+    CHECK(low(high) == 40);
+    CHECK(low(other) == 0);
+    CHECK(editor.document().history().position() == before + 1);
+    w.run("edit.drop"); // nothing left to do
+    CHECK(editor.document().history().position() == before + 1);
+    w.run("edit.undo");
+    CHECK(low(high) == 200);
+    const auto parts = [&] { return editor.document().content().entities[0].primitives.size(); };
+    const std::size_t had = parts();
+    editor.select({high});
+    w.run("edit.repeat");
+    w.app->settle(1);
+    CHECK(editor.live_active());
+    CHECK(parts() == had + 4);
+    editor.select({});
+    editor.cancel_live();
+    w.app->settle(1);
+    CHECK(parts() == had);
+}
+
+TEST_CASE("A tour of roads, tunnels, holes and things to build", "[.][tourland]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.brightness = 1.4;
+    editor.settings.profiles[0].home_path = path_from_utf8(folder) / "home";
+    const auto keep = [&](const char* name) {
+        w.app->settle(30);
+        w.keep((std::string(folder) + "/" + name + ".png").c_str());
+    };
+    const auto position = [&] { return editor.document().history().position(); };
+    // Something of each kind that this game has.
+    const auto find = [&](AssetKind kind, std::initializer_list<const char*> words) {
+        for (const AssetItem& item : *editor.asset_list) {
+            if (item.kind == kind && std::all_of(words.begin(), words.end(), [&](const char* x) { return item.name.find(x) != std::string::npos; })) return item.name;
+        }
+        return std::string();
+    };
+    w.look({1536, -1300, 1900}, 90, -40);
+    w.run("tool.terrain");
+    TerrainTool& tool = w.app->workbench().views().tools().terrain;
+    editor.settings.texture = "temperate_sd/grass_dense1";
+    REQUIRE(editor.edit("Ground", [&](MapEdit& e) -> Status {
+        TerrainSpec spec;
+        spec.x1 = spec.y1 = 3072, spec.texture = editor.settings.texture, spec.sky = "skies/sd_goldrush", spec.sky_height = 1600;
+        const auto made = add_terrain(editor.document(), e, spec);
+        return made ? Status() : Status(made.error());
+    }));
+    w.app->settle(5);
+    tool.mode = GroundMode::shape, tool.shape = GroundShape::hill;
+    tool.settings().width = 1900, tool.settings().height = 420;
+    std::size_t before = position();
+    w.click(w.at({1536, 1700, 0}));
+    CHECK(position() == before + 1);
+    CHECK(tool.placed());
+    tool.settings().height = 460, tool.change_placed(); // as the slider does
+    CHECK(position() == before + 1);
+    tool.cancel();
+    const auto ground = [&](double x, double y) { return Vec3{x, y, GroundHeight(editor.document().content()).at(x, y).value_or(0)}; };
+    // A tunnel through the hill, seen from above so that both ends can be clicked.
+    w.look({1536, 1536, 2900}, 90, -89);
+    
+    tool.shape = GroundShape::tunnel;
+    tool.settings().paint = "temperate_sd/rock_ugly_brown";
+    tool.settings().wall = "egypt_walls_sd/bigblock02", tool.settings().floor = "temperate_sd/dirt3";
+    before = position();
+    w.click(w.at(ground(400, 1700)));
+    CHECK(tool.waiting());
+    w.click(w.at(ground(2700, 1800)));
+    keep("way");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    CHECK(tool.placed());
+    CHECK(position() == before + 1);
+    keep("tunnel_above");
+    w.start_drag(w.at(ground(2700, 1800)), w.at(ground(2700, 1600))); // its end moves, and the tunnel follows
+    w.mouse(w.at(ground(2700, 1600)), SDL_BUTTON_LEFT, false);
+    CHECK(position() == before + 1);
+    CHECK(tool.placed());
+    tool.cancel();
+    // A road across, and a round hole.
+    tool.shape = GroundShape::road;
+    tool.settings().paint = "temperate_sd/dirt3";
+    for (const auto& [x, y] : {std::pair(300, 300), std::pair(1500, 500), std::pair(2700, 300)}) w.click(w.at(ground(x, y)));
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    CHECK(tool.placed());
+    tool.cancel();
+    tool.shape = GroundShape::hole;
+    tool.settings().wall = tool.settings().floor = "egypt_walls_sd/bigblock02";
+    w.click(w.at(ground(900, 800)));
+    CHECK(tool.placed());
+    tool.cancel();
+    REQUIRE(editor.edit("Steep", [&](MapEdit& e) -> Status {
+        const auto n = paint_steep(editor.document(), e, 32, "temperate_sd/rock_ugly_brown");
+        return n ? Status() : Status(n.error());
+    }));
+    // Trees
+    std::string tree = find(AssetKind::model, {"mapobjects", "rock", ".md3"});
+    if (tree.empty()) tree = find(AssetKind::model, {"tree"});
+    std::printf("tree: %s\n", tree.c_str());
+    REQUIRE_FALSE(tree.empty());
+    tool.mode = GroundMode::scatter, tool.model = tree, tool.radius = 500, tool.gap = 220;
+    const ImVec2 there = w.at(ground(2300, 2600));
+    w.mouse(there);
+    w.mouse(there, SDL_BUTTON_LEFT, true);
+    w.mouse(there, SDL_BUTTON_LEFT, false);
+    CHECK(std::count_if(editor.document().content().entities.begin(), editor.document().content().entities.end(), [](const Entity& e) { return e.classname() == "misc_model"; }) > 3);
+    keep("above");
+    // A plank over the hole that engineers build.
+    editor.settings.texture = "egypt_walls_sd/roughbrick01";
+    ObjectId plank = 0;
+    REQUIRE(editor.edit("Plank", [&](MapEdit& e) -> Status {
+        ShapeSpec spec;
+        spec.box = {{740, 760, 8}, {1060, 840, 20}};
+        const auto made = add_shape(editor.document(), e, spec, {editor.settings.texture, editor.settings.texture, editor.settings.texture});
+        if (!made) return made.error();
+        plank = (*made)[0];
+        return {};
+    }));
+    editor.select({});
+    w.run("tool.site");
+    Tools& tools = w.app->workbench().views().tools();
+    CHECK(tools.site_step() == Tools::Site::thing);
+    w.click(w.at({900, 800, 20}));
+    CHECK(tools.site_step() == Tools::Site::crates);
+    before = position();
+    w.look({900, 200, 500}, 90, -40);
+    w.mouse(w.at({700, 620, 0}));
+    keep("site");
+    w.click(w.at({700, 620, 0}));
+    CHECK(position() == before + 1);
+    const auto site = building_site(editor.document(), plank);
+    REQUIRE(site);
+    CHECK(site->crates.size() == 2);
+    editor.select({site->built});
+    ImGui::SetWindowFocus("Inspector");
+    keep("site_done");
+    w.look({100, 1500, 260}, 20, -12);
+    keep("mouth");
+    w.look({700, 1720, 80}, 2, 0);
+    keep("inside");
+    w.run("tool.terrain");
+    tool.mode = GroundMode::shape, tool.shape = GroundShape::tunnel;
+    keep("window");
+    w.run("tool.select");
+    editor.select({plank = site->built});
+    w.look({900, 100, 500}, 90, -35);
+    w.run("edit.repeat");
+    keep("repeat");
+    w.run("edit.deselect");
+    editor.cancel_live();
+    w.look({1536, -200, 200}, 90, -89);
+    REQUIRE(editor.edit("Spawns", [&](MapEdit& e) -> Status {
+        for (const auto& [name, x] : {std::pair("team_CTF_bluespawn", 1500.0), std::pair("team_CTF_redspawn", 2000.0)}) {
+            const auto id = add_point_entity(e, *editor.catalogue, name, {x, 900, ground(x, 900).z + 60});
+            if (!id) return id.error();
+            if (x < 1600) {
+                if (auto s = apply_fix(e, *id, Fix::add_spawn_area); !s) return s;
+                if (auto s = apply_fix(e, *id, Fix::add_view); !s) return s;
+            }
+        }
+        return {};
+    }));
+    // A model that engineers build, which stands there from the start for the picture.
+    ObjectId car = 0;
+    REQUIRE(editor.edit("Car", [&](MapEdit& e) -> Status {
+        car = *e.add_entity("misc_model");
+        if (auto s = e.set_key(car, "origin", "1500 1050 40"); !s) return s;
+        return e.set_key(car, "model", "models/mapobjects/tanks_sd/churchhill.md3");
+    }));
+    REQUIRE(editor.edit("Lamp", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("light");
+        if (auto s = e.set_key(*id, "origin", "1450 800 260"); !s) return s;
+        return e.set_key(*id, "light", "900");
+    }));
+    w.app->settle(30);
+    TemplateOptions build;
+    build.id = "bridge", build.name = "Car", build.brushes = {car}, build.crates = Vec3{1300, 950, 8}, build.listed = false;
+    REQUIRE(editor.add_objective(build));
+    const auto made = building_site(editor.document(), car);
+    REQUIRE(made);
+    const std::vector around{made->area};
+    CHECK(bounds_of(editor.document(), around).max.x > 1644);
+    REQUIRE(editor.edit("Built", [&](MapEdit& e) { return e.set_key(made->built, "spawnflags", "9"); }));
+    editor.save(path_from_utf8(folder) / "landscape.map", true);
+    w.app->settle(20);
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && w.app->workbench().play().busy(); ++i) w.app->settle(20);
+    for (const std::string& line : w.app->workbench().play().log()) std::printf("%s\n", line.c_str());
+    INFO(w.app->workbench().play().verdict());
+    CHECK(w.app->workbench().play().good());
+}
+
 TEST_CASE("A tour of spawn arrows and pictures from the pak files", "[.][tour8]") {
     const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
     if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");

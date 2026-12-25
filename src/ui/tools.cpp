@@ -1,9 +1,12 @@
 #include "ui/tools.h"
 
+#include "map/group.h"
 #include "map/solid.h"
 
 #include "core/platform.h"
 #include "ui/theme.h"
+
+#include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <charconv>
@@ -34,6 +37,7 @@ constexpr ToolInfo tools[] = {
     {Tool::entity, "tool.entity", "Place entity", "Click where it should stand.", "5 1 9 5 5 9 1 5 5 1,5 3 5 7,3 5 7 5", ImGuiKey_E},
     {Tool::path, "tool.path", "Path", "Click point after point for a train or a vehicle to follow.", "1 8 3 4 6 5 9 1,0 7 2 7 2 9 0 9 0 7,8 0 10 0 10 2 8 2 8 0", 0},
     {Tool::terrain, "tool.terrain", "Ground", "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.", "0 8 2 5 4 7 6 2 8 5 10 4,0 9 10 9", ImGuiKey_M},
+    {Tool::site, "tool.site", "Buildable", "Something that engineers build with their pliers. Click the thing, then click where the crates stand.", "1 9 9 9 9 6 1 6 1 9,3 6 3 3 7 3 7 6,5 3 5 1,3 1 7 1", ImGuiKey_K},
     {Tool::bots, "tool.bots", "Waypoints", "Where bots can walk. Generate them in the Bots window, and change them here.", "1 8 4 5 6 7 9 2,0 7 2 7 2 9 0 9 0 7,3 4 5 4 5 6 3 6 3 4,8 1 10 1 10 3 8 3 8 1", ImGuiKey_N},
 };
 
@@ -177,6 +181,13 @@ void Tools::choose(Tool tool) {
         editor_.bots.wanted = true;
         editor_.bots.check_soon();
     }
+    if (tool == Tool::site) {
+        // What is selected is meant, unless it is a part of something else.
+        site_things_ = editor_.selection();
+        std::erase_if(site_things_, [&](ObjectId id) { return !can_be_built(editor_.document(), id); });
+        site_step_ = site_things_.empty() ? Site::thing : Site::crates;
+        if (site.name.empty()) site.name = "Bridge", site.listed = false;
+    }
     if (tool == Tool::faces && !editor_.selection().empty()) editor_.select({}); // a frame around all of it would only be in the way
     if (tool == Tool::points && editor_.selection().empty()) editor_.report(Severity::info, "Click a brush or a curve to see its corners.");
 }
@@ -221,6 +232,7 @@ bool Tools::confirm() {
         choose(Tool::select);
         return true;
     }
+    if (tool_ == Tool::terrain && terrain.waiting()) return terrain.place();
     return false;
 }
 
@@ -1007,7 +1019,93 @@ void Tools::finish(const PaneInput& pane) {
     error_.clear();
 }
 
+// ---- Things that engineers build
+
+void Tools::change_site(const BuildingSite& changed, Site step) {
+    choose(Tool::site);
+    site_changed_ = changed;
+    site_step_ = step;
+}
+
+std::vector<ObjectId> Tools::buildable_under(const PaneInput& pane) const {
+    for (const Hit& hit : editor_.visible_hits(pane.view.ray(pane.x, pane.y))) {
+        const ObjectId id = editor_.whole(editor_.scene().objects()[hit.object].id);
+        if (can_be_built(editor_.document(), id)) return with_parts(editor_.document().content(), id);
+        // The first thing that is seen is meant, but not the areas around it.
+        if (const auto at = editor_.document().locate(id); at.found() && !editor_.document().content().entities[at.entity].classname().starts_with("trigger_")) return {};
+    }
+    return {};
+}
+
+void Tools::click_site(const PaneInput& pane) {
+    if (site_step_ == Site::thing || site_step_ == Site::other_thing) {
+        const auto things = buildable_under(pane);
+        if (things.empty()) return editor_.report(Severity::info, "Click a block, a shape or a model that engineers will build. The ground and other entities cannot be used.");
+        if (site_step_ == Site::thing) {
+            if (ImGui::GetIO().KeyCtrl) site_things_.insert(site_things_.end(), things.begin(), things.end());
+            else site_things_ = things;
+            editor_.select(site_things_);
+            site_step_ = ImGui::GetIO().KeyCtrl ? Site::thing : Site::crates;
+            return;
+        }
+        if (editor_.edit("Build something else", [&](MapEdit& e) { return build_instead(editor_.document(), e, site_changed_, things, editor_.extent()); })) {
+            editor_.report(Severity::info, "The crates build this now. What they built before is a part of the map again.");
+            choose(Tool::select);
+        }
+        return;
+    }
+    auto at = entity_place(pane, "misc_constructiblemarker");
+    if (!at) return;
+    at->z -= 8; // the middle of a small box on the floor
+    if (site_step_ == Site::move_crates) {
+        if (editor_.edit("Move the crates", [&](MapEdit& e) { return move_crates(editor_.document(), e, site_changed_, *at, editor_.extent()); })) choose(Tool::select);
+        return;
+    }
+    std::erase_if(site_things_, [&](ObjectId id) { return !editor_.document().locate(id).found(); });
+    if (site_things_.empty()) {
+        site_step_ = Site::thing;
+        return;
+    }
+    TemplateOptions options = site;
+    options.id = "bridge";
+    options.brushes = site_things_;
+    options.crates = *at;
+    options.place = *at;
+    options.texture = editor_.solid_texture();
+    if (editor_.add_objective(options)) {
+        editor_.report(Severity::info, "Engineers can build the " + site.name + " now. In the game only the crates are there at first. Select any part of it to change it in the Inspector.");
+        site.name.clear();
+        choose(Tool::select);
+    }
+}
+
+void Tools::draw_site(const PaneInput& pane, ImDrawList* list) const {
+    const ImU32 orange = ImGui::GetColorU32(colors::selected);
+    const auto box_of = [&](const std::vector<ObjectId>& ids) {
+        Aabb box;
+        for (const ObjectId id : ids) {
+            if (const Aabb b = bounds_of(editor_.document(), std::span(&id, 1)); !b.empty()) box.add(b);
+            for (const auto slot : {editor_.scene().find(id)}) if (slot) box.add(editor_.scene().objects()[*slot].bounds);
+        }
+        return box;
+    };
+    if (site_step_ == Site::thing || site_step_ == Site::other_thing) {
+        if (!pane.hovered) return;
+        if (const auto things = buildable_under(pane); !things.empty()) draw_box(pane, list, box_of(things), orange, 2);
+        return;
+    }
+    const Aabb thing = box_of(site_step_ == Site::move_crates ? std::vector{site_changed_.built} : site_things_);
+    if (!thing.empty()) draw_box(pane, list, thing, orange, 2);
+    if (!pane.hovered) return;
+    auto at = entity_place(pane, "misc_constructiblemarker");
+    if (!at) return;
+    at->z -= 8; // the middle of a small box on the floor
+    draw_box(pane, list, {*at - Vec3{32, 32, 0}, *at + Vec3{32, 32, 48}}, orange, 2);
+    if (!thing.empty()) draw_line(pane, list, *at + Vec3{0, 0, 24}, thing.center(), orange, 2);
+}
+
 void Tools::click(const PaneInput& pane) {
+    if (tool_ == Tool::site) return click_site(pane);
     const ImGuiIO& io = ImGui::GetIO();
     const Ray ray = pane.view.ray(pane.x, pane.y);
     const auto surface = [&]() -> std::optional<FaceRef> {
@@ -1544,6 +1642,7 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     if (tool_ == Tool::bots) return;
     if (tool_ == Tool::terrain) return terrain.draw(pane, list);
     draw_links(pane, list);
+    if (tool_ == Tool::site) return draw_site(pane, list);
     update_solids();
     if (!editor_.live_active() && solids_version_ == editor_.selection_version) {
         for (const auto& [a, b] : solids_) draw_line(pane, list, a, b, IM_COL32(90, 230, 130, 200), 1.5f);
@@ -1687,6 +1786,9 @@ std::string Tools::hint(const PaneInput& pane) const {
     case Tool::cut: text = line_ready_ ? "Enter keeps both parts. The buttons above keep only one" : "Draw a line across the brush that you want to cut"; break;
     case Tool::paint: text = "Click paints one side. Alt+click takes the texture from a side. Pick others in Assets below"; break;
     case Tool::opening: text = "Click a wall for this size, or drag your own"; break;
+    case Tool::site:
+        text = site_step_ == Site::thing ? "1 of 2: click the thing that engineers will build. Ctrl+click takes several" : site_step_ == Site::crates ? "2 of 2: click where the crates stand. Engineers use their pliers there" : site_step_ == Site::move_crates ? "Click the new place of the crates" : "Click the thing that engineers will build instead";
+        break;
     case Tool::entity: text = "Click where it should stand. Shift+click places several"; break;
     case Tool::path: text = "Click the next point. Enter or Escape ends the path"; break;
     case Tool::stairs:
@@ -1739,7 +1841,9 @@ void Tools::draw_options() {
         return;
     }
     if (tool_ == Tool::terrain) {
-        terrain.draw_options(draw_texture);
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Everything for it is in the Ground window.");
         return;
     }
     const auto choice = [&](const char* name, int& value, int mine) {
@@ -1798,6 +1902,34 @@ void Tools::draw_options() {
         texture("Texture", s.texture);
         ImGui::SameLine(0, unit);
         save |= ImGui::Checkbox("Textures move along", &s.texture_lock);
+        break;
+    }
+    case Tool::site: {
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(colors::selected, "%s", site_step_ == Site::thing ? "1. Click the thing to build" : site_step_ == Site::crates ? "2. Click where the crates stand" : site_step_ == Site::move_crates ? "Click the new place" : "Click the other thing");
+        if (site_step_ == Site::move_crates || site_step_ == Site::other_thing) break;
+        if (site_step_ == Site::thing && !site_things_.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("That is all of it")) site_step_ = Site::crates;
+        }
+        ImGui::SameLine(0, unit);
+        ImGui::SetNextItemWidth(unit * 9);
+        ImGui::InputTextWithHint("##sitename", "Name for players", &site.name);
+        tooltip("Players read it when it is built, such as \"Allies built the Bridge!\"");
+        ImGui::SameLine(0, unit);
+        ImGui::TextUnformatted("Built by");
+        int team = site.allies_attack ? 1 : 0;
+        choice("Allies", team, 1);
+        choice("Axis", team, 0);
+        site.allies_attack = team == 1;
+        ImGui::SameLine(0, unit);
+        ImGui::Checkbox("Can be blown up", &site.can_be_destroyed);
+        tooltip("The other team can destroy it with dynamite or a satchel, and then it can be built again.");
+        if (site.seconds <= 0) site.seconds = 5;
+        number("Seconds", site.seconds, 1, 60, "How long one engineer builds.");
+        ImGui::SameLine(0, unit);
+        ImGui::Checkbox("On the list of objectives", &site.listed);
         break;
     }
     case Tool::room:

@@ -10,6 +10,7 @@
 #include "map/sky.h"
 #include "map/terrain.h"
 #include "script/trace.h"
+#include "model_builder.h"
 #include "temp_dir.h"
 #include "vfs/image.h"
 #include "vfs/pk3.h"
@@ -75,8 +76,7 @@ TEST_CASE("Paint on the ground is kept in the file and becomes shaders for the c
     Ground g({0, 0, 512, 512, 0, 64, "test/grass"});
     Patch p = g.patch(0);
     CHECK_FALSE(blend_of(p));
-    CHECK(paint_blend(p, {0, 0, 0}, 100, "test/rock", true));
-    CHECK_FALSE(paint_blend(p, {0, 0, 0}, 100, "test/sand", true));
+    CHECK(paint_blend(p, {0, 0, 0}, 100, "test/rock"));
     const auto blend = blend_of(p);
     REQUIRE(blend);
     CHECK(std::count(blend->on.begin(), blend->on.end(), 1) == 4);
@@ -104,7 +104,7 @@ TEST_CASE("Paint on the ground is kept in the file and becomes shaders for the c
     CHECK(files.pictures.contains(*own.find("_indexmap")));
     CHECK(own.primitives[0]->patch()->comments.empty());
     // Erasing all of it leaves nothing behind.
-    CHECK(paint_blend(p, {0, 0, 0}, 5000, "", false));
+    CHECK(paint_blend(p, {0, 0, 0}, 5000, ""));
     CHECK(p.comments.empty());
 }
 
@@ -124,7 +124,7 @@ TEST_CASE("The compiled ground can be read with its light, portals and visibilit
         for (PrimitivePtr& q : e.primitives) {
             if (!q->patch()) continue;
             auto fresh = std::make_shared<Primitive>(*q);
-            paint_blend(std::get<Patch>(fresh->data), {512, 512, 0}, 300, "test/rock", true);
+            paint_blend(std::get<Patch>(fresh->data), {512, 512, 0}, 300, "test/rock");
             fresh->raw = {};
             q = fresh;
         }
@@ -325,6 +325,28 @@ TEST_CASE("Pictures from outside of the texture folder work on a brush", "[build
     CHECK(files.shader.find("map models/crate/side.tga") != std::string::npos);
     CHECK(files.shader.find("caulk") == std::string::npos);
     CHECK_FALSE(files.smooth);
+}
+
+TEST_CASE("Models that are lit as they move get light from the compiler", "[release][models]") {
+    TempDir dir;
+    dir.write("etmain/models/plate.md3", make_model(false, "models/test/plate.tga"));
+    dir.write("etmain/models/plain.md3", make_model(false, "models/test/plain.tga"));
+    dir.write("etmain/scripts/m.shader", "models/test/plate\n{\n\t{\n\t\tmap models/test/plate.tga\n\t\trgbGen lightingDiffuse\n\t}\n}\nmodels/test/plain\n{\n\t{\n\t\tmap models/test/plain.tga\n\t\trgbGen vertex\n\t}\n}\n");
+    GameProfile profile;
+    profile.base_path = dir.path();
+    const auto vfs = Vfs::mount(profile);
+    REQUIRE(vfs);
+    const ShaderIndex shaders = ShaderIndex::build(**vfs, GameKind::et260b);
+    auto map = parse_map("{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"misc_model\"\n\"model\" \"models/plate.md3\"\n}\n{\n\"classname\" \"misc_model\"\n\"model\" \"models/plain.md3\"\n}\n");
+    REQUIRE(map);
+    const std::string text = prepare_models(map->map, **vfs, shaders);
+    CHECK(text.starts_with("// copy of models/test/plate\ntextures/spline/model_"));
+    CHECK(text.find("rgbGen exactVertex") != std::string::npos);
+    CHECK(text.find("plain") == std::string::npos);
+    const std::string* remap = map->map.entities[1].find("_remap1");
+    REQUIRE(remap);
+    CHECK(remap->starts_with("models/test/plate;textures/spline/model_"));
+    CHECK_FALSE(map->map.entities[2].find("_remap1"));
 }
 
 TEST_CASE("The light of a sky can be changed", "[sky]") {

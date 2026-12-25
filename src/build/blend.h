@@ -32,4 +32,10 @@ std::function<BlendSource(const std::string&)> look_up_in(std::shared_ptr<const 
 constexpr std::string_view copy_mark = "// copy of ";
 std::string prepare_skies(MapContent& map, const ShaderIndex* shaders, std::vector<std::string>& notes);
 
+// Many models of the game take their light from lamps nearby as they move, with
+// "rgbGen lightingDiffuse". As a part of the map they would be black: RB_CalcDiffuseColor in
+// tr_shade_calc.c uses the light of the entity, which the world and brush entities do
+// not have. So they get a copy that uses the light of the compiler, with the key _remap.
+std::string prepare_models(MapContent& map, const Vfs& vfs, const ShaderIndex& shaders);
+
 } // namespace spline

@@ -5,6 +5,7 @@
 #include "map/io.h"
 #include "map/links.h"
 #include "map/scene.h"
+#include "map/site.h"
 #include "map/terrain.h"
 
 #include <catch2/catch_approx.hpp>
@@ -451,4 +452,83 @@ TEST_CASE("Spawn points tell where the player will look", "[entities]") {
     CHECK(f[1].direction.x == Approx(-1)); // the later key counts
     CHECK(f[2].direction.y == Approx(1));
     CHECK(f[3].direction.x == Approx(1)); // the game does not know the target yet
+}
+
+TEST_CASE("Engineers can build something else, and the crates move with their area", "[map][building][site]") {
+    Site s;
+    const auto block = [&](Vec3 at, const char* texture) {
+        ShapeSpec spec;
+        spec.box = {at, at + Vec3{128, 64, 16}};
+        return (*s.run([&](MapEdit& e) { return add_shape(s.map, e, spec, {texture, texture, texture}); }))[0];
+    };
+    const auto entity = [&](const char* classname, std::vector<ObjectId> parts, std::vector<std::pair<const char*, const char*>> keys) {
+        ObjectId id = 0;
+        s.act([&](MapEdit& e) -> Status {
+            id = parts.empty() ? *e.add_entity(classname) : *make_entity(s.map, e, parts, classname);
+            for (const auto& [k, v] : keys) if (auto st = e.set_key(id, k, v); !st) return st;
+            return {};
+        });
+        return id;
+    };
+    const ObjectId bridge = entity("func_constructible", {block({0, 0, 0}, "stone/old")}, {{"targetname", "bridge"}, {"spawnflags", "8"}});
+    const ObjectId area = entity("trigger_objective_info", {block({-64, -64, 0}, "common/trigger")}, {{"targetname", "bridge_area"}, {"target", "bridge"}});
+    const ObjectId marker = entity("misc_constructiblemarker", {block({300, 0, 0}, "common/clip")}, {{"targetname", "bridge_materials"}, {"target", "bridge_area"}});
+    const ObjectId crates = entity("misc_gamemodel", {}, {{"targetname", "bridge_materials"}, {"origin", "364 32 4"}});
+    for (const ObjectId id : {bridge, area, marker, crates}) {
+        const auto site = building_site(s.map, id);
+        REQUIRE(site);
+        CHECK(site->built == bridge);
+        CHECK(site->area == area);
+        CHECK(site->crates.size() == 2);
+        CHECK_FALSE(can_be_built(s.map, id));
+    }
+    const auto outside = [&]() -> ObjectId {
+        for (const auto& p : check_map(s.map.content(), {}, &s.catalogue)) if (p.fix == Fix::fit_area) return p.object;
+        return 0;
+    };
+    CHECK(outside() == marker);
+    s.act([&](MapEdit& e) { return apply_fix(e, marker, Fix::fit_area); });
+    CHECK(outside() == 0);
+    CHECK(s.map.content().entities[s.map.locate(area).entity].primitives.size() == 2);
+    s.act([&](MapEdit& e) { return move_crates(s.map, e, *building_site(s.map, area), {1000, 500, 32}); });
+    CHECK(outside() == 0);
+    const std::vector one{marker};
+    CHECK(bounds_of(s.map, one).min == Vec3{936, 468, 32});
+    CHECK(*s.map.content().entities[s.map.locate(crates).entity].find("origin") == "1000 500 36");
+
+    // A model takes the place of the bridge, which becomes a part of the world.
+    const ObjectId tower = entity("misc_model", {}, {{"origin", "2000 0 0"}, {"model", "models/tower.md3"}});
+    CHECK(can_be_built(s.map, tower));
+    const std::vector things{tower};
+    s.act([&](MapEdit& e) { return build_instead(s.map, e, *building_site(s.map, area), things); });
+    const auto site = building_site(s.map, tower);
+    REQUIRE(site);
+    CHECK(site->area == area);
+    const Entity& built = s.map.content().entities[s.map.locate(site->built).entity];
+    CHECK(*built.find("spawnflags") == "8");
+    CHECK(built.primitives.size() == 1);
+    CHECK(s.map.content().entities[0].primitives.size() == 1);
+    CHECK(outside() == 0);
+    // And a block again. The brush that was inside the model goes away.
+    const std::vector blocks{block({0, 900, 0}, "stone/new")};
+    s.act([&](MapEdit& e) { return build_instead(s.map, e, *building_site(s.map, area), blocks); });
+    CHECK_FALSE(s.map.content().entities[s.map.locate(tower).entity].find("target"));
+    CHECK(s.map.content().entities[0].primitives.size() == 1);
+    MapEdit again(s.map, "Wrong");
+    CHECK_FALSE(build_instead(s.map, again, *building_site(s.map, area), one));
+}
+
+TEST_CASE("Repeat makes rows, stairs and circles", "[map][building]") {
+    Site s;
+    ShapeSpec spec;
+    spec.box = {{0, 0, 0}, {16, 16, 64}};
+    const auto post = *s.run([&](MapEdit& e) { return add_shape(s.map, e, spec, s.surfaces); });
+    s.act([&](MapEdit& e) { return repeat_objects(s.map, e, post, {.count = 4, .offset = {64, 0, 8}}, true); });
+    CHECK(s.map.content().entities[0].primitives.size() == 4);
+    CHECK(s.solid({200, 8, 80}));
+    s.act([&](MapEdit& e) { return repeat_objects(s.map, e, post, {.count = 4, .circle = true, .radius = 100}, true); });
+    CHECK(s.map.content().entities[0].primitives.size() == 7);
+    CHECK(s.solid({-192, 8, 32}));
+    CHECK(s.solid({-92, 108, 32}));
+    s.check();
 }

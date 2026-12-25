@@ -6,6 +6,7 @@
 #include "script/map_helpers.h"
 #include "script/node_list.h"
 #include "script/simulate.h"
+#include "map/site.h"
 #include "script/templates.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1382,4 +1383,31 @@ TEST_CASE("Mistakes with these nodes are explained", "[script][graph][helpers]")
     Builder empty;
     empty.say(empty.event("game_manager", "spawn"), 0, "");
     CHECK(said(empty.graph, "message is empty"));
+}
+
+TEST_CASE("Any block or model can become something that engineers build", "[script][templates][site]") {
+    Built b;
+    ObjectId model = 0;
+    {
+        MapEdit e(b.map, "Model");
+        REQUIRE(e.add_entity("info_null")); // the first one is the world
+        model = *e.add_entity("misc_model");
+        REQUIRE(e.set_key(model, "origin", "500 0 0"));
+        REQUIRE(e.set_key(model, "model", "models/tower.md3"));
+        e.commit();
+    }
+    TemplateOptions options;
+    options.id = "bridge", options.name = "Tower", options.brushes = {model}, options.crates = Vec3{0, 0, 0}, options.listed = false, options.can_be_destroyed = false, options.seconds = 8;
+    REQUIRE(b.add(options));
+    const auto site = building_site(b.map, model);
+    REQUIRE(site);
+    CHECK(site->crates.size() == 2);
+    const Entity& built = b.map.content().entities[b.map.locate(site->built).entity];
+    CHECK(*built.find("spawnflags") == "10");
+    CHECK(*built.find("constructible_duration") == "8000");
+    CHECK(b.map.content().entities[b.map.locate(site->area).entity].primitives.size() == 2);
+    const std::string text = compile_graph(b.graph, catalogue(), GameKind::etlegacy).text;
+    CHECK(text.find("built final") != std::string::npos);
+    CHECK(text.find("destroyed") == std::string::npos);
+    CHECK(text.find("wm_objective_status") == std::string::npos);
 }
