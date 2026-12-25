@@ -1,6 +1,7 @@
 #pragma once
 // The script of the open map: its graph, what it compiles to, and its file.
 #include "core/jobs.h"
+#include "script/ideas.h"
 #include "script/script_file.h"
 #include "script/simulate.h"
 #include "vfs/watch.h"
@@ -38,6 +39,7 @@ public:
         Graph graph;
         CompiledGraph compiled;
         std::vector<GraphProblem> problems;
+        std::vector<ScriptIdea> ideas; // what the map could use
     };
     const Checked& checked() const { return *checked_; }
     std::shared_ptr<const Checked> checked_ptr() const { return checked_; }

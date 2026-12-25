@@ -122,13 +122,23 @@ The first spawn point brings two more things that the game needs: a spawn area f
 | Shape | How | What it does |
 |---|---|---|
 | Road, Ditch, Ridge | Click point after point, then Enter or a double click | Follows the way with soft sides, and paints it |
-| Tunnel | Click where it begins and where it ends, with bends between if you like, then Enter | Goes through the hill with walls, a floor, a round or flat ceiling, and lamps |
+| Tunnel | Click where it begins and where it ends, with bends between if you like, then Enter | Goes through a mountain or below the ground, with walls, a floor, a round or flat ceiling, and lamps |
 | Hill, Plateau, Crater, Rough | Click | Shapes the ground around that place |
 | Hole | Click | Cuts through the ground, with walls and a floor |
 
 After placing a shape, its settings and its points still change it: move a slider, pick another texture, or drag a point. Escape or the next click on the ground is the end of that. Click a texture in the window to use the one that is chosen in **Assets**.
 
-**Scatter models** spreads trees, rocks or whatever model you chose in **Assets**, turned and sized a little differently each. Shift takes them away. **Paint steep places** puts a texture on everything that is steeper than the angle. **Finer** makes the cells half as large, for more detail.
+A tunnel stays **Above the ground** unless you choose **Below the ground**. If there is no hill on its way, a mountain rises over it. **Mountain** is the rock above the ceiling, **Mountain sides** says how far it reaches, **Paint the mountain** gives it a texture such as rock, and **Another mountain** makes other bumps. If a hill is there already, the tunnel goes through it.
+
+**Trees, plants and rocks** spreads them over the ground while you hold the button, turned and sized a little differently each. Shift takes them away.
+
+- Click **Trees**, **Bushes**, **Grass**, **Rocks**, **Desert** or **Winter** for a mix. The pictures below add single kinds or take them out.
+- **Distance** makes a thick forest or a few trees. **Not on steep places** leaves cliffs free.
+- A model that you click in **Assets** is used instead. The plants are in Assets too, below `models/spline`, to place one by one.
+- Players bump into trunks and rocks, and walk through leaves. Many trees in one view cost the game time, so look at the frame rate in large forests.
+- The editor makes these models from the pictures of your game. They become a part of the compiled map, so players need nothing extra. NetRadiant does not know them.
+
+**Paint steep places** puts a texture on everything that is steeper than the angle. **Finer** makes the cells half as large, for more detail.
 
 One stroke or shape is one step of undo. Each piece of the ground (8 by 8 cells) can have up to six textures, which blend into each other. In the editor the border between the two looks grainy, in the game it is smooth. The paint is kept as a comment in the `.map` file, so it is lost when NetRadiant saves the map. The hills stay.
 
@@ -217,6 +227,9 @@ A red node is an **event**, such as "When somebody uses it". When it happens, th
 
 - **Add a node:** click the blue plus below a node, or press Space. The list has groups that open with a click. You can also write what should happen in plain words, such as "play a sound" or "open". Enter takes the first one. The name that the game uses stands beside it.
 - **Write a whole sentence:** `wait 2 s, then announce The gate opens, then trigger gate open_up` makes three nodes with their settings. Names in your map and your numbers are understood, also as `if hits is 3`, `add 1 to hits`, `repeat 5 times every 2 s` or `wait until hits is at least 2`. The green text shows what will be added.
+- **The next node, ready to take:** below the selected node a pale one shows what probably comes next, with its settings. Tab or a click adds it, Right and Left show others. Press Tab again and again to build a whole chain. Only nodes that your map has things for are shown.
+- **Ideas** in the bar lists whole scripts that fit the things in your map: a door that nothing opens and the button beside it, a lift between its two markers, a message when an objective falls, the rules of the match. **Add** makes all nodes, and names the things that need a name.
+- **Repair all** in **Problems** does every repair that takes nothing away, in one step of undo.
 - **Often used here:** before you write anything, the list begins with what usually comes next, and with what this script did there before. Empty names are filled in when the editor can tell what you mean.
 - **Change it:** click a node. Its settings are on the right, with an explanation and an example. **Pick** lets you click the thing in the map that you mean. Sounds, paths and names have lists. Times are in seconds. A setting that is still empty is orange, and the node says what to choose. **Try it** on an event lets it happen in a test run.
 - **The line above the nodes** says whether the script has mistakes. **Show** goes to the worst one, and the button beside it repairs it when that is possible.

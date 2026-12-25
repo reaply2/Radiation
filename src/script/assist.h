@@ -3,6 +3,7 @@
 // next, fills in settings, repairs mistakes and explains events in words.
 #include "script/node_list.h"
 
+#include <functional>
 #include <utility>
 
 namespace spline {
@@ -30,6 +31,11 @@ void fill_in(NodeOffer& offer, const AssistPlace& place);
 std::string fix_label(const GraphProblem& problem);
 // Gives the node to look at. May be 0.
 Result<NodeId> apply_fix(Graph& graph, const GraphProblem& problem);
+// Repairs that take nothing away can be done for all mistakes at once.
+bool fix_is_safe(const GraphProblem& problem);
+// `check` looks at the graph again after each one, because one repair can change
+// what is right for the next. Gives how many it did.
+std::size_t repair_all(Graph& graph, const std::function<std::vector<GraphProblem>(const Graph&)>& check, std::size_t most = 100);
 
 // From each node that tells something to run, to the events that it starts.
 std::vector<std::pair<NodeId, NodeId>> told_events(const Graph& graph);

@@ -5,9 +5,11 @@
 #include "core/local_socket.h"
 #include "core/platform.h"
 #include "mcp/transport.h"
+#include "map/solid.h"
 #include "map/terrain.h"
 #include "temp_dir.h"
 #include "ui/theme.h"
+#include "vfs/plants.h"
 #include "vfs/thumbnail.h"
 
 #define SDL_MAIN_HANDLED
@@ -982,11 +984,9 @@ TEST_CASE("A tour of roads, tunnels, holes and things to build", "[.][tourland]"
         return n ? Status() : Status(n.error());
     }));
     // Trees
-    std::string tree = find(AssetKind::model, {"mapobjects", "rock", ".md3"});
-    if (tree.empty()) tree = find(AssetKind::model, {"tree"});
-    std::printf("tree: %s\n", tree.c_str());
-    REQUIRE_FALSE(tree.empty());
-    tool.mode = GroundMode::scatter, tool.model = tree, tool.radius = 500, tool.gap = 220;
+    tool.mode = GroundMode::scatter, tool.radius = 500, tool.apart = 0.8;
+    for (const char* name : {"oak_1", "beech_1", "ash_1", "bush_1", "rock_2", "grass_1"}) tool.models.push_back("models/spline/" + std::string(name) + ".md3");
+    for (const std::string& name : tool.models) REQUIRE(editor.assets->vfs->contains(name));
     const ImVec2 there = w.at(ground(2300, 2600));
     w.mouse(there);
     w.mouse(there, SDL_BUTTON_LEFT, true);
@@ -2701,4 +2701,169 @@ TEST_CASE("The real game runs every node", "[.][everynode]") {
     }
     std::printf("%d of %zu\n", good, tries.size());
     CHECK(output.find("Received signal 11") == std::string::npos);
+}
+
+TEST_CASE("A tour of the plants, and of a tunnel in a mountain", "[.][plantland]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    editor.settings.brightness = 1.4;
+    editor.settings.profiles[0].home_path = path_from_utf8(folder) / "home";
+    const auto keep = [&](const char* name) {
+        w.app->settle(40);
+        w.keep((std::string(folder) + "/" + name + ".png").c_str());
+    };
+    w.run("tool.terrain");
+    TerrainTool& tool = w.app->workbench().views().tools().terrain;
+    editor.settings.texture = "temperate_sd/grass_dense1";
+    REQUIRE(editor.edit("Ground", [&](MapEdit& e) -> Status {
+        TerrainSpec spec;
+        spec.x1 = 4096, spec.y1 = 4096, spec.texture = editor.settings.texture, spec.sky = "skies/sd_goldrush", spec.sky_height = 1800;
+        const auto made = add_terrain(editor.document(), e, spec);
+        return made ? Status() : Status(made.error());
+    }));
+    // One of each in rows, in front.
+    REQUIRE(editor.edit("Each", [&](MapEdit& e) -> Status {
+        int i = 0;
+        for (const Plant& p : plants()) {
+            const std::string name = std::string(plant_folder) + p.file + ".md3";
+            INFO(name);
+            CHECK(editor.assets->vfs->contains(name));
+            // One walks through leaves, and not through trunks and rocks.
+            for (const Model::Surface& s : make_plant(p).surfaces) {
+                INFO(s.shader);
+                const bool hard = s.shader.find("trunk") != std::string::npos || s.shader.starts_with("textures/");
+                CHECK(is_soft(&editor.assets->shaders, s.shader) != hard);
+            }
+            const auto id = e.add_entity("misc_model");
+            const std::string origin = std::to_string(300 + (i % 8) * 420) + " " + std::to_string(300 + (i / 8) * 330) + " 0";
+            for (const auto& [key, value] : {std::pair<const char*, std::string>{"origin", origin}, {model_solid_key, "shape"}, {"model", name}}) if (auto s = e.set_key(*id, key, value); !s) return s;
+            ++i;
+        }
+        return {};
+    }));
+    w.look({1750, -750, 620}, 90, -22);
+    keep("each");
+    w.look({2048, 2300, 3400}, 90, -89);
+    w.app->settle(5);
+    tool.mode = GroundMode::shape, tool.shape = GroundShape::tunnel;
+    tool.settings().wall = "egypt_walls_sd/bigblock02", tool.settings().floor = "temperate_sd/dirt3";
+    tool.settings().paint = "temperate_sd/dirt3", tool.settings().rock_paint = "temperate_sd/rock_ugly_brown";
+    CHECK(tool.settings().above);
+    w.click(w.at({800, 2700, 0}));
+    w.click(w.at({3300, 2800, 0}));
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    CHECK(tool.placed());
+    keep("mountain_above");
+    w.look({200, 1700, 700}, 45, -15);
+    keep("mountain");
+    tool.cancel();
+    w.look({2048, 2300, 3400}, 90, -89);
+    tool.mode = GroundMode::scatter, tool.radius = 420;
+    const auto spread = [&](std::initializer_list<const char*> names, std::initializer_list<Vec3> places) {
+        tool.models.clear();
+        for (const char* name : names) tool.models.push_back("models/spline/" + std::string(name) + ".md3");
+        for (const Vec3 p : places) {
+            const ImVec2 there = w.at(p);
+            w.mouse(there);
+            w.mouse(there, SDL_BUTTON_LEFT, true);
+            w.app->settle(3);
+            w.mouse(there, SDL_BUTTON_LEFT, false);
+        }
+    };
+    const auto models = [&] { return std::count_if(editor.document().content().entities.begin(), editor.document().content().entities.end(), [](const Entity& e) { return e.classname() == "misc_model"; }); };
+    const auto had = models();
+    spread({"oak_1", "beech_1", "ash_1", "bush_1", "bush_2"}, {{600, 3300, 0}, {1500, 3700, 0}, {2600, 3700, 0}, {3500, 3500, 0}, {1000, 2100, 0}});
+    spread({"grass_1", "grass_2"}, {{600, 3300, 0}, {900, 2300, 0}});
+    spread({"rock_1", "rock_2"}, {{3400, 2300, 0}});
+    CHECK(models() > had + 40);
+    w.look({150, 1750, 330}, 50, -8);
+    keep("forest");
+    REQUIRE(editor.edit("Spawns", [&](MapEdit& e) -> Status {
+        for (const auto& [name, x] : {std::pair("team_CTF_bluespawn", 500.0), std::pair("team_CTF_redspawn", 700.0)}) {
+            const auto id = add_point_entity(e, *editor.catalogue, name, {x, 1500, 40});
+            if (!id) return id.error();
+            if (x < 600) {
+                if (auto s = apply_fix(e, *id, Fix::add_spawn_area); !s) return s;
+                if (auto s = apply_fix(e, *id, Fix::add_view); !s) return s;
+            }
+        }
+        return {};
+    }));
+    editor.save(path_from_utf8(folder) / "forest.map", true);
+    w.app->settle(20);
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && w.app->workbench().play().busy(); ++i) w.app->settle(20);
+    for (const std::string& line : w.app->workbench().play().log()) std::printf("%s\n", line.c_str());
+    INFO(w.app->workbench().play().verdict());
+    CHECK(w.app->workbench().play().good());
+}
+
+TEST_CASE("The next node and whole ideas are one key or one click away", "[window][script][ideas]") {
+    Window w(std::getenv("SPLINE_GAME"));
+    const char* folder = std::getenv("SPLINE_KEEP_PICTURES");
+    Editor& editor = w.app->editor();
+    ScriptPanel& panel = w.app->workbench().script();
+    ScriptSession& script = editor.script;
+    REQUIRE(editor.edit("Things", [](MapEdit& e) -> Status {
+        using Keys = std::vector<std::pair<const char*, const char*>>;
+        for (const Keys& keys : {Keys{{"classname", "func_door"}, {"targetname", "gate"}, {"origin", "0 0 0"}}, Keys{{"classname", "func_button"}, {"origin", "100 0 0"}}, Keys{{"classname", "script_mover"}, {"targetname", "lift"}, {"origin", "0 500 0"}},
+                                 Keys{{"classname", "path_corner"}, {"targetname", "low"}, {"origin", "0 500 0"}}, Keys{{"classname", "path_corner"}, {"targetname", "high"}, {"origin", "0 500 300"}}}) {
+            const auto id = e.add_entity(keys[0].second);
+            if (!id) return id.error();
+            for (std::size_t i = 1; i < keys.size(); ++i) if (auto s = e.set_key(*id, keys[i].first, keys[i].second); !s) return s;
+        }
+        return {};
+    }));
+    w.app->workbench().show_script();
+    script_settle(w);
+    const auto idea = [&](std::string_view title) {
+        const auto& ideas = script.checked().ideas;
+        const auto it = std::find_if(ideas.begin(), ideas.end(), [&](const ScriptIdea& i) { return i.title.find(title) != std::string::npos; });
+        return it == ideas.end() ? nullptr : &*it;
+    };
+    REQUIRE(idea("Open gate with button"));
+    const std::size_t map_steps = editor.document().history().position();
+    panel.use_idea(*idea("Open gate with button"));
+    script_settle(w);
+    CHECK(editor.document().history().position() == map_steps + 1); // the button got a name
+    CHECK(script.graph().nodes.size() == 2);
+    CHECK_FALSE(idea("Open gate"));
+    REQUIRE(idea("Move lift"));
+    panel.use_idea(*idea("Move lift"));
+    script_settle(w);
+    CHECK(script.graph().nodes.size() == 11);
+
+    // The last node shows what could come next. Tab takes it, again and again.
+    NodeId door = 0;
+    for (const auto& n : script.graph().nodes) if (n->name == "alertentity") door = n->id;
+    panel.show_node(door);
+    script_settle(w);
+    REQUIRE(panel.ghost_place().x > 0);
+    if (folder) w.keep((std::string(folder) + "/ghost.png").c_str());
+    w.key(SDLK_TAB, SDL_SCANCODE_TAB);
+    script_settle(w);
+    REQUIRE(script.graph().nodes.size() == 12);
+    const NodeId next = script.graph().next(door);
+    REQUIRE(next);
+    CHECK(script.graph().find(next)->name == "wait");
+    // Another one, with the mouse.
+    w.key(SDLK_RIGHT, SDL_SCANCODE_RIGHT);
+    script_settle(w);
+    REQUIRE(panel.ghost_place().x > 0);
+    w.click(panel.ghost_place());
+    script_settle(w);
+    CHECK(script.graph().nodes.size() == 13);
+    CHECK(script.graph().next(next) != 0);
+    editor.undo_script();
+    editor.undo_script();
+    CHECK(script.graph().nodes.size() == 11);
+    if (!folder) return;
+    script_settle(w);
+    ImGui::SetWindowFocus("Script");
+    panel.open_ideas();
+    script_settle(w);
+    w.keep((std::string(folder) + "/ideas.png").c_str());
 }

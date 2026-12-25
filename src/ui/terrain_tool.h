@@ -32,8 +32,10 @@ public:
     bool placed() const;
     void change_placed(); // after a change of the settings
 
-    std::string model; // to scatter
-    double gap = 160, vary = 0.25;
+    std::vector<std::string> models; // to scatter, mixed
+    double apart = 1, vary = 0.25;   // 1 is the usual distance of each
+    void use_model(const std::string& name); // chosen in Assets
+    std::function<bool(const std::string&, float, bool)> draw_model; // a picture to click, with a frame when true
 
     void input(const PaneInput& pane);
     void draw(const PaneInput& pane, ImDrawList* list);
@@ -73,7 +75,9 @@ private:
     int count_ = 0;
     double steep_ = 38;
 
-    struct Copy { Vec3 at; double angle, scale; };
+    struct Copy { Vec3 at; double angle, scale; std::size_t model; };
+    std::string asset_;                  // the last one chosen in Assets
+    bool flat_only_ = true;
     std::vector<Copy> copies_;           // of this stroke
     std::vector<ObjectId> removed_;
     std::unique_ptr<GroundHeight> height_;

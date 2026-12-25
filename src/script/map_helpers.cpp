@@ -35,7 +35,17 @@ std::string text_of(Vec3 v) {
     return out;
 }
 
-std::optional<Vec3> middle(const Entity& e) {
+// 1 Axis, 2 Allies, 3 both, 0 when nobody spawns here.
+int spawns(const Entity& e) {
+    const std::string name = ascii_lower(e.classname());
+    if (name == "team_ctf_redspawn" || name == "team_ctf_redplayer") return 1;
+    if (name == "team_ctf_bluespawn" || name == "team_ctf_blueplayer") return 2;
+    return name == "info_player_deathmatch" || name == "info_player_start" ? 3 : 0;
+}
+
+} // namespace
+
+std::optional<Vec3> entity_middle(const Entity& e) {
     Aabb box;
     for (const PrimitivePtr& p : e.primitives) {
         const Aabb b = bounds_of(*p);
@@ -48,22 +58,12 @@ std::optional<Vec3> middle(const Entity& e) {
     return std::nullopt;
 }
 
-// 1 Axis, 2 Allies, 3 both, 0 when nobody spawns here.
-int spawns(const Entity& e) {
-    const std::string name = ascii_lower(e.classname());
-    if (name == "team_ctf_redspawn" || name == "team_ctf_redplayer") return 1;
-    if (name == "team_ctf_bluespawn" || name == "team_ctf_blueplayer") return 2;
-    return name == "info_player_deathmatch" || name == "info_player_start" ? 3 : 0;
-}
-
-} // namespace
-
 std::optional<Vec3> place_of(const MapContent& map, std::string_view name) {
     if (name.empty()) return std::nullopt;
     for (const char* key : {"targetname", "scriptname"}) {
         for (const Entity& e : map.entities) {
             if (!is_called(e, key, name)) continue;
-            if (const auto at = middle(e)) return at;
+            if (const auto at = entity_middle(e)) return at;
         }
     }
     return std::nullopt;

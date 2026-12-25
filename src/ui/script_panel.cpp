@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <utility>
 
 namespace spline {
 namespace {
@@ -342,6 +343,7 @@ void ScriptPanel::draw_empty(ImVec2 low, ImVec2 high) {
     put("A script says what happens in your map, and when.");
     if (on_learn && button("Learn it step by step", "Guided lessons on a small practice map. They show you where to click. Your map is not touched.")) on_learn();
     if (on_objective && button("Add a ready-made objective...", "Blow up a wall, steal documents, build a bridge and more, with the whole script.")) on_objective();
+    if (const std::size_t ideas = editor_.script.checked().ideas.size(); ideas && button(("Ideas for this map (" + std::to_string(ideas) + ")").c_str(), "Whole scripts that fit the things in your map. One click adds one.")) open_ideas();
     if (button("Add the first event", "Choose when something should happen.")) {
         Pending p;
         p.events_only = true;
@@ -413,6 +415,149 @@ void ScriptPanel::repair(const GraphProblem& problem) {
         return {};
     });
     if (done && at) refresh(), show_node(at);
+}
+
+void ScriptPanel::repair_everything() {
+    ScriptSession& script = editor_.script;
+    std::size_t done = 0;
+    if (!script.edit("Repair all", [&](Graph& g) -> Status {
+            const ScriptCheck with = script.check_with(script.names.get());
+            const auto start = std::chrono::steady_clock::now();
+            done = repair_all(g, [&](const Graph& now) {
+                // In a very large script the rest waits for the next press.
+                if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(400)) return std::vector<GraphProblem>();
+                return check_graph(now, compile_graph(now, *script.catalogue, editor_.game()), with);
+            });
+            return {};
+        }) || !done) return;
+    seen_version_ = 0;
+    editor_.report(Severity::info, done == 1 ? "Repaired one mistake." : "Repaired " + std::to_string(done) + " mistakes.");
+}
+
+void ScriptPanel::repair_all_button() {
+    const auto& problems = editor_.script.checked().problems;
+    const auto count = std::count_if(problems.begin(), problems.end(), fix_is_safe);
+    if (count < 2 || editor_.script.checking()) return;
+    if (ImGui::Button(("Repair all (" + std::to_string(count) + ")").c_str())) repair_everything();
+    tooltip("Does every repair that takes nothing away, in one step that can be undone.");
+}
+
+void ScriptPanel::use_idea(const ScriptIdea& given) {
+    const ScriptIdea idea = given; // the list changes with the script
+    if (!idea.names.empty() && !editor_.edit("Name it for the script", [&](MapEdit& e) -> Status {
+            for (const ScriptIdea::Name& n : idea.names) if (auto s = e.set_key(n.id, n.key, n.value); !s) return s;
+            return {};
+        })) return;
+    function_.clear();
+    NodeId first = 0;
+    if (!editor_.script.edit("Add an idea", [&](Graph& g) -> Status {
+            const auto made = add_idea(g, idea);
+            if (!made) return made.error();
+            if (!made->empty()) first = made->front();
+            return {};
+        })) return;
+    seen_version_ = 0;
+    refresh();
+    if (first) show_node(first);
+}
+
+void ScriptPanel::draw_ideas() {
+    const auto ideas = editor_.script.checked_ptr(); // stays while the list is drawn
+    const float unit = ImGui::GetFontSize();
+    ImGui::TextUnformatted("Whole scripts that fit the things in your map");
+    if (ideas->ideas.empty()) ImGui::TextDisabled("Nothing more to suggest. Place doors, things to move, objectives or flags, and look again.");
+    ImGui::PushTextWrapPos(unit * 30);
+    for (std::size_t i = 0; i < ideas->ideas.size(); ++i) {
+        const ScriptIdea& idea = ideas->ideas[i];
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::Separator();
+        ImGui::BeginDisabled(editor_.script.checking());
+        const bool add = ImGui::Button("Add", {unit * 4, 0});
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(idea.title.c_str());
+        ImGui::TextDisabled("%s", idea.why.c_str());
+        ImGui::EndGroup();
+        ImGui::PopID();
+        if (add) {
+            use_idea(idea);
+            break;
+        }
+    }
+    ImGui::PopTextWrapPos();
+}
+
+// ---- The next node, before anybody asks for it
+
+void ScriptPanel::find_ghost() {
+    const std::uint64_t version = editor_.script.document().version();
+    const NodeId id = selected_.size() == 1 ? *selected_.begin() : 0;
+    if (ghost_for_ == std::pair{id, version}) return;
+    ghost_for_ = {id, version};
+    ghosts_.clear();
+    ghost_ = 0;
+    if (!id || !index_.contains(id) || editor_.script.document().previewing()) return;
+    const Shown& s = shown_[index_[id]];
+    if (s.node->kind != NodeKind::event && s.node->kind != NodeKind::action && s.node->kind != NodeKind::flow) return;
+    for (int pin = 0; pin < s.outputs; ++pin) {
+        if (!loose_.contains({id, pin})) continue;
+        ghost_from_ = {id, pin};
+        if (offers_.empty()) offers_ = node_offers(*editor_.script.catalogue, &editor_.script.graph()), searched_ = "\x01";
+        const AssistPlace place{&editor_.script.graph(), editor_.script.catalogue.get(), editor_.script.names.get(), id, {}};
+        for (const NodeOffer* o : usually_next(offers_, place, false)) {
+            if (!o->in(editor_.game()) || o->never) continue;
+            ghosts_.push_back(*o);
+            fill_in(ghosts_.back(), place);
+        }
+        return;
+    }
+}
+
+void ScriptPanel::take_ghost() {
+    if (ghost_ >= ghosts_.size()) return;
+    const NodeOffer offer = ghosts_[ghost_];
+    const Shown& s = shown_[index_[ghost_from_.first]];
+    Pending p;
+    p.x = s.node->x + (s.size.w + 40) * static_cast<float>(ghost_from_.second), p.y = s.node->y + s.size.h + 22;
+    p.from = ghost_from_.first, p.pin = ghost_from_.second;
+    pending_ = p;
+    add_nodes({offer});
+    refresh();
+    // The view follows, so that one can go on.
+    if (selected_.size() == 1 && index_.contains(*selected_.begin())) {
+        const Shown& made = shown_[index_[*selected_.begin()]];
+        const float over = to_screen(0, made.node->y + made.size.h * 2 + 60).y - (origin_.y + size_.y);
+        if (over > 0) pan_.y += over / zoom_;
+    }
+}
+
+void ScriptPanel::draw_ghost(ImDrawList* list) {
+    ghost_shown_ = false;
+    if (hint_ || search_open_ || search_opening_ || drag_ != Drag::none || zoom_ < 0.55f || pick_) return;
+    find_ghost();
+    if (ghost_ >= ghosts_.size() || !index_.contains(ghost_from_.first)) return;
+    const Shown& s = shown_[index_[ghost_from_.first]];
+    const GraphNode node = ghosts_[ghost_].make();
+    const float wide = node_size(node).w, high = 62, x = s.node->x + (s.size.w + 40) * static_cast<float>(ghost_from_.second), y = s.node->y + s.size.h + 22;
+    for (const Shown& o : shown_) {
+        if (o.node->kind != NodeKind::frame && o.node->x < x + wide && x < o.node->x + o.size.w && o.node->y < y + high && y < o.node->y + o.size.h) return; // no room
+    }
+    const ImVec2 a = to_screen(x, y), b = to_screen(x + wide, y + high);
+    if (b.x < origin_.x || a.x > origin_.x + size_.x || b.y < origin_.y || a.y > origin_.y + size_.y) return;
+    ghost_low_ = a, ghost_high_ = b, ghost_shown_ = true;
+    const bool over = ImGui::IsMouseHoveringRect(a, b);
+    const ImU32 edge = ImGui::GetColorU32(over ? colors::selected : colors::accent), ink = IM_COL32(225, 230, 238, over ? 255 : 170), quiet = IM_COL32(160, 168, 180, over ? 255 : 150);
+    list->AddRectFilled(a, b, IM_COL32(46, 52, 62, over ? 230 : 120), 5 * zoom_);
+    list->AddRect(a, b, edge, 5 * zoom_, 0, over ? 2.0f : 1.0f);
+    ImFont* font = ImGui::GetFont();
+    const float size = ImGui::GetFontSize() * zoom_, small = size * 0.85f, left = a.x + 10 * zoom_;
+    const ImVec4 clip{a.x, a.y, b.x - 4 * zoom_, b.y};
+    list->AddText(font, size, {left, a.y + 5 * zoom_}, ink, node_title(node, *editor_.script.catalogue).c_str(), nullptr, 0, &clip);
+    list->AddText(font, small, {left, a.y + 24 * zoom_}, quiet, node_summary(node, *editor_.script.catalogue).c_str(), nullptr, 0, &clip);
+    const std::string help = "Tab adds it" + (ghosts_.size() > 1 ? ", Right shows another (" + std::to_string(ghost_ + 1) + " of " + std::to_string(ghosts_.size()) + ")" : std::string());
+    list->AddText(font, small, {left, a.y + 42 * zoom_}, ImGui::GetColorU32(over ? colors::selected : colors::accent), help.c_str(), nullptr, 0, &clip);
 }
 
 bool ScriptPanel::fix_button(const GraphProblem& problem) {
@@ -730,6 +875,7 @@ ImVec2 ScriptPanel::empty_place() const {
     for (float y = 0.9f; y > 0.1f; y -= 0.1f) {
         for (float x = 0.9f; x > 0.1f; x -= 0.1f) {
             const ImVec2 at{origin_.x + size_.x * x, origin_.y + size_.y * y};
+            if (ghost_shown_ && at.x > ghost_low_.x - 4 && at.x < ghost_high_.x + 4 && at.y > ghost_low_.y - 4 && at.y < ghost_high_.y + 4) continue;
             if (!node_at(to_graph(at)) && !wire_at(at) && !pin_at(at, true) && !pin_at(at, false)) return at;
         }
     }
@@ -951,7 +1097,11 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
     const auto over = hovered && drag_ == Drag::none ? node_at(at) : nullptr;
     const auto output = hovered && drag_ == Drag::none ? pin_at(mouse, true) : std::nullopt;
     const auto input = hovered && drag_ == Drag::none && !output ? pin_at(mouse, false) : std::nullopt;
-    if (hovered && drag_ == Drag::none && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    const bool on_ghost = ghost_shown_ && hovered && drag_ == Drag::none && !output && !over && mouse.x >= ghost_low_.x && mouse.x <= ghost_high_.x && mouse.y >= ghost_low_.y && mouse.y <= ghost_high_.y;
+    if (on_ghost && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::GetIO().MouseClickedCount[ImGuiMouseButton_Left] == 1) take_ghost();
+    else if (on_ghost && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        // The second click of a double click belongs to the first.
+    } else if (hovered && drag_ == Drag::none && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         drag_start_ = at;
         const auto cut = [&](const GraphWire& w) { script.edit("Disconnect", [&](Graph& g) { g.disconnect(w.from, w.pin); return Status{}; }); };
         if (output) {
@@ -994,7 +1144,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
         }
     }
     if (hovered && drag_ == Drag::none && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) drag_ = Drag::none;
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+    if (hovered && !on_ghost && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         const auto told = over ? std::find_if(told_.begin(), told_.end(), [&](const auto& t) { return t.first == over->node->id; }) : told_.end();
         if (told != told_.end()) {
             drag_ = Drag::none, pressed_ = 0;
@@ -1108,6 +1258,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
     }
 
     draw_nodes(list, low, high);
+    draw_ghost(list);
     over_overview_ = draw_overview(list, low, high);
     draw_canvas_hint(list, low, high);
 
@@ -1145,6 +1296,12 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
     }
     if (shown_.empty() && !search_open_ && !search_opening_ && !hint_ && function_.empty()) draw_empty(low, high);
     list->PopClipRect();
+    // Tab takes the node that is shown as the next one, and Right shows another.
+    const bool keys = focused_ && !io.WantTextInput && !search_open_ && drag_ == Drag::none && ghost_shown_;
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_RightArrow)) ghost_ = (ghost_ + 1) % ghosts_.size();
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) ghost_ = (ghost_ + ghosts_.size() - 1) % ghosts_.size();
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) take_ghost();
+    else
     // Space or Tab adds a node under the mouse, after the one that is selected.
     if (focused_ && hovered && !io.WantTextInput && !search_open_ && drag_ == Drag::none && (ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_Tab, false))) {
         Pending p{at.x, at.y, 0, 0, 0, {}, false};
@@ -2116,6 +2273,7 @@ void ScriptPanel::draw_live() {
 void ScriptPanel::draw_problems() {
     const std::vector<GraphProblem> problems = editor_.script.checked().problems;
     if (problems.empty()) ImGui::TextDisabled("%s", editor_.script.checking() ? "Checking..." : "No mistakes found.");
+    repair_all_button();
     if (!ImGui::BeginChild("##list")) {
         ImGui::EndChild();
         return;
@@ -2461,6 +2619,16 @@ void ScriptPanel::draw_bar() {
         open_pending(std::move(p));
     }
     tooltip("Adds a node after the selected one. Space does the same at the mouse.");
+    ImGui::SameLine();
+    const std::size_t ideas = script.checked().ideas.size();
+    if (ImGui::Button((ideas ? "Ideas (" + std::to_string(ideas) + ")###ideas" : std::string("Ideas###ideas")).c_str()) || std::exchange(ideas_opening_, false)) ImGui::OpenPopup("##ideas");
+    tooltip("Whole scripts that fit the things in your map, such as a door that nothing opens yet. One click adds one.");
+    ImGui::SetNextWindowPos({ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4});
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {ImGui::GetFontSize() * 34, ImGui::GetFontSize() * 34});
+    if (ImGui::BeginPopup("##ideas")) {
+        draw_ideas();
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(!script.document().history().can_undo());
     if (ImGui::Button("Undo")) editor_.undo_script();

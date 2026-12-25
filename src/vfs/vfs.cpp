@@ -3,6 +3,7 @@
 #include "core/jobs.h"
 #include "core/platform.h"
 #include "core/profile.h"
+#include "vfs/plants.h"
 
 #include <algorithm>
 #include <numeric>
@@ -172,6 +173,7 @@ Result<std::shared_ptr<const Vfs>> Vfs::mount(const GameProfile& profile, Job* j
         vfs->mounted_.push_back(std::move(mounted));
     }
     vfs->build_index();
+    vfs->add_plants();
     return std::shared_ptr<const Vfs>(std::move(vfs));
 }
 
@@ -212,6 +214,31 @@ void Vfs::build_index() {
     for (std::uint32_t i = 0; i < names_.size(); ++i) lookup_.emplace(names_[i], i);
 }
 
+void Vfs::add_plants() {
+    Mounted mounted;
+    for (const Plant& p : plants()) {
+        const std::string name = std::string(plant_folder) + p.file + ".md3";
+        if (!lookup_.contains(name) && std::all_of(p.pictures.begin(), p.pictures.end(), [&](const char* picture) { return lookup_.contains(picture); })) mounted.loose.push_back({name, {}});
+    }
+    if (mounted.loose.empty()) return;
+    std::vector<std::pair<std::string, Asset>> added;
+    for (std::uint32_t e = 0; e < mounted.loose.size(); ++e) {
+        added.push_back({mounted.loose[e].name, {static_cast<std::uint32_t>(refs_.size()), 1}});
+        refs_.push_back({static_cast<std::uint32_t>(sources_.size()), e});
+    }
+    std::sort(added.begin(), added.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    sources_.push_back({AssetSource::Type::folder, "SplineEditor", mounted.loose.size()});
+    mounted_.push_back(std::move(mounted));
+    // They stand together in the list, because they share a folder that is new.
+    lookup_.clear();
+    for (auto& [name, asset] : added) {
+        const auto at = std::lower_bound(names_.begin(), names_.end(), name) - names_.begin();
+        names_.insert(names_.begin() + at, std::move(name));
+        assets_.insert(assets_.begin() + at, asset);
+    }
+    for (std::uint32_t i = 0; i < names_.size(); ++i) lookup_.emplace(names_[i], i);
+}
+
 bool Vfs::contains(std::string_view name) const { return lookup_.contains(normalize_asset_name(name)); }
 
 std::vector<AssetRef> Vfs::find_all(std::string_view name) const {
@@ -232,6 +259,10 @@ Result<std::string> Vfs::read(std::string_view name) const {
 Result<std::string> Vfs::read(const AssetRef& ref) const {
     const Mounted& mounted = mounted_[ref.source];
     if (mounted.pk3) return mounted.pk3->read(mounted.pk3->entries()[ref.entry]);
+    if (mounted.loose[ref.entry].path.empty()) {
+        const Plant* plant = find_plant(mounted.loose[ref.entry].name);
+        return plant ? write_model(make_plant(*plant)) : std::string();
+    }
     return read_file(mounted.loose[ref.entry].path, max_loose_size);
 }
 
@@ -243,6 +274,7 @@ std::uint64_t Vfs::stamp(const AssetRef& ref) const {
         text += "|" + entry.name + "|" + std::to_string(entry.crc) + "|" + std::to_string(entry.size);
     } else {
         const LooseFile& file = mounted.loose[ref.entry];
+        if (file.path.empty()) return hash64(write_model(make_plant(*find_plant(file.name))));
         std::error_code ec;
         text += "|" + file.name + "|" + std::to_string(fs::last_write_time(file.path, ec).time_since_epoch().count()) + "|" + std::to_string(fs::file_size(file.path, ec));
     }

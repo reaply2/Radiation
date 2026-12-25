@@ -9,6 +9,7 @@
 #include "map/io.h"
 #include "map/sky.h"
 #include "map/solid.h"
+#include "vfs/plants.h"
 
 #include <nlohmann/json.hpp>
 
@@ -263,6 +264,12 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
     if (models && vfs && shaders) add_solids(r.map, *vfs, *shaders, &model_notes);
     BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
     files.notes.insert(files.notes.end(), model_notes.begin(), model_notes.end());
+    // Our own plants are in no folder where the compiler could find them.
+    for (const Entity& e : r.map.entities) {
+        const std::string* name = e.find("model");
+        const Plant* plant = name && iequals(e.classname(), "misc_model") ? find_plant(normalize_asset_name(*name)) : nullptr;
+        if (plant) files.pictures.try_emplace(normalize_asset_name(*name), write_model(make_plant(*plant)));
+    }
     if (still && vfs && shaders) files.shader += prepare_models(r.map, *vfs, *shaders);
     if (skies) files.shader += prepare_skies(r.map, shaders, files.notes);
     const fs::path game = r.work_folder / "etmain", script = game / "scripts" / ("spline_" + r.name + ".shader");
@@ -271,13 +278,14 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
     // others, and names all files, so that nothing is lost where ours is the only one.
     const fs::path list = game / "scripts" / "shaderlist.txt";
     std::error_code ec;
-    if (files.shader.empty()) {
+    if (files.shader.empty() && files.pictures.empty()) {
         fs::remove(script, ec);
         fs::remove(list, ec);
         return std::move(files.notes);
     }
     fs::create_directories(game / "scripts", ec);
     fs::create_directories(game / "spline", ec);
+    fs::create_directories(game / "models" / "spline", ec);
     std::string names = "spline_" + r.name + "\n";
     if (vfs) {
         for (const std::string_view name : vfs->list("scripts/", ".shader")) {

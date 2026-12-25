@@ -77,7 +77,7 @@ public:
 private:
     struct LooseFile {
         std::string name;
-        std::filesystem::path path;
+        std::filesystem::path path; // empty for our own plants, which are made when they are read
     };
     struct Mounted {
         std::shared_ptr<const Pk3> pk3;
@@ -88,6 +88,7 @@ private:
         std::uint32_t count;
     };
     void build_index();
+    void add_plants(); // those with pictures in this game
 
     std::vector<AssetSource> sources_;
     std::vector<Mounted> mounted_;

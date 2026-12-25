@@ -22,10 +22,14 @@ struct GroundSpec {
     std::string wall, floor;  // textures
     double thick = 24;
     double deeper = 0;        // how far a tunnel goes below the line from one end to the other
+    bool above = false;       // a tunnel stays at the height of the ground, and gets a mountain where it needs one
+    double rock = 192;        // of that mountain, above the ceiling
+    double slope = 448;       // how far its sides reach
+    std::string rock_paint;   // over the mountain, empty for none
     bool round = true;        // an arch as the ceiling, or a round hole
     bool lined = true;        // a hole gets walls and a floor. Round ones always do
     bool lamps = true;
-    unsigned seed = 1;        // of rough ground
+    unsigned seed = 1;        // of rough ground, and of the mountain
 };
 struct GroundResult {
     std::vector<ObjectId> objects; // new walls and lamps

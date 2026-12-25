@@ -96,6 +96,7 @@ void ScriptSession::update() {
         if (!work->catalogue->empty()) {
             out.compiled = compile_graph(out.graph, *work->catalogue, work->with.game);
             out.problems = check_graph(out.graph, out.compiled, work->with);
+            out.ideas = script_ideas(work->map, out.graph);
         }
         back.post_to_main([this, work] {
             job_.reset();

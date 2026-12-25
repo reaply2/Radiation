@@ -103,6 +103,40 @@ Result<Model> parse_model(std::string_view data) {
     return model;
 }
 
+std::string write_model(const Model& model) {
+    std::string out;
+    const auto i32 = [&](std::size_t v) { const auto n = static_cast<std::uint32_t>(v); out.append(reinterpret_cast<const char*>(&n), 4); };
+    const auto f32 = [&](double v) { const auto n = static_cast<float>(v); out.append(reinterpret_cast<const char*>(&n), 4); };
+    const auto name = [&](std::string s) { s.resize(63), s.push_back('\0'), out += s; };
+    // See md3Header_t, md3Frame_t, md3Surface_t and md3XyzNormal_t in qfiles.h.
+    std::size_t size = 108 + 56;
+    for (const Model::Surface& s : model.surfaces) size += 108 + 68 + s.indices.size() * 4 + s.vertices.size() * 16;
+    out += "IDP3", i32(15), name("plant");
+    for (const std::size_t v : {std::size_t{0}, std::size_t{1}, std::size_t{0}, model.surfaces.size(), std::size_t{0}, std::size_t{108}, std::size_t{164}, std::size_t{164}, size}) i32(v);
+    for (const Vec3 p : {model.bounds.min, model.bounds.max, Vec3{}}) f32(p.x), f32(p.y), f32(p.z);
+    f32(std::max(length(model.bounds.min), length(model.bounds.max)));
+    out += std::string("frame").append(11, '\0');
+    for (const Model::Surface& s : model.surfaces) {
+        const std::size_t shaders = 108 + s.indices.size() * 4, uv = shaders + 68, vertices = uv + s.vertices.size() * 8, end = vertices + s.vertices.size() * 8;
+        out += "IDP3", name(s.name);
+        for (const std::size_t v : {std::size_t{0}, std::size_t{1}, std::size_t{1}, s.vertices.size(), s.indices.size() / 3, std::size_t{108}, shaders, uv, vertices, end}) i32(v);
+        for (std::size_t i = 0; i + 2 < s.indices.size(); i += 3) i32(s.indices[i]), i32(s.indices[i + 2]), i32(s.indices[i + 1]);
+        name(s.shader), i32(0);
+        for (const Model::Vertex& v : s.vertices) f32(v.uv[0]), f32(v.uv[1]);
+        for (const Model::Vertex& v : s.vertices) {
+            for (const float p : v.position) {
+                const auto n = static_cast<std::int16_t>(std::lround(std::clamp(p / position_scale, -32767.0, 32767.0)));
+                out.append(reinterpret_cast<const char*>(&n), 2);
+            }
+            const double up = std::acos(std::clamp(static_cast<double>(v.normal[2]), -1.0, 1.0)), turn = std::atan2(v.normal[1], v.normal[0]);
+            const auto part = [](double a) { return static_cast<unsigned>(std::lround(a * 128 / std::numbers::pi)) & 255u; };
+            const auto n = static_cast<std::uint16_t>(part(turn) << 8 | part(up));
+            out.append(reinterpret_cast<const char*>(&n), 2);
+        }
+    }
+    return out;
+}
+
 // Lines of "surface,texture", see RE_RegisterSkin in tr_image.c.
 void wear_skin(Model& model, std::string_view skin) {
     while (!skin.empty()) {

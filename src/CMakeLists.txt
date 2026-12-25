@@ -4,7 +4,7 @@ add_library(spline_core STATIC
 target_link_libraries(spline_core PUBLIC spline_options Threads::Threads)
 add_dependencies(spline_core spline_version)
 
-add_library(spline_vfs STATIC vfs/pk3.cpp vfs/image.cpp vfs/map_sets.cpp vfs/model.cpp vfs/pk3_writer.cpp vfs/profiles.cpp
+add_library(spline_vfs STATIC vfs/pk3.cpp vfs/image.cpp vfs/map_sets.cpp vfs/model.cpp vfs/plants.cpp vfs/pk3_writer.cpp vfs/profiles.cpp
     vfs/shader_index.cpp vfs/shader_script.cpp vfs/thumbnail.cpp vfs/vfs.cpp vfs/watch.cpp)
 target_include_directories(spline_vfs SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_link_libraries(spline_vfs PUBLIC spline_core
@@ -15,7 +15,7 @@ add_library(spline_map STATIC
     map/landscape.cpp map/mesh.cpp map/parser.cpp map/prefab.cpp map/scene.cpp map/shapes.cpp map/site.cpp map/sky.cpp map/solid.cpp map/terrain.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(spline_script STATIC script/assist.cpp script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/lesson.cpp script/map_helpers.cpp script/node_list.cpp script/practice.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
+add_library(spline_script STATIC script/assist.cpp script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/ideas.cpp script/lesson.cpp script/map_helpers.cpp script/node_list.cpp script/practice.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
 target_link_libraries(spline_script PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_bots STATIC bots/bot_files.cpp bots/bot_script.cpp bots/goals.cpp bots/nav_generate.cpp bots/nav_world.cpp bots/routes.cpp bots/suggest.cpp bots/way.cpp)

@@ -4,6 +4,7 @@
 #include "map/solid.h"
 #include "ui/theme.h"
 #include "ui/tools.h"
+#include "vfs/plants.h"
 
 #include <algorithm>
 #include <chrono>
@@ -12,10 +13,10 @@
 
 namespace spline {
 namespace {
-constexpr const char* names[] = {"New ground", "Raise", "Lower", "Smooth", "Flatten", "Paint", "Erase paint", "", "Scatter models"};
+constexpr const char* names[] = {"New ground", "Raise", "Lower", "Smooth", "Flatten", "Paint", "Erase paint", "", "Trees, plants and rocks"};
 constexpr const char* helps[] = {"Drag on the grid to lay out new ground.", "Hold the button to pull the ground up. Shift lowers.", "Hold the button to press the ground down. Shift raises.", "Takes off the edges.",
                                  "Brings everything to the height where you began.", "Paints another texture over the ground. It is the one you chose in Assets.", "Brings the first texture back.", "",
-                                 "Hold the button to spread trees, rocks or other models over the ground. Shift takes them away."};
+                                 "Hold the button to spread trees, bushes, grass, rocks or your own models over the ground. Shift takes them away."};
 struct ShapeInfo {
     GroundShape shape;
     const char *name, *help, *width, *height;
@@ -24,7 +25,7 @@ constexpr ShapeInfo shapes[] = {
     {GroundShape::road, "Road", "Level from side to side, and it goes gently up and down with the hills.", "Width", ""},
     {GroundShape::ditch, "Ditch", "A trench or a dry river along the way.", "Width", "Depth"},
     {GroundShape::ridge, "Ridge", "A dam or a wall of earth along the way.", "Width", "Height"},
-    {GroundShape::tunnel, "Tunnel", "Goes through a hill, or below level ground. The ground opens at both ends.", "Width inside", "Height inside"},
+    {GroundShape::tunnel, "Tunnel", "Goes through a mountain, which it makes where there is none, or below the ground.", "Width inside", "Height inside"},
     {GroundShape::hill, "Hill", "Round, with soft sides.", "Across", "Height"},
     {GroundShape::plateau, "Plateau", "Flat on top, for a place to build on.", "Across the top", "Height"},
     {GroundShape::crater, "Crater", "A bowl with a rim, as from a bomb.", "Across", "Depth"},
@@ -32,6 +33,10 @@ constexpr ShapeInfo shapes[] = {
     {GroundShape::hole, "Hole", "Takes the ground away: a shaft with walls, or the opening of a cellar.", "Across", "Depth"},
 };
 const ShapeInfo& info(GroundShape shape) { return *std::find_if(std::begin(shapes), std::end(shapes), [&](const ShapeInfo& s) { return s.shape == shape; }); }
+double space_of(std::string_view model) {
+    const Plant* plant = find_plant(normalize_asset_name(model));
+    return plant ? plant->space : 160;
+}
 float io_drag() { return ImGui::GetIO().MouseDragMaxDistanceSqr[0]; }
 } // namespace
 
@@ -49,6 +54,7 @@ TerrainTool::TerrainTool(Editor& editor) : editor_(editor) {
     set(GroundShape::ditch, 128, 80, 128);
     set(GroundShape::ridge, 64, 96, 128);
     set(GroundShape::tunnel, 160, 144, 192);
+    specs_[static_cast<std::size_t>(GroundShape::tunnel)].above = true;
     specs_[static_cast<std::size_t>(GroundShape::road)].even = 0.15;
 }
 
@@ -148,36 +154,55 @@ void TerrainTool::shape_input(const PaneInput& pane) {
 
 // ---- Models in many places
 
+void TerrainTool::use_model(const std::string& name) {
+    if (name == asset_) return;
+    asset_ = name;
+    models = {name};
+}
+
 void TerrainTool::scatter(Vec3 at, bool remove) {
     const MapContent& map = editor_.document().content();
     if (remove) {
         for (const Entity& e : map.entities) {
             Vec3 origin;
             const std::string *text = e.find("origin"), *name = e.find("model");
-            if (!iequals(e.classname(), "misc_model") || !text || !name || !iequals(*name, model) || !parse_vector(*text, origin) || std::hypot(origin.x - at.x, origin.y - at.y) > radius) continue;
+            if (!iequals(e.classname(), "misc_model") || !text || !name || std::none_of(models.begin(), models.end(), [&](const std::string& m) { return iequals(m, *name); }) || !parse_vector(*text, origin) || std::hypot(origin.x - at.x, origin.y - at.y) > radius) continue;
             if (std::find(removed_.begin(), removed_.end(), e.id) == removed_.end()) removed_.push_back(e.id);
         }
         if (removed_.empty()) return;
         editor_.live("Remove scattered models", [&](MapEdit& e) { return e.remove(removed_); });
         return;
     }
-    if (!height_ || copies_.size() >= 500) return;
-    std::vector<Vec3> others;
-    for (const Copy& c : copies_) others.push_back(c.at);
+    if (!height_ || copies_.size() >= 500 || models.empty()) return;
+    std::vector<double> spaces;
+    for (const std::string& m : models) spaces.push_back(space_of(m));
+    struct Other { Vec3 at; double space; };
+    std::vector<Other> others;
+    for (const Copy& c : copies_) others.push_back({c.at, spaces[c.model]});
     for (const Entity& e : map.entities) {
         Vec3 origin;
-        if (const std::string* text = e.find("origin"); text && iequals(e.classname(), "misc_model") && parse_vector(*text, origin)) others.push_back(origin);
+        const std::string *text = e.find("origin"), *name = e.find("model");
+        if (!iequals(e.classname(), "misc_model") || !text || !name || !parse_vector(*text, origin)) continue;
+        // Those of this stroke are in the map already.
+        const bool ours = std::any_of(copies_.begin(), copies_.end(), [&](const Copy& c) { return c.at == origin; });
+        if (!ours && std::hypot(origin.x - at.x, origin.y - at.y) < radius + 1024) others.push_back({origin, space_of(*name)});
     }
     std::uniform_real_distribution<double> any(0, 1);
     bool more = false;
     for (int i = 0; i < 24; ++i) {
         const double turn = any(random_) * 2 * std::numbers::pi, away = radius * std::sqrt(any(random_));
         const Vec3 p{at.x + std::cos(turn) * away, at.y + std::sin(turn) * away, 0};
-        if (std::any_of(others.begin(), others.end(), [&](Vec3 o) { return std::hypot(o.x - p.x, o.y - p.y) < gap; })) continue;
+        const std::size_t kind = std::min(static_cast<std::size_t>(any(random_) * static_cast<double>(models.size())), models.size() - 1);
+        // Grass may stand under a tree, so the smaller of the two counts.
+        if (std::any_of(others.begin(), others.end(), [&](const Other& o) { return std::hypot(o.at.x - p.x, o.at.y - p.y) < std::min(o.space, spaces[kind]) * apart; })) continue;
         const auto z = height_->at(p.x, p.y);
         if (!z) continue;
-        copies_.push_back({{std::round(p.x), std::round(p.y), std::round(*z) - 1}, std::floor(any(random_) * 360), std::round((1 + (any(random_) * 2 - 1) * vary) * 100) / 100});
-        others.push_back(copies_.back().at);
+        if (flat_only_) {
+            const auto level = [&](double x, double y) { return height_->at(p.x + x, p.y + y).value_or(*z); };
+            if (std::hypot(level(16, 0) - level(-16, 0), level(0, 16) - level(0, -16)) > 32 * 0.85) continue; // about 40 degrees
+        }
+        copies_.push_back({{std::round(p.x), std::round(p.y), std::round(*z) - 1}, std::floor(any(random_) * 360), std::round((1 + (any(random_) * 2 - 1) * vary) * 100) / 100, kind});
+        others.push_back({copies_.back().at, spaces[kind]});
         more = true;
     }
     if (!more) return;
@@ -189,7 +214,7 @@ void TerrainTool::scatter(Vec3 at, bool remove) {
             std::snprintf(origin, sizeof origin, "%.10g %.10g %.10g", c.at.x + 0.0, c.at.y + 0.0, c.at.z + 0.0);
             std::snprintf(angle, sizeof angle, "%.10g", c.angle);
             std::snprintf(scale, sizeof scale, "%.4g", c.scale);
-            for (const auto& [key, value] : {std::pair<const char*, std::string>{"origin", origin}, {"angle", angle}, {"modelscale", scale}, {model_solid_key, "shape"}, {"model", model}}) {
+            for (const auto& [key, value] : {std::pair<const char*, std::string>{"origin", origin}, {"angle", angle}, {"modelscale", scale}, {model_solid_key, "shape"}, {"model", models[c.model]}}) {
                 if (auto s = e.set_key(*made, key, value); !s) return s;
             }
             const ObjectId id = *made;
@@ -297,7 +322,7 @@ void TerrainTool::input(const PaneInput& pane) {
     if (mode == GroundMode::shape) return shape_input(pane);
     const ImGuiIO& io = ImGui::GetIO();
     if (mode == GroundMode::scatter && !pressed_ && pane.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        if (model.empty()) return editor_.report(Severity::warning, "Choose a model in Assets first, such as a tree. Then hold the button on the ground.");
+        if (models.empty()) return editor_.report(Severity::warning, "Choose what to scatter in the Ground window first, such as Trees. Then hold the button on the ground.");
         copies_.clear(), removed_.clear();
         height_ = std::make_unique<GroundHeight>(editor_.document().content());
     }
@@ -505,17 +530,51 @@ void TerrainTool::draw_window(const std::function<void(const std::string&, float
     }
     ImGui::SeparatorText("Brush");
     for (const GroundMode m : {GroundMode::raise, GroundMode::lower, GroundMode::smooth, GroundMode::flatten, GroundMode::paint, GroundMode::erase}) tool(m);
-    if (button(names[8], helps[8], mode == GroundMode::scatter, wide)) cancel(), mode = GroundMode::scatter;
+    if (button(names[8], helps[8], mode == GroundMode::scatter, wide)) {
+        cancel(), mode = GroundMode::scatter;
+        // Something to begin with.
+        if (models.empty() && editor_.assets) {
+            for (const Plant& p : plants()) if (p.group == Plant::Group::trees && editor_.assets->vfs->contains(std::string(plant_folder) + p.file + ".md3")) models.push_back(std::string(plant_folder) + p.file + ".md3");
+        }
+    }
     if (mode != GroundMode::create && mode != GroundMode::shape) {
         slider("Size", radius, 32, 2048, "Of the brush, in units.");
         if (mode < GroundMode::paint) slider("Strength", strength, 8, 1024, "How fast the ground moves.");
         if (mode == GroundMode::paint) texture("Texture", editor_.settings.texture);
         if (mode == GroundMode::scatter) {
-            slider("Distance", gap, 16, 1024, "At least this far from one to the next.");
+            slider("Distance", apart, 0.4, 5, "1 is the usual distance for each kind. Smaller gives a thick forest.", "%.1f x");
             slider("Sizes vary", vary, 0, 0.8, "0 gives all of them the same size.", "%.2f", false);
+            ImGui::Checkbox("Not on steep places", &flat_only_);
+            // One click takes a whole group. The pictures below turn single kinds on and off.
+            const auto path = [](const Plant& p) { return std::string(plant_folder) + p.file + ".md3"; };
+            const auto on = [&](const std::string& name) { return std::find(models.begin(), models.end(), name) != models.end(); };
+            std::vector<const Plant*> here;
+            for (const Plant& p : plants()) if (editor_.assets && editor_.assets->vfs->contains(path(p))) here.push_back(&p);
+            column = 0;
+            for (const auto group : {Plant::Group::trees, Plant::Group::bushes, Plant::Group::grass, Plant::Group::rocks, Plant::Group::dry, Plant::Group::snow}) {
+                std::vector<std::string> all;
+                for (const Plant* p : here) if (p->group == group) all.push_back(path(*p));
+                if (all.empty()) continue;
+                if (column++ % 3) ImGui::SameLine(0, gap_x);
+                if (button(to_string(group), "Takes all of these, mixed. Click pictures below to change the mix.", models == all, third)) models = all;
+            }
+            const float small = (wide - gap_x * 5) / 6;
+            column = 0;
+            for (const Plant* p : here) {
+                if (!draw_model) break;
+                const std::string name = path(*p);
+                if (column++ % 6) ImGui::SameLine(0, gap_x);
+                if (draw_model(name, small, on(name))) {
+                    if (on(name)) std::erase(models, name);
+                    else models.push_back(name);
+                }
+                tooltip((std::string(p->name) + "\nClick to add it to the mix or to take it out.").c_str());
+            }
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wide);
-            if (model.empty()) ImGui::TextColored(colors::selected, "Choose a model in Assets first, such as a tree or a rock.");
-            else ImGui::TextDisabled("%s", model.c_str());
+            if (here.empty()) ImGui::TextDisabled("Set up your game folder to get trees and plants.");
+            if (models.empty()) ImGui::TextColored(colors::selected, "Choose a group or some pictures, or a model in Assets.");
+            else if (models.size() == 1 && !find_plant(models[0])) ImGui::TextDisabled("%s, from Assets", models[0].c_str());
+            else ImGui::TextDisabled("Hold the button on the ground. Shift takes these away.");
             ImGui::PopTextWrapPos();
         }
     }
@@ -533,7 +592,22 @@ void TerrainTool::draw_window(const std::function<void(const std::string&, float
         if (what.height[0]) changed |= slider(what.height, s.height, shape == GroundShape::tunnel ? 80 : 8, shape == GroundShape::tunnel ? 512 : 2048, "In units. A player is 72 high.");
         if (way || shape == GroundShape::plateau) changed |= slider("Soft sides", s.edge, 16, 1024, "How far the slope beside it reaches.");
         if (shape == GroundShape::road) changed |= slider("Evenness", s.even, 0, 1, "0 follows every hill, 1 makes one straight slope from end to end.", "%.2f", false);
-        if (shape == GroundShape::tunnel) changed |= slider("Deeper", s.deeper, 0, 512, "How far it goes down in the middle. It goes as deep as it needs to by itself.", "%.0f", false);
+        if (shape == GroundShape::tunnel) {
+            const float half = (wide - gap_x) / 2;
+            if (button("Above the ground", "The floor stays level with the ground. Where there is no hill, a mountain rises over it.", s.above, half)) s.above = true, changed = true;
+            ImGui::SameLine(0, gap_x);
+            if (button("Below the ground", "The way goes down, and the ground above stays as it is.", !s.above, half)) s.above = false, changed = true;
+            if (s.above) {
+                changed |= slider("Mountain", s.rock, 48, 1024, "Rock above the ceiling, in units. A hill that is already there stays as it is.");
+                changed |= slider("Mountain sides", s.slope, 96, 2048, "How far the sides of the mountain reach. Smaller is steeper.");
+                bool rock = !s.rock_paint.empty();
+                if (ImGui::Checkbox("Paint the mountain", &rock)) s.rock_paint = rock ? editor_.settings.texture : std::string(), changed = true;
+                tooltip("Gives the mountain a texture of its own, such as rock.");
+                if (rock) changed |= texture("Mountain rock", s.rock_paint);
+                if (ImGui::Button("Another mountain", {wide, 0})) ++s.seed, changed = true;
+                tooltip("The same size, with other bumps.");
+            } else changed |= slider("Deeper", s.deeper, 0, 512, "How far it goes down in the middle. It goes as deep as it needs to by itself.", "%.0f", false);
+        }
         if (walls) {
             changed |= ImGui::Checkbox(shape == GroundShape::tunnel ? "Round ceiling" : "Round", &s.round);
             ImGui::SameLine();

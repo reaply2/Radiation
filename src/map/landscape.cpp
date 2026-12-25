@@ -496,6 +496,43 @@ Result<GroundResult> hole(MapDocument& document, MapEdit& edit, const Ground& gr
     return out;
 }
 
+// Raises a mountain over the way of a tunnel, unless there is one. Higher ground stays.
+Result<bool> mountain(MapEdit& edit, Ground& ground, const GroundHeight& height, const GroundSpec& s, bool& full) {
+    std::vector<Vec3> corners = s.points;
+    for (Vec3& p : corners) p.z = 0;
+    const Way way(smooth_way(corners, 64));
+    const double size = way.length(), roof = s.height + s.thick, step = ground.spacing, flat = s.width / 2 + s.thick + step;
+    const double first = height.at(s.points.front().x, s.points.front().y).value_or(s.points.front().z), last = height.at(s.points.back().x, s.points.back().y).value_or(s.points.back().z);
+    if (std::abs(last - first) > size) return wrong("the tunnel would be too steep to walk.", "Put the ends further apart, or at the same height.");
+    double covered = 0;
+    for (double at = 0; at <= size; at += 8) {
+        const Vec3 p = way.at(at);
+        if (height.at(p.x, p.y).value_or(-1e30) >= first + (last - first) * at / size + roof) covered += 8;
+    }
+    if (covered >= std::max(size * 0.2, 64.0)) return false;
+    // Open ground in front of each end, then a steep side with the opening in it.
+    const double open = step * 3, need = open * 2 + step * 4 + 96;
+    if (size < need) return wrong("this is too short for a mountain with a tunnel.", "Click the ends at least " + std::to_string(static_cast<int>(std::ceil(need / 8)) * 8) + " units apart, or make the ground finer.");
+    const double front = std::clamp(s.rock * 0.8 + roof * 0.4, step * 2, (size - open * 2 - 96) / 2), side = std::max(s.slope, step * 2);
+    const auto part = [&](Vec3 p) { // of the full height
+        const auto near = way.near(p.x, p.y);
+        const double away = std::max(near.distance - flat, 0.0) * (1 + 0.35 * noise(s.seed + 3, p.x / 260, p.y / 260));
+        const double end = std::min(near.along, size - near.along) - open;
+        return std::pair{std::min(1.0, end / front * 1.6) * (1 - smooth(away / side)), near.along};
+    };
+    const Aabb area = way.wide(flat + side * 1.6 + step);
+    if (!s.rock_paint.empty()) ground.paint(area, s.rock_paint, [&](Vec3 p) { return part(p).first > 0.06; }, full);
+    ground.heights(area, [&](Vec3 p) {
+        const auto [w, along] = part(p);
+        if (w <= 0) return p.z;
+        const double bumps = 0.72 + 0.28 * (noise(s.seed, p.x / 300, p.y / 300) * 0.7 + noise(s.seed + 7, p.x / 120, p.y / 120) * 0.3);
+        const double top = first + (last - first) * along / size + roof + 24 + s.rock * bumps;
+        return top > p.z ? p.z + (top - p.z) * w : p.z;
+    });
+    if (auto st = ground.write(edit); !st) return st.error();
+    return true;
+}
+
 Result<GroundResult> tunnel(MapDocument& document, MapEdit& edit, Ground& ground, const GroundHeight& height, const GroundSpec& s) {
     std::vector<Vec3> corners = s.points;
     for (Vec3& p : corners) p.z = 0;
@@ -521,10 +558,11 @@ Result<GroundResult> tunnel(MapDocument& document, MapEdit& edit, Ground& ground
         }
         return out;
     };
-    double deep = std::max(s.deeper, 0.0);
+    double deep = s.above ? 0 : std::max(s.deeper, 0.0);
     std::pair<double, double> under = covered(deep);
     const auto fits = [&](double d) { return d * run * 2 <= size && std::min(first, last) - d - 18 >= lowest; };
-    while (under.second - under.first < 64 && fits(deep + 8)) deep += 8, under = covered(deep);
+    while (!s.above && under.second - under.first < 64 && fits(deep + 8)) deep += 8, under = covered(deep);
+    if (s.above && under.second - under.first < 64) return wrong("the mountain is too small for this tunnel.", "Click the ends further apart, make the tunnel lower, or make the ground finer.");
     if (under.second - under.first < 64) return wrong("there is not enough ground above this tunnel.", "Make it longer so that it can go deeper, lower its height, or lead it through a hill. On level ground it needs about " + std::to_string(static_cast<int>(roof * run * 2 + 128)) + " units.");
     if (std::min(first, last) - deep - 18 < lowest) return wrong("the tunnel is deeper than the ground goes.", "Lower the number at Deeper.");
     if (std::abs(last - first) + deep * 2 > size) return wrong("the tunnel would be too steep to walk.", "Put the ends further apart, or at the same height.");
@@ -679,7 +717,7 @@ Result<GroundResult> add_ground_shape(MapDocument& document, MapEdit& edit, cons
     GroundSpec s = given;
     for (const Vec3 p : s.points) if (!std::isfinite(p.x + p.y + p.z) || std::abs(p.x) > 65536 || std::abs(p.y) > 65536 || std::abs(p.z) > 65536) return wrong("a place is outside of the map.", "");
     if (s.points.empty() || (follows_path(s.shape) && (s.points.size() < 2 || s.points.size() > 64))) return wrong("this needs a start and an end.", "Click two or more places on the ground, at most 64.");
-    if (!(s.width >= 16 && s.width <= 16384 && s.height >= 0 && s.height <= 4096 && s.edge >= 0 && s.edge <= 8192 && s.deeper >= 0 && s.deeper <= 4096 && std::isfinite(s.even + s.paint_more))) return wrong("a size is too small or too large.", "");
+    if (!(s.width >= 16 && s.width <= 16384 && s.height >= 0 && s.height <= 4096 && s.edge >= 0 && s.edge <= 8192 && s.deeper >= 0 && s.deeper <= 4096 && s.rock >= 0 && s.rock <= 4096 && s.slope >= 0 && s.slope <= 8192 && std::isfinite(s.even + s.paint_more))) return wrong("a size is too small or too large.", "");
     s.even = std::clamp(s.even, 0.0, 1.0);
     s.thick = std::clamp(std::isfinite(s.thick) ? s.thick : 24.0, 16.0, 128.0);
     if (follows_path(s.shape)) {
@@ -694,6 +732,20 @@ Result<GroundResult> add_ground_shape(MapDocument& document, MapEdit& edit, cons
     if (!follows_path(s.shape) && s.shape != GroundShape::hole) return stamp(edit, ground, s);
     const GroundHeight height(document.content());
     if (s.shape == GroundShape::hole) return hole(document, edit, ground, height, s);
+    if (s.shape == GroundShape::tunnel && s.above) {
+        bool full = false;
+        const auto raised = mountain(edit, ground, height, s, full);
+        if (!raised) return raised.error();
+        if (*raised) {
+            Ground after(document.content());
+            auto out = tunnel(document, edit, after, GroundHeight(document.content()), s);
+            if (out && full && out->note.empty()) out->note = full_note;
+            return out;
+        }
+        auto out = tunnel(document, edit, ground, height, s);
+        if (out && out->note.empty()) out->note = "Built through the hill that is already here.";
+        return out;
+    }
     if (s.shape == GroundShape::tunnel) return tunnel(document, edit, ground, height, s);
     return along_way(edit, ground, height, s);
 }

@@ -60,6 +60,15 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         else list->AddRectFilled(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGuiCol_FrameBg));
         list->AddRect(at, {at.x + side, at.y + side}, ImGui::GetColorU32(ImGui::IsItemHovered() ? colors::accent : colors::quiet));
     };
+    views_.tools().terrain.draw_model = [this](const std::string& name, float side, bool on) {
+        const ImVec2 at = ImGui::GetCursorScreenPos(), end{at.x + side, at.y + side};
+        const bool pressed = ImGui::InvisibleButton(name.c_str(), {side, side});
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        list->AddRectFilled(at, end, ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
+        if (const auto* picture = browser_.thumbnails().get(normalize_asset_name(name)); picture && picture->texture) list->AddImage(static_cast<ImTextureID>(picture->texture), at, end, {0, 0}, {1, 1}, on ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 130));
+        list->AddRect(at, end, ImGui::GetColorU32(on ? colors::selected : ImGui::IsItemHovered() ? colors::accent : colors::quiet), 3, 0, on ? 2.0f : 1.0f);
+        return pressed;
+    };
     actions_.set_changed_keys(editor_.settings.shortcuts);
     script_.play = &play_;
     views_.leak_line = [this]() -> const std::vector<Vec3>& { return play_.leak_line(); };
@@ -1206,7 +1215,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
     ImGui::End();
     if (map_shown && views_.tools().tool() == Tool::terrain) {
         TerrainTool& ground = views_.tools().terrain;
-        if (browser_.chosen_kind() == AssetKind::model && !browser_.chosen().empty()) ground.model = browser_.chosen();
+        if (browser_.chosen_kind() == AssetKind::model && !browser_.chosen().empty()) ground.use_model(browser_.chosen());
         const float unit = ImGui::GetFontSize();
         ImGui::SetNextWindowPos({map_corner.x + unit * 0.7f, map_corner.y + unit * 6}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Ground", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing)) ground.draw_window(views_.tools().draw_texture);

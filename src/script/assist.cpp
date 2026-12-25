@@ -562,6 +562,26 @@ std::vector<NodeOffer> understand(const std::vector<NodeOffer>& offers, std::str
     return out;
 }
 
+// Whether a node needs something that this map does not have.
+static bool lacks(const NodeOffer& o, const AssistPlace& place) {
+    if (!place.names || o.kind != NodeKind::action) return false;
+    const MapNames& map = *place.names;
+    return std::any_of(o.settings.begin(), o.settings.end(), [&](const ScriptArg& a) {
+        if (a.optional) return false;
+        switch (a.type) {
+        case ArgType::spline: return map.splines.empty();
+        case ArgType::speaker: return map.speakers_known && map.speakers.empty();
+        case ArgType::entity:
+        case ArgType::marker:
+            return std::none_of(map.targetnames.begin(), map.targetnames.end(), [&](const auto& n) {
+                if (a.type == ArgType::marker && !n.classname.starts_with("path_corner") && n.classname != "info_train_spline_control") return false;
+                return !place.catalogue || !unfit(*place.catalogue, map, o.name, n.name);
+            });
+        default: return false;
+        }
+    });
+}
+
 std::vector<const NodeOffer*> usually_next(const std::vector<NodeOffer>& offers, const AssistPlace& place, bool events) {
     std::vector<const NodeOffer*> out;
     const auto take = [&](const std::string& what) {
@@ -571,7 +591,7 @@ std::vector<const NodeOffer*> usually_next(const std::vector<NodeOffer>& offers,
             if (o.name != name || (o.kind == NodeKind::event) != events || o.kind == NodeKind::call) continue;
             if (!word.empty() && (o.args.empty() || std::find(o.args.begin(), o.args.end(), word) == o.args.end())) continue;
             if (events && word.empty() && !o.args.empty() && o.settings.empty()) continue; // one that the game sends
-            if (std::find(out.begin(), out.end(), &o) == out.end() && out.size() < 7) out.push_back(&o);
+            if (std::find(out.begin(), out.end(), &o) == out.end() && out.size() < 7 && !lacks(o, place)) out.push_back(&o);
             return;
         }
     };
@@ -858,6 +878,37 @@ Result<NodeId> apply_fix(Graph& graph, const GraphProblem& p) {
 }
 
 // ---- What runs what
+
+bool fix_is_safe(const GraphProblem& p) {
+    using Kind = ScriptFix::Kind;
+    if (fix_label(p).empty()) return false;
+    switch (p.fix.kind) {
+    case Kind::name:
+    case Kind::value:
+    case Kind::wait_before:
+    case Kind::to_top:
+    case Kind::add_brackets:
+    case Kind::add_wait:
+    case Kind::add_number: return true;
+    default: return false; // takes something away, or leaves an empty event behind
+    }
+}
+
+std::size_t repair_all(Graph& graph, const std::function<std::vector<GraphProblem>(const Graph&)>& check, std::size_t most) {
+    std::size_t done = 0;
+    std::set<std::pair<NodeId, std::string>> tried; // one that comes back is left alone
+    while (done < most) {
+        const std::vector<GraphProblem> problems = check(graph);
+        bool any = false;
+        for (const GraphProblem& p : problems) {
+            if (!fix_is_safe(p) || !tried.insert({p.node, p.message}).second || !apply_fix(graph, p)) continue;
+            ++done, any = true;
+            break;
+        }
+        if (!any) break;
+    }
+    return done;
+}
 
 std::vector<std::pair<NodeId, NodeId>> told_events(const Graph& graph) {
     std::multimap<std::pair<std::string, std::string>, NodeId> heard;

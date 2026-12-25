@@ -1,4 +1,5 @@
 #include "script/assist.h"
+#include "script/ideas.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -121,6 +122,77 @@ TEST_CASE("What usually comes next is there, and names are filled in", "[script]
     NodeOffer offer = *move;
     fill_in(offer, w.place(w.last));
     CHECK(offer.args.at(0) == "gate_top");
+}
+
+TEST_CASE("Only what this map can do is suggested", "[script][assist]") {
+    World w;
+    const auto has = [&](std::string_view name) {
+        const auto next = usually_next(w.offers, w.place(w.last), false);
+        return std::any_of(next.begin(), next.end(), [&](const NodeOffer* o) { return o->name == name; });
+    };
+    CHECK(has("gotomarker"));
+    w.names.targetnames.erase(w.names.targetnames.begin()); // the marker
+    CHECK_FALSE(has("gotomarker"));
+    CHECK(has("playsound"));
+}
+
+TEST_CASE("All mistakes are repaired in one go", "[script][assist]") {
+    World w;
+    w.graph.change(w.last)->name = "gotomaker";
+    w.graph.change(w.last)->args[0] = "gate_tpo";
+    const auto check = [&](const Graph& g) { return check_graph(g, compile_graph(g, catalogue(), GameKind::etlegacy), {&catalogue(), GameKind::etlegacy, &w.names, {}, {}, {}}); };
+    // The wrong marker is seen only after the action has its right name.
+    CHECK(repair_all(w.graph, check) == 2);
+    CHECK(w.graph.find(w.last)->name == "gotomarker");
+    CHECK(w.graph.find(w.last)->args[0] == "gate_top");
+    CHECK(repair_all(w.graph, check) == 0);
+}
+
+TEST_CASE("Ideas for a map work without a mistake, and go away once they are used", "[script][assist][ideas]") {
+    MapContent map;
+    const auto thing = [&](std::initializer_list<std::pair<const char*, const char*>> keys) {
+        Entity e;
+        e.id = map.next_id++;
+        for (const auto& [key, value] : keys) e.keys.push_back({key, value});
+        map.entities.push_back(e);
+    };
+    thing({{"classname", "worldspawn"}});
+    thing({{"classname", "func_door"}, {"targetname", "gate"}, {"origin", "0 0 0"}});
+    thing({{"classname", "func_door"}, {"targetname", "far_gate"}, {"origin", "9000 0 0"}});
+    thing({{"classname", "func_door"}, {"origin", "0 0 0"}}); // opens by itself
+    thing({{"classname", "func_button"}, {"origin", "100 0 0"}});
+    thing({{"classname", "script_mover"}, {"targetname", "lift"}, {"origin", "0 500 0"}});
+    thing({{"classname", "path_corner"}, {"targetname", "low"}, {"origin", "0 500 0"}});
+    thing({{"classname", "path_corner"}, {"targetname", "high"}, {"origin", "0 500 300"}});
+    thing({{"classname", "func_explosive"}, {"targetname", "wall"}, {"origin", "0 900 0"}});
+    thing({{"classname", "trigger_objective_info"}, {"target", "wall"}, {"shortname", "Old Wall"}, {"origin", "0 900 0"}});
+    thing({{"classname", "team_WOLF_checkpoint"}, {"origin", "0 1200 0"}});
+    thing({{"classname", "trigger_flagonly_multiple"}, {"spawnflags", "1"}, {"origin", "0 1500 0"}});
+    Graph graph;
+    std::set<std::string> titles;
+    for (int turn = 0; turn < 20; ++turn) {
+        const auto ideas = script_ideas(map, graph);
+        if (ideas.empty()) break;
+        INFO(ideas[0].title);
+        CHECK(titles.insert(ideas[0].title).second);
+        CHECK_FALSE(ideas[0].why.empty());
+        for (const ScriptIdea::Name& n : ideas[0].names) {
+            for (Entity& e : map.entities) if (e.id == n.id) e.keys.push_back({n.key, n.value});
+        }
+        const auto made = add_idea(graph, ideas[0]);
+        REQUIRE(made);
+        CHECK(made->size() == ideas[0].chains.size());
+        const MapNames names = MapNames::from(map);
+        for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+            for (const GraphProblem& p : check_graph(graph, compile_graph(graph, catalogue(), game), {&catalogue(), game, &names, {}, {}, {}})) {
+                INFO(p.message);
+                CHECK(p.severity < Severity::warning);
+            }
+        }
+    }
+    CHECK(script_ideas(map, graph).empty());
+    CHECK(titles == std::set<std::string>{"Set up the match", "Open gate with button_1", "Open far_gate when a player comes near", "Move lift to and fro", "Tell everybody when Old Wall is destroyed", "Tell everybody who takes checkpoint_1",
+                                          "Win when the Allies bring it to flagonly_multiple_1", "Tell players what to do when they spawn"});
 }
 
 TEST_CASE("Mistakes in a script can be repaired with one click", "[script][assist]") {

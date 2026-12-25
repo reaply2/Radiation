@@ -195,6 +195,7 @@ void Editor::mount() {
             // Watch every folder that can hold files.
             std::vector<fs::path> folders;
             for (const AssetSource& source : assets->vfs->sources()) {
+                if (source.path.is_relative()) continue; // our own plants, see Vfs::add_plants
                 const fs::path folder = source.type == AssetSource::Type::pk3 ? source.path.parent_path() : source.path;
                 if (std::find(folders.begin(), folders.end(), folder) == folders.end()) folders.push_back(folder);
             }

@@ -29,6 +29,7 @@ struct Model {
 };
 
 Result<Model> parse_model(std::string_view data);
+std::string write_model(const Model& model); // as MD3, which reaches 511 units to each side
 
 // A model without pictures of its own gets them from a .skin file next to it,
 // as the crates of engineers do. The game does so with the key "skin".

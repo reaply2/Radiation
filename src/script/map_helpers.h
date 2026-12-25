@@ -10,6 +10,7 @@
 
 namespace spline {
 
+std::optional<Vec3> entity_middle(const Entity& entity); // of its brushes, or its origin
 // The middle of the thing with this targetname or script name.
 std::optional<Vec3> place_of(const MapContent& map, std::string_view name);
 // Gives what went wrong, for people.

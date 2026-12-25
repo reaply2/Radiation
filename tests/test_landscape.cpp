@@ -180,8 +180,8 @@ TEST_CASE("A road is level across, keeps its ends and gets its own texture", "[g
 
 TEST_CASE("One can walk through a tunnel, and the ground around it stays closed", "[ground][landscape][tunnel]") {
     const double spacing = GENERATE(32.0, 64.0, 128.0);
-    const bool level = GENERATE(false, true), round = GENERATE(false, true), bent = GENERATE(false, true);
-    CAPTURE(spacing, level, round, bent);
+    const bool level = GENERATE(false, true), round = GENERATE(false, true), bent = GENERATE(false, true), above = GENERATE(false, true);
+    CAPTURE(spacing, level, round, bent, above);
     Land land(3072, spacing);
     if (!level) {
         GroundSpec hill = shape(GroundShape::hill, {{1536, 1536, 0}});
@@ -189,7 +189,8 @@ TEST_CASE("One can walk through a tunnel, and the ground around it stays closed"
         REQUIRE(land.add(hill));
     }
     GroundSpec s = shape(GroundShape::tunnel, bent ? std::vector<Vec3>{{300, 1300, 0}, {1500, 1700, 0}, {2800, 1400, 0}} : std::vector<Vec3>{{300, 1336, 0}, {2800, 1700, 0}});
-    s.width = 160, s.height = 128, s.round = round, s.paint = "test/road";
+    s.width = 160, s.height = 128, s.round = round, s.paint = "test/road", s.above = above;
+    if (above) s.rock_paint = "test/rock";
     const auto made = land.add(s);
     REQUIRE(made);
     const auto walls = land.walls({made->objects[0]});
@@ -204,6 +205,13 @@ TEST_CASE("One can walk through a tunnel, and the ground around it stays closed"
         solids.push_back({box, *hull});
     }
     REQUIRE(walls.size() >= 4);
+    if (above && level) {
+        // The floor stays where the ground was, and there is rock over it.
+        for (const Solid& w : solids) CHECK(w.box.min.z >= -17);
+        const Vec3 middle = smooth_way(s.points, 16)[smooth_way(s.points, 16).size() / 2];
+        CHECK(land.heights(middle.x, middle.y).back() > 128 + 24 + 60);
+        CHECK(land.heights(100, 100).back() == 0);
+    }
     CHECK(made->objects.size() > 1); // lamps
     land.check_joined();
     // Down the middle and near both sides: something to stand on, and room for a player.
@@ -246,7 +254,7 @@ TEST_CASE("One can walk through a tunnel, and the ground around it stays closed"
                 continue;
             }
             if (off == 0.0) {
-                if (i > 1 && std::abs(feet - before) > 18) ++jumps;
+                if (i > 1 && std::abs(feet - before) > 18) ++jumps, UNSCOPED_INFO("jump at " << p.x << " " << p.y << " from " << before << " to " << feet);
                 before = feet;
             }
             for (const double z : floors) if (z > feet + 19 && z < feet + 72) ++blocked;
@@ -276,6 +284,10 @@ TEST_CASE("Tunnels that cannot work say why", "[ground][landscape]") {
     std::string error;
     CHECK_FALSE(land.add(shape(GroundShape::tunnel, {{800, 1000, 0}, {1200, 1000, 0}}), &error));
     CHECK(error.find("not enough ground") != std::string::npos);
+    GroundSpec low = shape(GroundShape::tunnel, {{800, 1000, 0}, {1200, 1000, 0}});
+    low.above = true;
+    CHECK_FALSE(land.add(low, &error));
+    CHECK(error.find("too short") != std::string::npos);
     GroundSpec s = shape(GroundShape::tunnel, {{100, 1000, 0}, {1900, 1000, 0}});
     s.height = 40;
     CHECK_FALSE(land.add(s, &error));

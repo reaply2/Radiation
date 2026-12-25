@@ -42,6 +42,9 @@ public:
     void forget_test();
     void hide_bottom() { bottom_open_ = false; }
     void repair(const GraphProblem& problem);
+    void repair_everything(); // that needs no decision
+    void use_idea(const ScriptIdea& idea);
+    void open_ideas() { ideas_opening_ = true; } // the list of them
     void select(NodeId id) { selected_ = {id}; }
 
     // What a lesson wants next. The place to click gets a frame.
@@ -68,6 +71,7 @@ public:
     ImVec2 node_place(NodeId id) const; // the middle of its title
     ImVec2 pin_place(NodeId id, int pin, bool output) const;
     ImVec2 empty_place() const;         // a free spot on the canvas
+    ImVec2 ghost_place() const { return ghost_shown_ ? ImVec2{(ghost_low_.x + ghost_high_.x) / 2, (ghost_low_.y + ghost_high_.y) / 2} : ImVec2{-1, -1}; }
     ImVec2 middle() const { return {origin_.x + size_.x / 2, origin_.y + size_.y / 2}; }
     void look(float x, float y, float zoom) { pan_ = {x, y}, zoom_ = zoom, frame_ = Frame::none; }
     bool testing() const { return test_job_ != nullptr || test_due_ || test_later_; }
@@ -131,6 +135,11 @@ private:
     bool draw_overview(ImDrawList* list, ImVec2 low, ImVec2 high); // true while the mouse is on it
     void go_to(float x, float y, float w, float h);
     void draw_health(); // the worst mistake, or that there is none
+    void draw_ideas();
+    void find_ghost();  // what probably comes after the selected node
+    void draw_ghost(ImDrawList* list);
+    void take_ghost();
+    void repair_all_button();
     bool hinted(LessonState::Do what, NodeId node = 0) const { return hint_ && hint_->what == what && hint_->node == node; }
     void frame_item(); // around what was drawn last
     void point_at(ImDrawList* list, ImVec2 place, float radius, const char* text);
@@ -164,6 +173,12 @@ private:
     NodeId pressed_ = 0; // selected alone when the mouse did not move
 
     std::vector<NodeOffer> offers_;
+    std::vector<NodeOffer> ghosts_; // what may come next, with settings
+    std::size_t ghost_ = 0;
+    std::pair<NodeId, int> ghost_from_{};
+    std::pair<NodeId, std::uint64_t> ghost_for_{}; // and the version of the script
+    ImVec2 ghost_low_{}, ghost_high_{};
+    bool ghost_shown_ = false, ideas_opening_ = false;
     std::vector<const NodeOffer*> found_;
     std::vector<const NodeOffer*> usual_; // often come next
     std::vector<NodeOffer> typed_;         // what the text means, with settings
