@@ -16,7 +16,7 @@ also: Path, Connect
 - **Curved** adds a point between two others that bends the line. Drag it to make a curve wider.
 - **Play** moves a dot along the path, to see whether it looks right. The real speed is in the script.
 
-The points get names in a row, such as `path_1`, `path_2` and `path_3`. The nodes [Follow a path](node-followspline) and [Follow a path to its end](node-followpath) let something drive along it. A complete truck comes with the objective **Escort a vehicle**.
+The points get names in a row, such as `path_1`, `path_2` and `path_3`. The nodes [Follow a path](node-followspline) and [Follow a path to its end](node-followpath) let something drive along it. For a truck or a tank, use the button **Truck** instead: it makes the vehicle, its way and its script together, see [Escort a vehicle](objective-vehicle).
 
 ## Connect two things
 

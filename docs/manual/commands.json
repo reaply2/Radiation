@@ -462,6 +462,12 @@
   "name": "Path"
  },
  {
+  "help": "A truck or a tank that players escort. Click where it starts, then along the way that it drives.",
+  "id": "tool.vehicle",
+  "keys": "",
+  "name": "Truck or tank"
+ },
+ {
   "help": "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.",
   "id": "tool.terrain",
   "keys": "M",

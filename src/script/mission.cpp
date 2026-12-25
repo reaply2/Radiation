@@ -78,14 +78,19 @@ Result<MissionResult> add_mission(const MissionSpec& s, MapDocument& document, M
     for (std::size_t i = 0; i < s.stages.size(); ++i) {
         const MissionStage& stage = s.stages[i];
         TemplateOptions o;
-        o.id = stage.id, o.name = stage.name, o.allies_attack = s.allies_attack, o.heading = heading, o.brushes = stage.brushes, o.texture = s.texture, o.extent = s.extent;
+        o.id = stage.id, o.name = stage.name, o.allies_attack = s.allies_attack, o.heading = heading, o.brushes = stage.brushes, o.texture = s.texture, o.extent = s.extent, o.floor = s.floor ? Floor([&s](double x, double y, double z) { return std::optional(s.floor(x, y, z)); }) : Floor();
         o.place = on_floor(stage.place ? *stage.place : s.from + line * ((i + 1.0) / static_cast<double>(s.stages.size())));
+        if (stage.id == "vehicle") {
+            // It arrives where the stage is, and comes from the direction of the one before.
+            const double part = far / static_cast<double>(s.stages.size());
+            o.route = {on_floor(o.place - normalized(Vec3{line.x, line.y, 0}) * std::clamp(part * 0.6, 640.0, 3072.0)), o.place};
+        }
         auto made = add_template(o, document, edit, catalogue, graph);
         if (!made) return made.error();
         std::vector<ObjectId> mine = made->objects;
         const std::string& base = made->base;
         out.bases.push_back(base);
-        done.push_back(stage.id == "documents" ? Done{base + "_goal", "death"} : stage.id == "bridge" ? Done{base, "built final"} : stage.id == "vehicle" ? Done{base, "trigger go2"} :
+        done.push_back(stage.id == "documents" ? Done{base + "_goal", "death"} : stage.id == "bridge" ? Done{base, "built final"} : stage.id == "vehicle" ? Done{base, made->done} :
                        stage.id == "flag" ? Done{base, s.allies_attack ? "trigger allied_capture" : "trigger axis_capture"} : Done{base, "death"});
         if (stage.spawns_move && stage.id != "flag") {
             std::vector<ObjectId> places;
@@ -117,7 +122,8 @@ Result<MissionResult> add_mission(const MissionSpec& s, MapDocument& document, M
         if (id == "dynamite" || id == "bridge") t += "\t\tsetstate " + base + "_area" + state;
         if (id == "bridge") t += "\t\tsetstate " + base + "_materials" + state;
         if (id == "documents") t += "\t\tsetstate " + base + "_goal" + state;
-        if (id == "vehicle") t += "\t\tsetstate " + base + "_stop1" + state + "\t\tsetstate " + base + "_stop2" + state;
+        if (id == "vehicle" && s.stages[i].brushes.empty()) t += open ? "\t\ttrigger " + base + " unlock\n" : "\t\taccum $" + base + "_locked set 1\n";
+        else if (id == "vehicle") t += "\t\tsetstate " + base + "_stop1" + state + "\t\tsetstate " + base + "_stop2" + state;
         if (id == "flag") t += "\t\tsetstate " + base + state;
         return t;
     };
@@ -142,9 +148,10 @@ Result<MissionResult> add_mission(const MissionSpec& s, MapDocument& document, M
     // The areas look for what they belong to in their first moments, see
     // Think_SetupObjectiveInfo in g_trigger.c, so they are locked a little later.
     // Each does it in a script of its own, where no other event can cut the wait short.
-    const auto lock = [&](const std::string& block, const std::string& what) { add_script_text(graph, block + "\n{\n\tspawn\n\t{\n\t\twait 500\n" + what + "\t}\n}\n"); };
+    const auto lock = [&](const std::string& block, const std::string& what, bool later = true) { add_script_text(graph, block + "\n{\n\tspawn\n\t{\n" + (later ? "\t\twait 500\n" : "") + what + "\t}\n}\n"); };
     for (std::size_t i = 0; i < s.stages.size(); ++i) {
-        if (s.in_order && i) lock(out.bases[i] + (s.stages[i].id == "vehicle" ? "_stop2" : "_area"), wait_for(i, false));
+        const bool model = s.stages[i].id == "vehicle" && s.stages[i].brushes.empty();
+        if (s.in_order && i) lock(out.bases[i] + (model ? "" : s.stages[i].id == "vehicle" ? "_stop2" : "_area"), wait_for(i, false), !model);
         const std::string forward = out.bases[i] + "_forward_area";
         if (s.stages[i].spawns_move && s.stages[i].id != "flag") lock(forward, "\t\tsetstate " + forward + " invisible\n"); // nobody can choose it yet
     }

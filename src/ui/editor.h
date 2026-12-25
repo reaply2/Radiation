@@ -161,6 +161,8 @@ public:
     // A ready-made objective: things in the map and nodes in the script.
     Extent extent() const; // how large loaded models are
     bool add_objective(TemplateOptions options);
+    bool can_drive_on(const SceneObject& object) const; // ground, floors and streets, but no models and no areas
+    Floor road_floor() const; // the height of such things just below a place
     // Changes the map and the script as one undo step.
     bool edit_both(const std::string& what, const std::function<Status(MapEdit&, Graph&)>& change);
 

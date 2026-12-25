@@ -102,6 +102,7 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Cut | C | Draw a line across a brush, then press Enter or choose the part to keep |
 | Hollow, Cut out, Join | | Make a selected block hollow, cut its shape out of what it touches, or make one brush of several |
 | Objective... | F6 | Ready-made objectives, see below |
+| Truck | | A truck or a tank that players escort. Click where it starts, then along the way that it drives, and press Enter |
 | Path | | Click point after point. Trains and vehicles follow it |
 | More things... | E | All other entities, with a search |
 
@@ -209,9 +210,11 @@ NetRadiant and the game see ordinary brushes and entities.
 | Build a bridge | Engineers build it, and the others can blow it up. Until it is built, the game shows only crates beside it |
 | Command post | Either team can build it. Until then the game shows crates in its place |
 | Capture a flag | Who touches it gets the spawn points around it |
-| Escort a vehicle | It drives while an attacker is beside it, and stops in two places on its way. It has no health and needs no repairs |
+| Escort a vehicle | A truck or a tank of the game drives while an attacker is near, and stands still when nobody is. Draw its way with the button **Truck**. It has no health and needs no repairs |
 
-Each one gets a new block, which you can change afterwards. When you have shapes of your own selected, the window asks whether to use those instead. They then go away when the objective is destroyed. The ground cannot be used, because the whole ground would go away.
+**Truck** draws a way: click along the ground, drag a point to move it, click the line for a point between, and press Backspace to remove one. Corners become round, and the way follows hills and bridges. Select the vehicle later and press **Change the way...** in the Inspector. The script then follows the new way, and nodes that you put between two parts of it stay there.
+
+The others get a new block, which you can change afterwards. When you have shapes of your own selected, the window asks whether to use those instead. They then go away when the objective is destroyed. The ground cannot be used, because the whole ground would go away.
 
 The attackers win when the wall, the documents and the vehicle that you added are all done. The rest helps them, but does not count. Move everything where you want it afterwards. One Undo takes back the map and the script together. Bots do not know these objectives yet.
 

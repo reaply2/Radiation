@@ -1,6 +1,7 @@
 #pragma once
 // Ready-made objectives: the things in the map and the script that goes with them.
 #include "map/site.h"
+#include "map/vehicle.h"
 #include "script/graph.h"
 
 #include <optional>
@@ -29,6 +30,13 @@ struct TemplateOptions {
     // Of things that engineers build
     std::optional<Vec3> crates;  // where the crates stand, or beside it
     bool listed = true;          // on the list of objectives
+    // Of vehicles. With brushes, or with this, it is a simple block with three points to follow.
+    bool simple = false;
+    std::string vehicle = "truck";  // see vehicle_kinds()
+    std::vector<Vec3> route;     // corners of its way. Without them it goes straight on
+    double speed = 120;
+    bool escorted = true;        // it stands still while nobody is near
+    Floor floor;
     bool can_be_destroyed = true;
     double seconds = 0;          // how long building takes, 0 for the usual time
     Extent extent;               // how large models are, when somebody knows
@@ -38,6 +46,7 @@ struct TemplateResult {
     std::vector<ObjectId> objects;  // new things in the map, to select
     std::vector<NodeId> events;     // new events in the script
     std::string base;               // the targetname that everything of it begins with
+    std::string done;               // the event of its script that means it is done, for a vehicle
     std::string next;               // what is left to do for the user
 };
 // Changes the map and the graph. Both stay as they were when it fails, if the

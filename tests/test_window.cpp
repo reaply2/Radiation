@@ -7,6 +7,7 @@
 #include "mcp/transport.h"
 #include "map/solid.h"
 #include "map/terrain.h"
+#include "script/vehicle.h"
 #include "core/file_io.h"
 #include "place_data.h"
 #include "temp_dir.h"
@@ -1973,8 +1974,10 @@ TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
     }
     // What players would do, one after the other.
     if (!only) REQUIRE(editor.script.edit("Try it", [](Graph& g) {
-        add_script_text(g, "game_manager\n{\n\ttrigger try\n\t{\n\t\twait 2000\n\t\tsetglobalfog 0 1000 ( 0.5 0.5 0.5 ) 4096\n\t\twait 1100\n\t\tsetglobalfog 1 1000\n\t\talertentity old_wall_1\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 axis_capture\n"
-                           "\t\ttrigger bridge_1 \"built final\"\n\t\ttrigger truck_1 go1\n\t\twait 7000\n\t\ttrigger truck_1 go2\n\t\twait 7000\n\t\ttrigger game_manager allies_objective_done\n\t\twait 1000\n\t}\n}\nhelper\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\ttrigger game_manager try\n\t}\n}\n");
+        std::string beside; // somebody walks beside the truck
+        for (int i = 0; i < 18; ++i) beside += (i ? "\t\t" : "") + std::string("trigger truck_1 near\n\t\twait 1000\n");
+        add_script_text(g, std::string("game_manager\n{\n\ttrigger try\n\t{\n\t\twait 2000\n\t\tsetglobalfog 0 1000 ( 0.5 0.5 0.5 ) 4096\n\t\twait 1100\n\t\tsetglobalfog 1 1000\n\t\talertentity old_wall_1\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 allied_capture\n\t\ttrigger forward_flag_1 axis_capture\n"
+                           "\t\ttrigger bridge_1 \"built final\"\n\t\t") + beside + "\t\ttrigger game_manager allies_objective_done\n\t\twait 1000\n\t}\n}\nhelper\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\ttrigger game_manager try\n\t}\n}\n");
         return Status{};
     }));
     if (!only) REQUIRE(editor.edit("Helper", [&](MapEdit& e) -> Status {
@@ -2013,8 +2016,156 @@ TEST_CASE("The real game runs the ready-made objectives", "[.][realscript]") {
     CHECK(lived());
     if (!only && !std::getenv("SPLINE_OTHER_MAP")) {
         CHECK(output.find("GScript Action: setglobalfog 1 1000") != std::string::npos);
-        CHECK(output.find("GScript Action: accum 0 set 4") != std::string::npos); // the truck arrived
+        CHECK(output.find("GScript Event: trigger arrived") != std::string::npos); // the truck arrived
     }
+}
+
+TEST_CASE("A truck gets its way with a few clicks, and another one later", "[window][vehicle]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    REQUIRE(editor.edit("Floor", [&](MapEdit& e) -> Status {
+        ShapeSpec spec;
+        spec.box = {{-1500, -1500, -16}, {1500, 1500, 0}};
+        const auto made = add_shape(editor.document(), e, spec, {"common/caulk", "common/caulk", "common/caulk"});
+        return made ? Status() : Status(made.error());
+    }));
+    editor.select({});
+    w.look({0, -200, 2200}, 90, -89);
+    w.run("tool.vehicle");
+    script_settle(w);
+    const std::size_t before = editor.document().content().entities.size();
+    w.click(w.at({-600, -400, 0}));
+    CHECK_FALSE(w.tools().vehicle.ready());
+    w.click(w.at({400, -400, 0}));
+    w.click(w.at({400, 400, 0}));
+    REQUIRE(w.tools().vehicle.corners().size() == 3);
+    CHECK(w.tools().vehicle.ready());
+    for (const Vec3& c : w.tools().vehicle.corners()) CHECK(std::abs(c.z) < 0.01);
+    w.mouse(w.at({0, 300, 0}));
+    w.keep("out/vehicle_tool.png");
+    // Undo takes the last point back and not the floor.
+    w.run("edit.undo");
+    CHECK(w.tools().vehicle.corners().size() == 2);
+    w.click(w.at({400, 500, 0}));
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    CHECK(w.tools().tool() == Tool::select);
+    const auto find = [&]() -> std::optional<Vehicle> {
+        for (const Entity& e : editor.document().content().entities) if (e.find("_vehicle")) return find_vehicle(editor.document().content(), e.id);
+        return std::nullopt;
+    };
+    auto truck = find();
+    REQUIRE(truck);
+    CHECK(truck->corners.size() == 3);
+    CHECK(editor.selection().size() == truck->objects.size() + 1); // and the rules of the match
+    CHECK(find_vehicle_drive(editor.script.graph(), truck->base)->legs > 3);
+    // It is one thing in the scene and not three blocks.
+    CHECK(editor.scene().find(truck->body));
+    for (const Entity& e : editor.document().content().entities) if (e.id == truck->body) for (const auto& p : e.primitives) CHECK_FALSE(editor.scene().find(p->id));
+    w.keep("out/vehicle_made.png");
+    // The way again: one point is dragged, and one comes between.
+    editor.select({truck->body});
+    script_settle(w);
+    w.tools().change_vehicle(*truck);
+    script_settle(w);
+    w.drag(w.at({400, -400, 0}), w.at({704, -600, 0}));
+    CHECK(length(w.tools().vehicle.corners()[1] - Vec3{704, -600, 0}) < 12);
+    w.drag(w.at({40, -504, 0}), w.at({0, -100, 0}));
+    CHECK(w.tools().vehicle.corners().size() == 4);
+    w.keep("out/vehicle_change.png");
+    const std::size_t legs = find_vehicle_drive(editor.script.graph(), truck->base)->legs;
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    truck = find();
+    REQUIRE(truck);
+    CHECK(truck->corners.size() == 4);
+    CHECK(find_vehicle_drive(editor.script.graph(), truck->base)->legs > legs);
+    editor.undo();
+    CHECK(find()->corners.size() == 3);
+    CHECK(find_vehicle_drive(editor.script.graph(), truck->base)->legs == legs);
+    editor.undo();
+    CHECK_FALSE(find());
+    CHECK(editor.document().content().entities.size() == before);
+    // Escape leaves the tool, and the points of a new way are still there afterwards.
+    w.run("tool.vehicle");
+    w.click(w.at({-600, -400, 0}));
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    CHECK(w.tools().tool() == Tool::select);
+    w.run("tool.vehicle");
+    CHECK(w.tools().vehicle.corners().size() == 1);
+}
+
+TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "realtruck";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.edit("Larger", [&](MapEdit& e) -> Status {
+        std::vector<ObjectId> room;
+        for (const PrimitivePtr& p : editor.document().content().entities[0].primitives) room.push_back(p->id);
+        for (const Entity& entity : editor.document().content().entities) if (iequals(entity.classname(), "func_group")) room.push_back(entity.id);
+        for (int axis = 0; axis < 2; ++axis) if (auto s = resize(editor.document(), e, room, axis, true, 2400, false); !s) return s;
+        return resize(editor.document(), e, room, 2, true, 300, false);
+    }));
+    const char* kind = std::getenv("SPLINE_VEHICLE");
+    TemplateOptions o;
+    o.id = "vehicle", o.name = "Truck", o.vehicle = kind ? kind : "truck", o.route = {{300, 300, 0}, {1500, 300, 0}, {1500, 1500, 0}};
+    REQUIRE(editor.add_objective(o));
+    // Stands in for a player: near for a while, then away, then near again.
+    REQUIRE(editor.script.edit("Try it", [](Graph& g) {
+        std::string t = "helper\n{\n\tspawn\n\t{\n\t\twait 2000\n";
+        for (int i = 0; i < 26; ++i) t += i == 6 ? "\t\twait 6000\n\t\tsetglobalfog 1 1000\n" : "\t\ttrigger truck_1_area near_now\n\t\twait 1000\n";
+        add_script_text(g, t + "\t}\n}\ntruck_1_area\n{\n\ttrigger near_now\n\t{\n\t\ttrigger truck_1 near\n\t}\n}\n");
+        return Status{};
+    }));
+    REQUIRE(editor.edit("Helper", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("info_notnull");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 64"); !s) return s;
+        return e.set_key(*id, "scriptname", "helper");
+    }));
+    script_settle(w);
+    for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s %s\n", p.message.c_str(), p.hint.c_str());
+    w.app->settle(20);
+    w.look({60, -100, 330}, 45, -32);
+    w.app->settle(10);
+    w.keep((std::string(folder) + "/truck1.png").c_str());
+    editor.select({});
+    w.look({330, 20, 130}, 70, -12);
+    w.app->settle(10);
+    w.keep((std::string(folder) + "/truck2.png").c_str());
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1"});
+    std::string output;
+    // CON_Show in con_win32.c of this server often crashes when the output is a pipe, see the test of the objectives.
+    const auto lived = [&] { return output.find("Received signal 11") == std::string::npos && output.find("Game Initialization completed") != std::string::npos; };
+    for (int run = 0; run < 25; ++run) {
+        output.clear();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(48);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+        if (lived()) break;
+    }
+    std::printf("---- the game\n%s\n", output.c_str());
+    CHECK(lived());
+    CHECK(output.find("GScript Action: attachtotag truck_1") != std::string::npos);
+    CHECK(output.find("truck_1_way3") != std::string::npos);
+    CHECK(output.find("brought the Truck through") != std::string::npos);
 }
 
 TEST_CASE("Waypoints are generated, changed with the mouse, undone and saved", "[window][bots]") {

@@ -17,6 +17,7 @@ public:
     bool class_list(bool brushes, std::string& chosen);
     std::function<void()> show_models; // in the asset browser
     std::function<void(const BuildingSite&, Tools::Site)> on_site; // the next click changes it
+    std::function<void(const Vehicle&)> on_vehicle; // its way is changed with the mouse
 
 private:
     void draw_map();
@@ -51,7 +52,8 @@ private:
         ObjectId first = 0;         // brush or patch
         bool patches = false;
         MapStats stats;
-        std::optional<BuildingSite> site; // that the first one belongs to
+        std::optional<BuildingSite> site;
+        std::optional<Vehicle> vehicle; // that the first one belongs to
     };
     void summarize();
     Summary now_;

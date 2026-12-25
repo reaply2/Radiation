@@ -49,6 +49,10 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         browser_.set_kind(AssetKind::model);
         ImGui::SetWindowFocus("Assets");
     };
+    inspector_.on_vehicle = [this](const Vehicle& vehicle) {
+        views_.tools().change_vehicle(vehicle);
+        focus_map_ = true;
+    };
     inspector_.on_site = [this](const BuildingSite& site, Tools::Site step) {
         views_.tools().change_site(site, step);
         focus_map_ = true;
@@ -131,7 +135,10 @@ void Workbench::add_actions() {
     actions_.add({"file.reload_assets", "Reload game files", "Reads all game folders again. Changes there are also noticed without this.", ImGuiKey_F5, 0, [this] { editor_.mount(); }, [this] { return !editor_.mounting() && editor_.settings.active(); }, {}});
     actions_.add({"file.quit", "Quit", "", ImGuiMod_Ctrl | ImGuiKey_Q, 0, [this] { request_quit(); }, {}, {}});
 
-    actions_.add({"edit.undo", "Undo", "", ImGuiMod_Ctrl | ImGuiKey_Z, 0, [this] { editor_.undo(); }, [this] { return editor_.document().history().can_undo(); }, {}});
+    actions_.add({"edit.undo", "Undo", "", ImGuiMod_Ctrl | ImGuiKey_Z, 0, [this] {
+        if (views_.tools().tool() == Tool::vehicle && views_.tools().vehicle.step_back()) return; // a point of the way that is not made yet
+        editor_.undo();
+    }, [this] { return editor_.document().history().can_undo() || views_.tools().tool() == Tool::vehicle; }, {}});
     actions_.add({"edit.redo", "Redo", "", ImGuiMod_Ctrl | ImGuiKey_Y, 0, [this] { editor_.redo(); }, [this] { return editor_.document().history().can_redo(); }, {}});
     const auto some = [this] { return !editor_.selection().empty(); };
     const auto brushes = [this] { return editor_.has_brushes(); };
@@ -329,6 +336,7 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::entity: return "things";
     case Tool::path: return "path";
     case Tool::terrain: return "ground";
+    case Tool::vehicle: return "objective-vehicle";
     case Tool::site: return "buildable";
     case Tool::bots: return "waypoints";
     }
@@ -561,6 +569,7 @@ void Workbench::draw_tools() {
     place("place.light", "Light", "5 2 7 4 6 6 4 6 3 4 5 2,4 7 6 7,4 8 6 8,5 0 5 1,1 4 2 4,8 4 9 4", "light");
     place("place.model", "Model", "5 1 9 3 9 7 5 9 1 7 1 3 5 1,1 3 5 5 9 3,5 5 5 9", "misc_model");
     place("place.sound", "Sound", "1 4 3 4 6 1 6 9 3 6 1 6 1 4,7 3 8 5 7 7,8 2 9 5 8 8", "target_speaker");
+    tool(Tool::vehicle, "Truck");
     tool(Tool::path, "Path");
     tool(Tool::bots, "Waypoints");
     button("window.sky", "Sky", "5 3 7 5 5 7 3 5 5 3,5 0 5 2,5 8 5 10,0 5 2 5,8 5 10 5,2 2 3 3,7 7 8 8,8 2 7 3,3 7 2 8", sky_.shown);
@@ -654,7 +663,7 @@ void Workbench::draw_objective() {
     ImGui::PushTextWrapPos(unit * 28);
     ImGui::TextUnformatted(chosen->text.c_str());
     const bool can_use = chosen->brushes && editor_.has_brushes();
-    if (chosen->brushes && !can_use) ImGui::TextDisabled("It gets a simple block, which you can change afterwards. To use shapes of your own, select them first.");
+    if (chosen->brushes && !can_use) ImGui::TextDisabled(chosen->id == "vehicle" ? "It is a truck or a tank of the game. To use shapes of your own, select them first." : "It gets a simple block, which you can change afterwards. To use shapes of your own, select them first.");
     ImGui::PopTextWrapPos();
     if (can_use) {
         ImGui::RadioButton("Make a new block for it", &objective_shapes_, 0);
@@ -675,7 +684,16 @@ void Workbench::draw_objective() {
         if (ImGui::RadioButton("Axis", !objective_.allies_attack)) objective_.allies_attack = false;
     }
     ImGui::Spacing();
-    if (ImGui::Button("Add", {unit * 6, 0})) {
+    const bool draws = objective_.id == "vehicle" && !brushes;
+    if (draws && ImGui::Button("Draw its way", {unit * 8, 0})) {
+        ImGui::CloseCurrentPopup();
+        TemplateOptions& o = views_.tools().vehicle.options;
+        o.name = objective_.name, o.allies_attack = objective_.allies_attack, o.listed = true;
+        views_.tools().choose(Tool::vehicle);
+        focus_map_ = true;
+    }
+    if (draws) tooltip("Click in the map where it starts, then along the way that it drives.");
+    if (!draws && ImGui::Button("Add", {unit * 6, 0})) {
         // On the floor in front of the camera, or where the brushes are.
         const Camera& camera = views_.camera();
         const Vec3 forward = camera.forward();

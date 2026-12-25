@@ -294,6 +294,24 @@ void own_game(const TempDir& dir) {
         };
     };
     model("models/mapobjects/tanks_sd/churchhill.md3", tank(false));
+    model("models/mapobjects/blitz_sd/blitzbody.md3", [&](Model& m) {
+        add_box(m, dark, {0, -20, 26}, {276, 20, 36});
+        add_box(m, wood, {0, -54, 38}, {162, 54, 44});
+        for (const double y : {-54.0, 50.0}) add_box(m, wood, {0, y, 44}, {162, y + 4, 68});
+        add_box(m, wood, {0, -54, 44}, {4, 54, 68});
+        add_box(m, wood, {158, -54, 44}, {162, 54, 78});
+        add_box(m, metal, {166, -48, 36}, {222, 48, 78});
+        for (const double x : {166.0, 216.0}) for (const double y : {-48.0, 42.0}) add_box(m, metal, {x, y, 78}, {x + 6, y + 6, 102});
+        add_box(m, metal, {164, -50, 102}, {224, 50, 108});
+        add_box(m, metal, {222, -34, 36}, {276, 34, 74});
+        for (const double y : {-54.0, 34.0}) add_box(m, metal, {212, y, 44}, {272, y + 20, 48});
+        add_box(m, dark, {276, -50, 28}, {282, 50, 38});
+    });
+    for (const char* wheels : {"models/mapobjects/blitz_sd/blitzwheelsb.md3", "models/mapobjects/blitz_sd/blitzwheelsf.md3"}) model(wheels, [&](Model& m) {
+        for (const double y : {-52.0, 40.0}) add_box(m, rust, {-9, y, -21}, {9, y + 12, 21}), add_box(m, rust, {-21, y, -9}, {21, y + 12, 9}), add_box(m, rust, {-16, y, -16}, {16, y + 12, 16});
+        add_box(m, dark, {-3, -40, -3}, {3, 40, 3});
+    });
+    model("models/mapobjects/tanks_sd/churchhill.md3", tank(false));
     model("models/mapobjects/tanks_sd/churchhill_broken.md3", tank(true));
     model("models/mapobjects/tank_sm/churchhill_broken.md3", tank(true));
     model("models/mapobjects/cmarker/cmarker_crates.md3", [&](Model& m) { add_box(m, wood, {-24, -16, 0}, {8, 16, 24}), add_box(m, dark, {10, -12, 0}, {30, 10, 18}), add_box(m, wood, {-14, -10, 24}, {6, 10, 40}); });
@@ -880,7 +898,7 @@ TEST_CASE("Pictures of things in the map for the manual", "[.][manual-pictures][
     w.click(w.at({-240, 40, 0}));
     w.shot("site-3");
     // The ready-made objectives, each with its script
-    for (const char* id : {"dynamite", "documents", "bridge", "command_post", "flag", "vehicle"}) {
+    for (const char* id : {"dynamite", "documents", "bridge", "command_post", "flag"}) {
         editor.new_map();
         w.app->settle(5);
         w.block("Floor", {{-640, -512, -16}, {640, 512, 0}}, "concrete_sd/concrete_01");
@@ -904,6 +922,41 @@ TEST_CASE("Pictures of things in the map for the manual", "[.][manual-pictures][
         w.bench().actions().run("tool.select");
         ImGui::SetWindowFocus("Map");
     }
+    // The truck, from the first click to a way that is changed later
+    editor.new_map();
+    w.app->settle(5);
+    w.block("Floor", {{-1100, -900, -16}, {1300, 1100, 0}}, "temperate_sd/dirt3");
+    editor.select({});
+    w.look({-700, -900, 900}, 52, -38);
+    w.run("tool.vehicle");
+    w.click(w.at({-560, -240, 0}));
+    w.click(w.at({360, -240, 0}));
+    w.click(w.at({480, 640, 0}));
+    w.mouse(w.at({900, 720, 0}));
+    w.shot("vehicle-draw");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    w.rest();
+    w.look({-800, -620, 300}, 38, -22);
+    editor.select({});
+    w.rest();
+    w.map("objective-vehicle");
+    const auto truck = [&] { for (const Entity& e : editor.document().content().entities) if (e.find("_vehicle")) return e.id; return ObjectId{0}; }();
+    REQUIRE(truck);
+    editor.select({truck});
+    w.rest();
+    w.window("vehicle-inspector", "Inspector");
+    w.tools().change_vehicle(*find_vehicle(editor.document().content(), truck));
+    w.look({-700, -900, 900}, 52, -38);
+    w.drag(w.at({360, -240, 0}), w.at({560, -400, 0}));
+    w.map("vehicle-change");
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    w.bench().show_script();
+    w.rest();
+    for (const auto& n : editor.script.graph().nodes) if (n->kind == NodeKind::event && n->block == "truck_1" && !n->args.empty() && n->args[0] == "drive") w.panel().show_node(n->id);
+    w.rest();
+    w.window("objective-vehicle-script", "Script");
+    w.bench().actions().run("tool.select");
+    ImGui::SetWindowFocus("Map");
     w.run("script.objective");
     w.shot("objective-window");
 }

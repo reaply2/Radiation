@@ -7,9 +7,12 @@
 #include "script/node_list.h"
 #include "script/simulate.h"
 #include "map/site.h"
+#include "map/scene.h"
 #include "script/mission.h"
+#include "script/vehicle.h"
 #include "script/templates.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
@@ -1092,8 +1095,10 @@ TEST_CASE("A plan opens one stage after the other and ends the match", "[script]
             }
         }
         const char* capture = allies ? "allied_capture" : "axis_capture";
-        const std::vector<SimEvent> all{{2000, "river_bridge_1", "built", "final"}, {4000, "river_bridge_1", "destroyed", "final"}, {5000, "river_bridge_1", "built", "final"}, {6000, "main_gate_1", "death", ""}, {7000, "old_city_1", "trigger", capture},
-                                        {8000, "truck_1_stop1", "activate", ""}, {9000, "truck_1_stop2", "activate", ""}, {60000, "truck_1_stop2", "activate", ""}, {100000, "secret_plans_1_goal", "death", ""}};
+        std::vector<SimEvent> all{{2000, "river_bridge_1", "built", "final"}, {4000, "river_bridge_1", "destroyed", "final"}, {5000, "river_bridge_1", "built", "final"}, {6000, "main_gate_1", "death", ""}, {7000, "old_city_1", "trigger", capture},
+                                        {100000, "secret_plans_1_goal", "death", ""}};
+        for (int t = 3000; t < 90000; t += 1000) all.push_back({t, "truck_1_area", "activate", "allies"}); // somebody walks beside it all the time
+        std::stable_sort(all.begin(), all.end(), [](const SimEvent& x, const SimEvent& y) { return x.time < y.time; });
         SimResult r = b.run(all);
         const auto count = [&](std::string_view text) { return std::count_if(r.steps.begin(), r.steps.end(), [&](const SimStep& x) { return x.kind == SimStep::Kind::action && x.text.find(text) != std::string::npos; }); };
         const auto when = [&](std::string_view text) { for (const SimStep& x : r.steps) if (x.kind == SimStep::Kind::action && x.text.find(text) != std::string::npos) return x.time; return -1; };
@@ -1105,7 +1110,7 @@ TEST_CASE("A plan opens one stage after the other and ends the match", "[script]
         CHECK(count("setstate main_gate_1_area default") == 1); // the second bridge opens nothing again
         CHECK(count("alertentity river_bridge_1_forward") == 1);
         CHECK(when("setstate old_city_1 default") >= 6000);
-        CHECK(when("setstate truck_1_stop1 default") >= 7000);
+        CHECK(when("followspline 0 truck_1_way1") >= 7000);
         CHECK(when("setstate secret_plans_1_goal default") >= 9000);
         CHECK(count("wm_endround") == 1);
         CHECK(when("wm_endround") >= 100000);
@@ -1157,18 +1162,19 @@ TEST_CASE("The attackers win when all objectives that count are done", "[script]
     CHECK(has_step(b.run({{1000, "old_wall_1", "death", ""}}), "wm_endround"));
     REQUIRE(b.add(truck));
     CHECK_FALSE(has_step(b.run({{1000, "old_wall_1", "death", ""}}), "wm_endround"));
-    const std::vector<SimEvent> ride{{1000, "old_wall_1", "death", ""}, {2000, "truck_1_stop1", "activate", "allies"}, {2500, "truck_1_stop1", "activate", "allies"}, {20000, "truck_1_stop2", "activate", "allies"}};
+    std::vector<SimEvent> ride{{1000, "old_wall_1", "death", ""}};
+    for (int t = 2000; t < 60000; t += 500) ride.push_back({t, "truck_1_area", "activate", "allies"});
     CHECK(has_step(b.run(ride), "wm_endround"));
     // Axis standing beside it do not move it. The trigger itself keeps them out (Touch_Multi in
     // g_trigger.c), because the original game does not tell the script which team it was.
-    int stops = 0;
+    int areas = 0;
     for (const Entity& e : b.map.content().entities) {
         const std::string* name = e.find("scriptname");
-        if (!name || !name->starts_with("truck_1_stop")) continue;
-        ++stops;
+        if (!name || *name != "truck_1_area") continue;
+        ++areas;
         CHECK((e.find("spawnflags") && *e.find("spawnflags") == "2"));
     }
-    CHECK(stops == 2);
+    CHECK(areas == 1);
     for (int i = 0; i < 6; ++i) REQUIRE(b.add(wall));
     CHECK_FALSE(b.add(wall)); // the game lists eight
 }
@@ -1456,4 +1462,158 @@ TEST_CASE("Any block or model can become something that engineers build", "[scri
     CHECK(text.find("built final") != std::string::npos);
     CHECK(text.find("destroyed") == std::string::npos);
     CHECK(text.find("wm_objective_status") == std::string::npos);
+}
+
+// ---- Vehicles
+
+namespace {
+const Entity* named(const MapContent& map, std::string_view name) {
+    for (const Entity& e : map.entities) if (const std::string* t = e.find("targetname"); t && *t == name) return &e;
+    return nullptr;
+}
+Vec3 vector_of(const Entity& e, const char* key) {
+    Vec3 v;
+    REQUIRE(e.find(key));
+    REQUIRE(parse_vector(*e.find(key), v));
+    return v;
+}
+} // namespace
+
+TEST_CASE("The way of a vehicle is round, follows the ground and ends where its front arrives", "[script][vehicle]") {
+    const VehicleKind& truck = *find_vehicle_kind("truck");
+    const std::vector<Vec3> corners{{0, 0, 0}, {1500, 0, 0}, {1500, 1500, 0}};
+    const Floor hill = [](double x, double, double) { return std::optional(x > 400 && x < 1000 ? std::min(x - 400, 1000 - x) * 0.4 : 0.0); };
+    const auto route = plan_route(corners, truck, hill);
+    REQUIRE(route);
+    REQUIRE(route->stop > 4);
+    REQUIRE(route->stop + 1 < route->points.size());
+    CHECK(route->points.front().at == Vec3{0, 0, 0});
+    CHECK(route->points.back().at == Vec3{1500, 1500, 0});
+    CHECK(length(route->points.back().at - route->points[route->stop].at) == Catch::Approx(truck.length).margin(3));
+    int seen = 0;
+    double highest = 0;
+    for (std::size_t i = 0; i < route->points.size(); ++i) {
+        if (route->points[i].corner >= 0) CHECK(route->points[i].corner == seen++);
+        highest = std::max(highest, route->points[i].at.z);
+        if (i) CHECK(length(route->points[i].at - route->points[i - 1].at) <= 290);
+    }
+    CHECK(seen == 3);
+    CHECK(highest > 80); // over the hill, not through it
+    CHECK_FALSE(plan_route(std::vector<Vec3>{{0, 0, 0}}, truck));
+    CHECK_FALSE(plan_route(std::vector<Vec3>{{0, 0, 0}, {200, 0, 0}}, truck));
+    CHECK_FALSE(plan_route(std::vector<Vec3>{{0, 0, 0}, {10, 0, 0}, {900, 0, 0}}, truck));
+    CHECK_FALSE(plan_route(std::vector<Vec3>{{0, 0, 0}, {60000, 0, 0}, {-60000, 0, 0}, {60000, 100, 0}}, truck));
+    // On a bridge it does not fall down to the river.
+    const Floor bridge = [](double x, double, double z) { return std::optional(z > 250 || x < 500 || x > 1000 ? 256.0 : 0.0); };
+    const auto over = plan_route(std::vector<Vec3>{{0, 0, 256}, {1500, 0, 256}}, truck, bridge);
+    REQUIRE(over);
+    for (const RoutePoint& p : over->points) CHECK(p.at.z == 256);
+}
+
+TEST_CASE("Every vehicle has its model, parts and script, and its way can be changed", "[script][vehicle]") {
+    static const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+    for (const VehicleKind& kind : vehicle_kinds()) {
+        for (const bool escorted : {true, false}) {
+            INFO(kind.id << escorted);
+            Built b;
+            TemplateOptions o;
+            o.id = "vehicle", o.vehicle = kind.id, o.escorted = escorted, o.listed = escorted, o.route = {{0, 0, 0}, {0, 1200, 0}, {900, 1200, 0}};
+            const Status made = b.add(o);
+            REQUIRE((made || (UNSCOPED_INFO(made.error().text()), false)));
+            const Entity* body = named(b.map.content(), "truck_1");
+            REQUIRE(body);
+            CHECK(body->classname() == "script_mover");
+            CHECK(*body->find("model2") == kind.model);
+            CHECK(vector_of(*body, "angles").y == Catch::Approx(90).margin(1));
+            CHECK(length(*origin_of_brushes(b.map.content(), *body) - Vec3{0, 0, kind.height}) < 0.01);
+            CHECK(named(b.map.content(), "truck_1_area"));
+            const auto found = find_vehicle(b.map.content(), named(b.map.content(), "truck_1_way2")->id);
+            REQUIRE(found);
+            CHECK(found->objects.size() == 2 + kind.parts.size() + found->points.size());
+            REQUIRE(found->corners.size() == 3);
+            for (std::size_t i = 0; i < 3; ++i) CHECK(length(found->corners[i] - o.route[i]) < 0.3);
+            for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+                const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
+                const MapNames names = MapNames::from(b.map.content());
+                for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), game, &names, {}, {}, {}})) {
+                    UNSCOPED_INFO(p.line << ": " << p.message << "\n" << c.text);
+                    CHECK(p.severity == Severity::info);
+                }
+            }
+            // It drives while somebody is near, stands when they leave, and goes on when they come back.
+            const auto legs = [](const SimResult& r) { return static_cast<std::size_t>(std::count_if(r.steps.begin(), r.steps.end(), [](const SimStep& s) { return s.kind == SimStep::Kind::action && s.text.find("followspline") != std::string::npos; })); };
+            CHECK(legs(b.run({})) == 0);
+            CHECK(legs(b.run({{2000, "truck_1_area", "activate", "allies"}})) == (escorted ? 1 : find_vehicle_drive(b.graph, "truck_1")->legs));
+            std::vector<SimEvent> all;
+            for (int t = 2000; t < 90000; t += 300) if (t < 6000 || t > 20000) all.push_back({t, "truck_1_area", "activate", "allies"});
+            const SimResult ride = b.run(all);
+            CHECK(legs(ride) == find_vehicle_drive(b.graph, "truck_1")->legs);
+            CHECK(has_step(ride, "brought the Truck through"));
+            CHECK(has_step(ride, "wm_endround") == escorted);
+
+            // A node between two parts stays there when the way changes, and names stay whole.
+            const auto drive = find_vehicle_drive(b.graph, "truck_1");
+            REQUIRE(drive);
+            CHECK(drive->escorted == escorted);
+            NodeId second = 0;
+            for (const auto& n : b.graph.nodes) if (n->name == "followspline" && n->args[1] == "truck_1_way2") second = n->id;
+            REQUIRE(second);
+            GraphNode note;
+            note.name = "wm_announce", note.args = {"Halfway"};
+            const NodeId rest = b.graph.next(second), mine = b.graph.add(note);
+            b.graph.disconnect(second, 0);
+            REQUIRE(b.graph.connect({second, mine, 0, 0}));
+            REQUIRE(b.graph.connect({mine, rest, 0, 0}));
+            MapEdit edit(b.map, "Longer");
+            const std::vector<Vec3> longer{{100, 0, 0}, {4000, 0, 0}, {4000, 12000, 0}};
+            const auto changed = change_vehicle_route(*found, longer, {}, b.map, edit, entities);
+            REQUIRE((changed || (UNSCOPED_INFO(changed.error().text()), false)));
+            VehicleDrive next = *drive;
+            next.legs = changed->legs;
+            REQUIRE(next.legs > 60);
+            REQUIRE(set_vehicle_legs(b.graph, kind, next));
+            edit.commit();
+            CHECK(find_vehicle_drive(b.graph, "truck_1")->legs == next.legs);
+            body = named(b.map.content(), "truck_1");
+            CHECK(length(*origin_of_brushes(b.map.content(), *body) - Vec3{100, 0, kind.height}) < 0.01);
+            CHECK(vector_of(*body, "angles").y == Catch::Approx(0).margin(1));
+            for (std::size_t i = 0; i < b.graph.nodes.size(); ++i) if (b.graph.nodes[i]->name == "followspline" && b.graph.nodes[i]->args[1] == "truck_1_way2") second = b.graph.nodes[i]->id;
+            CHECK(b.graph.next(second) == mine);
+            const CompiledGraph c = compile_graph(b.graph, catalogue(), GameKind::et260b);
+            const MapNames names = MapNames::from(b.map.content());
+            for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), GameKind::et260b, &names, {}, {}, {}})) {
+                UNSCOPED_INFO(p.line << ": " << p.message);
+                CHECK(p.severity == Severity::info);
+            }
+            // The other habit, and faster: the script is still whole.
+            next.escorted = !escorted, next.speed = 200;
+            REQUIRE(set_vehicle_legs(b.graph, kind, next));
+            CHECK(find_vehicle_drive(b.graph, "truck_1")->escorted == !escorted);
+            CHECK(find_vehicle_drive(b.graph, "truck_1")->speed == 200);
+            const CompiledGraph other = compile_graph(b.graph, catalogue(), GameKind::et260b);
+            for (const GraphProblem& p : check_graph(b.graph, other, {&catalogue(), GameKind::et260b, &names, {}, {}, {}})) {
+                UNSCOPED_INFO(p.line << ": " << p.message);
+                CHECK(p.severity == Severity::info);
+            }
+            // Turned as a whole, the model turns and its brushes only move, because the game turns them.
+            const Vehicle whole = *find_vehicle(b.map.content(), body->id);
+            MapEdit turn(b.map, "Turn");
+            Transform quarter;
+            quarter.rows[0] = {0, -1, 0}, quarter.rows[1] = {1, 0, 0};
+            REQUIRE(turn.transform(whole.objects, quarter, true));
+            turn.commit();
+            body = named(b.map.content(), "truck_1");
+            CHECK(vector_of(*body, "angles").y == Catch::Approx(90).margin(1));
+            CHECK(length(*origin_of_brushes(b.map.content(), *body) - Vec3{0, 100, kind.height}) < 0.01);
+            const Vehicle turned = *find_vehicle(b.map.content(), body->id);
+            REQUIRE(turned.corners.size() == 3);
+            CHECK(length(turned.corners[1] - Vec3{0, 4000, 0}) < 0.5);
+            CHECK(length(turned.corners[2] - Vec3{-12000, 4000, 0}) < 0.5);
+            // Shorter again: the second event goes away.
+            next.legs = 3;
+            REQUIRE(set_vehicle_legs(b.graph, kind, next));
+            CHECK(find_vehicle_drive(b.graph, "truck_1")->legs == 3);
+            CHECK(std::count_if(b.graph.nodes.begin(), b.graph.nodes.end(), [](const auto& n) { return n->kind == NodeKind::event && !n->args.empty() && n->args[0] == "drive2"; }) == 0);
+        }
+    }
 }

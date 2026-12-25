@@ -1,5 +1,6 @@
 #include "script/templates.h"
 
+#include "script/vehicle.h"
 #include "map/site.h"
 #include "core/platform.h"
 
@@ -62,7 +63,7 @@ NodeId before_wait(const Graph& graph, NodeId event) {
     for (std::size_t steps = 0; steps <= graph.nodes.size(); ++steps) {
         const NodeId next = graph.next(at);
         const GraphNode* n = graph.find(next);
-        if (!n || n->kind != NodeKind::action || iequals(n->name, "wait") || std::any_of(n->args.begin(), n->args.end(), [](const std::string& a) { return iequals(a, "wait") || iequals(a, "wait_while_equal"); }) || iequals(n->name, "faceangles") || iequals(n->name, "playanim") || iequals(n->name, "halt") || iequals(n->name, "resetscript")) break;
+        if (!n || n->kind != NodeKind::action || iequals(n->name, "wait") || (iequals(n->name, "trigger") && !n->args.empty() && iequals(n->args[0], "self")) || std::any_of(n->args.begin(), n->args.end(), [](const std::string& a) { return iequals(a, "wait") || iequals(a, "wait_while_equal"); }) || iequals(n->name, "faceangles") || iequals(n->name, "playanim") || iequals(n->name, "halt") || iequals(n->name, "resetscript")) break;
         at = next;
     }
     return at;
@@ -427,7 +428,24 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
 )");
         }
         out.next += "Move the spawn points around it to where there is room for players.";
+    } else if (options.brushes.empty() && !options.simple) {
+        VehicleSpec spec;
+        spec.kind = options.vehicle, spec.base = base, spec.allies = options.allies_attack, spec.corners = options.route, spec.floor = options.floor;
+        if (spec.corners.empty()) spec.corners = {at(0, 0, 0), at(768, 0, 0)};
+        const auto made = add_vehicle(spec, document, edit, catalogue);
+        if (!made) return made.error();
+        out.objects.insert(out.objects.end(), made->objects.begin(), made->objects.end());
+        if (options.listed) {
+            if (auto s = numbered(true); !s) return s.error();
+        }
+        const auto fresh = add_vehicle_script(graph, *find_vehicle_kind(options.vehicle), {base, name, made->legs, options.speed, options.escorted});
+        out.events.insert(out.events.end(), fresh.begin(), fresh.end());
+        script(std::string("@x@\n{\n\ttrigger arrived\n\t{\n\t\twm_announce \"@Attackers@ brought the @name@ through!\"\n") +
+               (options.listed ? "\t\twm_objective_status @n@ @attack@ 1\n\t\twm_objective_status @n@ @defend@ 2\n\t\ttrigger game_manager @done@\n" : "") + "\t}\n}\n");
+        out.done = "trigger arrived";
+        out.next += options.escorted ? "It drives while one of the " + words["Attackers"] + " is near, and stands still when nobody is. Select it and choose \"Change the way\" to lead it somewhere else." : "It starts when one of the " + words["Attackers"] + " comes near. Select it and choose \"Change the way\" to lead it somewhere else.";
     } else {
+        out.done = "trigger go2";
         // A script_mover goes where its origin brush is, see followspline in g_script_actions.c.
         const Aabb box = box_of(at(-64, -32, 8), at(64, 32, 72));
         if (auto s = main_part("script_mover", box, {{"targetname", base}, {"scriptname", base}, {"spawnflags", "2"}}); !s) return s.error();

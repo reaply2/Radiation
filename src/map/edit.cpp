@@ -4,6 +4,7 @@
 #include "map/group.h"
 #include "map/scene.h"
 #include "map/shapes.h"
+#include "map/vehicle.h"
 
 #include <algorithm>
 #include <charconv>
@@ -589,10 +590,28 @@ Status MapEdit::transform(std::span<const ObjectId> ids, const Transform& change
     std::vector<ObjectId> entities(ids.begin(), ids.end());
     std::sort(entities.begin(), entities.end());
     entities.erase(std::unique(entities.begin(), entities.end()), entities.end());
+    std::unordered_map<ObjectId, Vec3> only_moved; // brushes that stay as they are, by how far they go
     for (const ObjectId id : entities) {
         const auto at = document_.locate(id);
         if (!at.found()) return no_object(id, "object");
         if (at.is_primitive() || at.entity == 0) continue;
+        if (turns) {
+            // The game turns the brushes of a vehicle by its "angles", so here only the angles turn.
+            const Entity& body = document_.content_.entities[at.entity];
+            if (const auto middle = body.find("_vehicle") ? origin_of_brushes(document_.content_, body) : std::nullopt) {
+                Transform now = entity_transform(body), both;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    const Vec3 column = plain.direction(now.column(c));
+                    for (std::size_t r = 0; r < 3; ++r) both.rows[r][c] = column[static_cast<int>(r)];
+                }
+                for (const PrimitivePtr& p : body.primitives) only_moved[p->id] = change.apply(*middle) - *middle;
+                if (auto s = set_key(id, "angles", format_vector(angles_of(both))); !s) return s;
+            }
+            Vec3 corner; // of its way, from the point that has it
+            if (const std::string* text = document_.content_.entities[at.entity].find("_corner"); text && parse_vector(*text, corner)) {
+                if (auto s = set_key(id, "_corner", format_vector(plain.direction(corner))); !s) return s;
+            }
+        }
         if (const std::string* place = document_.content_.entities[at.entity].find("_prefab_at")) {
             if (const auto now = moved_prefab_place(*place, change)) {
                 if (auto s = set_key(id, "_prefab_at", *now); !s) return s;
@@ -627,7 +646,10 @@ Status MapEdit::transform(std::span<const ObjectId> ids, const Transform& change
         }
     }
     return change_primitives(ids, [&](Primitive& p) -> Status {
-        if (auto* brush = std::get_if<Brush>(&p.data)) spline::transform(*brush, change, lock);
+        const auto moved = only_moved.find(p.id);
+        Transform here = change;
+        if (moved != only_moved.end()) here = {}, here.origin = moved->second;
+        if (auto* brush = std::get_if<Brush>(&p.data)) spline::transform(*brush, here, lock);
         else if (auto* patch = std::get_if<Patch>(&p.data)) spline::transform(*patch, change);
         else return Error{ErrorCode::unsupported, "this block type cannot be moved.", "object " + std::to_string(p.id), "Edit it in a text editor."};
         p.raw = {};

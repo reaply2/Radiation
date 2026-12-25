@@ -33,7 +33,7 @@ Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& c
     Graph none;
     for (const auto& [id, name, x, y] : {std::tuple("dynamite", "Wall", 700.0, -500.0), std::tuple("bridge", "Bridge", 200.0, 550.0), std::tuple("flag", "Flag", 1100.0, 300.0), std::tuple("vehicle", "Truck", 100.0, 900.0), std::tuple("documents", "Documents", 900.0, 800.0)}) {
         TemplateOptions options;
-        options.id = id, options.name = name, options.place = {x, y, 0}, options.texture = things;
+        options.id = id, options.name = name, options.place = {x, y, 0}, options.texture = things, options.simple = true;
         if (const auto made = add_template(options, document, edit, catalogue, none); !made) return made.error();
         // "wall" is easier to read than "wall_1". Each is there only once.
         const std::string plain = ascii_lower(name), numbered = plain + "_1";

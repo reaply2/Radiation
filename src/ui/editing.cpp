@@ -488,8 +488,31 @@ bool Editor::edit_both(const std::string& what, const std::function<Status(MapEd
     return script.edit(label.c_str(), [&](Graph& g) { g = std::move(graph); return Status{}; });
 }
 
+bool Editor::can_drive_on(const SceneObject& object) const {
+    if (!object.primitive) return false;
+    const auto at = document_->locate(object.id);
+    if (!at.found()) return false;
+    const std::string name = ascii_lower(document_->content().entities[at.entity].classname());
+    if (at.entity != 0 && name != "func_group" && !name.starts_with("func_")) return false; // triggers, and other vehicles
+    const Brush* brush = object.primitive->brush();
+    if (!brush) return true;
+    // Clip, hints and the like. Caulk is as solid as any wall.
+    const auto tool = [&](const Face& f) { const std::string shader = ascii_lower(document_->content().shaders.name(f.shader)); return shader.starts_with("common/") && shader != "common/caulk"; };
+    return !std::all_of(brush->faces.begin(), brush->faces.end(), tool);
+}
+
+Floor Editor::road_floor() const {
+    return [this](double x, double y, double z) -> std::optional<double> {
+        for (const Hit& hit : scene_.pick({{x, y, z}, {0, 0, -1}})) {
+            if (can_drive_on(scene_.objects()[hit.object])) return z - hit.distance;
+        }
+        return std::nullopt;
+    };
+}
+
 bool Editor::add_objective(TemplateOptions options) {
     options.extent = extent();
+    if (!options.floor) options.floor = road_floor();
     if (options.name.empty() && options.id != "match") {
         report(Severity::error, "Give the objective a name first, such as \"Old Wall\".");
         return false;

@@ -5,6 +5,7 @@
 #include "map/brush_geometry.h"
 #include "map/mesh.h"
 #include "map/tokenizer.h"
+#include "map/vehicle.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -63,6 +64,15 @@ std::array<float, 3> entity_color(std::string_view name) {
 
 bool same_keys(const std::vector<KeyValue>& a, const std::vector<KeyValue>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const KeyValue& x, const KeyValue& y) { return x.key == y.key && x.value == y.value; });
+}
+
+// Tools of the mapper such as clip and origin.
+bool never_seen(const MapContent& map, const Primitive& p) {
+    const Brush* brush = p.brush();
+    return brush && std::all_of(brush->faces.begin(), brush->faces.end(), [&](const Face& f) {
+        const std::string& name = map.shaders.name(f.shader);
+        return name.size() > 7 && iequals(std::string_view(name).substr(0, 7), "common/");
+    });
 }
 
 double hit_triangle(const Ray& ray, Vec3 a, Vec3 b, Vec3 c) {
@@ -133,11 +143,18 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
         LastEntity& last = last_[e];
         if (last.id != entity.id) last = {entity.id, {}, {}};
         const bool entity_hidden = filter && e != 0 && (hidden->objects.contains(entity.id) || (entity.primitives.empty() && hidden->layer(entity.layer)));
+        // A script_mover with "model2" is seen as that model, and its brushes are only what stops
+        // players (SP_script_mover in g_script.c). The game turns both, but the map has the
+        // brushes unturned, so showing them would only confuse.
+        const std::string* seen_as = e == 0 || entity.primitives.empty() ? nullptr : entity.find("model2");
+        const std::optional<Vec3> turning = seen_as && !seen_as->empty() ? origin_of_brushes(map, entity) : std::nullopt;
+        // The large area around a vehicle would hide it and catch every click. It moves with the vehicle.
+        const bool area = e != 0 && entity.find("_vehicle_area");
         last.primitives.resize(entity.primitives.size());
         last.slots.resize(entity.primitives.size());
         for (std::size_t i = 0; i < entity.primitives.size(); ++i) {
             const PrimitivePtr& p = entity.primitives[i];
-            if (filter && (entity_hidden || hidden->layer(p->layer) || hidden->objects.contains(p->id))) {
+            if (((turning || area) && never_seen(map, *p)) || (filter && (entity_hidden || hidden->layer(p->layer) || hidden->objects.contains(p->id)))) {
                 last.primitives[i] = nullptr;
                 continue;
             }
@@ -158,15 +175,16 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
             if (moved || fresh) update_bounds(object);
             changes_.updated.push_back(slot);
         }
-        if (e == 0 || !entity.primitives.empty() || entity_hidden) continue;
+        if (e == 0 || (!entity.primitives.empty() && !turning) || entity_hidden) continue;
         bool fresh = false;
         const std::uint32_t slot = slot_for(entity.id, fresh);
         auto& known = entity_keys_[entity.id];
-        if (!fresh && same_keys(known, entity.keys)) continue;
+        if (!fresh && same_keys(known, entity.keys) && (!turning || objects_[slot].transform.origin == *turning)) continue;
         known = entity.keys;
         SceneObject& object = objects_[slot];
         object.id = object.entity = entity.id;
         object.transform = entity_transform(entity);
+        if (turning) object.transform.origin = *turning;
         const Look look = looks_ ? looks_(entity.classname()) : Look{};
         object.color = look.color.value_or(entity_color(entity.classname()));
         object.light = 0;
@@ -185,9 +203,16 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
                 else object.color = {static_cast<float>(std::max(0.0, color.x / most)), static_cast<float>(std::max(0.0, color.y / most)), static_cast<float>(std::max(0.0, color.z / most))};
             }
         }
-        const std::string* model = entity.find("model");
+        const std::string* model = turning ? seen_as : entity.find("model");
         object.model = model && !model->starts_with('*') ? normalize_asset_name(*model) : normalize_asset_name(look.model);
         object.box = look.box;
+        if (turning) {
+            object.box = {};
+            for (const PrimitivePtr& p : entity.primitives) {
+                const Aabb b = bounds_of(*p);
+                if (!b.empty()) object.box.add(b.min - *turning), object.box.add(b.max - *turning);
+            }
+        }
         update_bounds(object);
         changes_.updated.push_back(slot);
     }
