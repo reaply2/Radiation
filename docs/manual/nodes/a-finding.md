@@ -35,9 +35,9 @@ Write why something is as it is, not what the nodes do, because one can see that
 see: frame
 
 # frame
-A coloured area with a title around nodes that belong together: the gate, the tank, the rules of the match. When you move the frame by its title, everything in it comes along.
+A coloured box with a name around nodes that belong together: the gate, the tank, the rules of the match. When you move it by its title, everything in it comes along. A click on the small arrow in the title collapses it to one small box.
 
-Select some nodes, right-click and choose **Put a frame around**. A large script then looks like a map with districts, also in the small overview in the corner.
+Click a node and press **Group** above the nodes, or Ctrl+G. Everything that is connected with it goes into the box. A large script then looks like a map with districts, also in the small overview in the corner. More about it is in [Groups of nodes](script-groups).
 
 - It does nothing in the game and is kept in `<map>.script.graph`.
 - For nodes that you want to use again in another place make a function.

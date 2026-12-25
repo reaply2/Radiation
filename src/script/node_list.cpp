@@ -123,7 +123,7 @@ std::vector<NodeOffer> node_offers(const ScriptCatalogue& catalogue, const Graph
     NodeOffer note;
     note.kind = NodeKind::comment, note.name = "comment", note.title = "Note", note.group = "Notes", note.text = "Text on the canvas, for yourself. The game never sees it.";
     out.push_back(note);
-    note.kind = NodeKind::frame, note.name = "frame", note.title = "Frame", note.text = "A box with a title around nodes. They move along with it.";
+    note.kind = NodeKind::frame, note.name = "frame", note.title = "Group", note.text = "A coloured box with a name around nodes. They move along with it, and it can be closed.";
     out.push_back(std::move(note));
     for (NodeOffer& o : out) {
         o.words = ascii_lower(o.title) + "\n" + ascii_lower(o.name);
@@ -362,7 +362,7 @@ Result<NodeId> make_function(Graph& graph, const std::vector<NodeId>& nodes, con
     if (in.to_pin != 0) return refuse("a function cannot begin at this input.", "Select the node before it too.");
     start = graph.find(in.to);
     GraphNode call, entry;
-    call.kind = NodeKind::call, call.name = name, call.function = outer, call.x = start->x, call.y = start->y;
+    call.kind = NodeKind::call, call.name = name, call.function = outer, call.x = start->x, call.y = start->y, call.group = chosen.contains(start->group) ? 0 : start->group;
     entry.kind = NodeKind::entry, entry.name = name, entry.function = name, entry.x = start->x, entry.y = start->y - 80;
     std::erase_if(graph.wires, [&](const GraphWire& w) { return chosen.contains(w.from) != chosen.contains(w.to); });
     for (const NodeId id : nodes) graph.change(id)->function = name;
@@ -412,6 +412,7 @@ Result<std::vector<NodeId>> paste_nodes(Graph& graph, std::string_view text, flo
         fresh[n->id] = graph.add(std::move(copy));
         out.push_back(fresh[n->id]);
     }
+    for (const NodeId id : out) if (const NodeId old = graph.find(id)->group) graph.change(id)->group = fresh.contains(old) ? fresh[old] : 0;
     for (GraphWire w : part->graph.wires) {
         if (!fresh.contains(w.from) || !fresh.contains(w.to)) continue;
         w.from = fresh[w.from], w.to = fresh[w.to];

@@ -24,7 +24,7 @@ enum class NodeKind : std::uint8_t {
     entry,   // name: a function. Its first node
     reroute, // a bend in a wire
     comment, // a note on the canvas
-    frame,   // a box around nodes
+    frame,   // a group: a box with a name around nodes, which can be closed
 };
 const char* to_string(NodeKind kind);
 
@@ -42,6 +42,9 @@ struct GraphNode {
     std::string lead;     // events: text before it in the file
     std::shared_ptr<const ScriptHandler> origin; // events: as it was read, to write it back unchanged
     float x = 0, y = 0, w = 0, h = 0; // w and h only for comments and frames
+    NodeId group = 0;     // the frame that holds this node or this frame
+    std::string color;    // frames: "#4a7bd0", or empty
+    bool closed = false;  // frames: only the title is shown, and not what they hold
 };
 
 struct GraphWire {
@@ -131,6 +134,24 @@ struct NodeSize {
     float w, h;
 };
 NodeSize node_size(const GraphNode& node); // on the canvas
+constexpr NodeSize closed_group{270, 52};
+
+// ---- Groups. Which nodes are in one is written in the nodes, and its box always fits around them.
+bool is_color(std::string_view text); // "#4a7bd0"
+void fit_groups(Graph& graph);        // GraphDocument does it after every edit
+// A new group around these nodes, or 0 without any. Groups that are in it as a whole stay groups in it.
+NodeId add_group(Graph& graph, const std::vector<NodeId>& nodes, const std::string& name);
+void ungroup(Graph& graph, NodeId group); // what was in it stays
+void set_group_open(Graph& graph, NodeId group, bool open); // what comes after it moves along
+void close_gap(Graph& graph, NodeId group); // of a closed one, when its nodes were placed as if it were open
+std::vector<NodeId> group_content(const Graph& graph, NodeId group); // also what is in groups in it
+std::vector<NodeId> with_group_content(const Graph& graph, const std::vector<NodeId>& nodes);
+std::vector<NodeId> connected_nodes(const Graph& graph, NodeId id); // by wires in both directions, with itself
+// Nodes from this number on join the group of the node before them.
+void group_new_nodes(Graph& graph, NodeId first_new);
+// After a drag: what lies in an open group now belongs to it. What is in a group stays in its own.
+void drop_in_groups(Graph& graph, const std::vector<NodeId>& moved);
+void group_by_place(Graph& graph); // files of older versions only have boxes
 
 struct GraphProblem : ScriptProblem {
     NodeId node = 0;

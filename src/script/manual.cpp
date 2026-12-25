@@ -397,7 +397,7 @@ public:
         };
         offer(NodeKind::call, "call", "A function of your own", "Runs a group of nodes that you made once and use in many places, with settings of its own.", "Open the door north_door in 2 seconds.");
         offer(NodeKind::comment, "comment", "A note", "A text on the canvas, for you and for others who work on the script.", "0 closed, 1 open, 2 moving");
-        offer(NodeKind::frame, "frame", "A frame", "A coloured area with a title around nodes that belong together.", "Everything about the gate.");
+        offer(NodeKind::frame, "frame", "A group", "A coloured box with a name around nodes that belong together. It can be collapsed.", "Everything about the gate.");
         for (const NodeOffer& o : offers) {
             const std::string key = manual_key(o.make(), scripts_);
             if (!md_.known.insert(manual_page(key)).second) continue;
@@ -580,7 +580,7 @@ private:
 
     std::string title_of(const GraphNode& node) const {
         if (node.kind == NodeKind::comment) return "A note";
-        if (node.kind == NodeKind::frame) return "A frame";
+        if (node.kind == NodeKind::frame) return "A group";
         return node_title(node, scripts_);
     }
 

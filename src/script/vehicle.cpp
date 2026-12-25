@@ -452,6 +452,7 @@ Status change_vehicle_script(Graph& graph, const VehicleKind& old_kind, const Ve
         add_vehicle_script(graph, kind, d);
         return {};
     }
+    const NodeId first_new = graph.next_id;
     // The plan of a match of an older version set all of the number.
     const std::string lock = "$" + locked(d.base);
     std::vector<NodeId> plans;
@@ -461,13 +462,14 @@ Status change_vehicle_script(Graph& graph, const VehicleKind& old_kind, const Ve
     if (auto s = merge_script(graph, script_text(old_kind, *old), script_text(kind, d)); !s) return s;
     if (auto s = set_vehicle_legs(graph, kind, d); !s) return s;
     set_variables(graph, d);
+    group_new_nodes(graph, first_new);
     return {};
 }
 
 std::optional<VehicleSettings> vehicle_settings(const Vehicle& v, const Graph& graph) {
     const auto d = find_vehicle_drive(graph, v.base);
     if (!d) return std::nullopt;
-    return VehicleSettings{v.kind->id, v.name.empty() ? d->name : v.name, d->speed, d->escorted, v.health};
+    return VehicleSettings{v.kind->id, v.name.empty() ? d->name : v.name, d->speed, d->escorted, v.health, v.gun};
 }
 
 namespace {
@@ -517,6 +519,10 @@ Status change_vehicle(const VehicleWork& w, const Vehicle& v, const VehicleSetti
         if (!made) return made.error();
         now.body = made->objects[0];
         new_way = true;
+    } else if (s.gun != v.gun) {
+        const auto fresh = find_vehicle(w.document.content(), v.body);
+        if (!fresh) return Error{ErrorCode::not_found, "the vehicle " + v.base + " is no longer there.", "", ""};
+        if (auto done = set_vehicle_gun(*fresh, s.gun, w.edit); !done) return done;
     }
     return follow_map(w, now, s, corners, new_way);
 }

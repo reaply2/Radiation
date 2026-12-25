@@ -226,7 +226,7 @@ void LessonPanel::draw_lesson() {
             const LessonStep& s = lesson.steps[i];
             if (s.kind == LessonStep::Kind::number) title = "A number called " + s.number.name;
             else if (s.kind == LessonStep::Kind::wire) title = "Connect them";
-            else title = s.node.kind == NodeKind::comment ? "A note" : s.node.kind == NodeKind::frame ? "A frame" : node_title(s.node, catalogue);
+            else title = s.node.kind == NodeKind::comment ? "A note" : s.node.kind == NodeKind::frame ? "A group" : node_title(s.node, catalogue);
         }
         ImGui::TextColored(ready ? colors::good : now ? colors::selected : colors::quiet, "%d. %s%s", static_cast<int>(i + 1), title.c_str(), ready ? "  (done)" : "");
         if (!now) continue;

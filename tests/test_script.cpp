@@ -1022,6 +1022,149 @@ TEST_CASE("Nodes are found by plain words", "[script][nodes]") {
     }
 }
 
+TEST_CASE("Groups of nodes are named, coloured, collapsed and saved, and the game never sees them", "[script][nodes][groups]") {
+    GraphDocument document;
+    document.replace(import_script(parse_script(sample).script));
+    const auto text = [&] { return compile_graph(document.graph(), catalogue(), GameKind::etlegacy).text; };
+    const auto near_to = [](float a, float b) { return std::abs(a - b) < 0.01f; };
+    NodeId event = 0;
+    for (const auto& n : document.graph().nodes) if (n->kind == NodeKind::event && document.graph().chain(n->id).size() >= 3) event = n->id;
+    REQUIRE(event);
+    const std::vector<NodeId> all = connected_nodes(document.graph(), event);
+    REQUIRE(all.size() >= 3);
+    CHECK(connected_nodes(document.graph(), all.back()).size() == all.size()); // also upwards
+
+    // Around everything that is connected.
+    NodeId group = 0;
+    REQUIRE(document.edit("Group", [&](Graph& g) { group = add_group(g, all, "Gate"); return Status{}; }));
+    CHECK(text() == sample);
+    const auto frame = [&] { return *document.graph().find(group); };
+    CHECK(frame().text == "Gate");
+    CHECK(is_color(frame().color));
+    CHECK(group_content(document.graph(), group).size() == all.size());
+    const auto fits = [&](NodeId box) {
+        const GraphNode f = *document.graph().find(box);
+        for (const NodeId id : group_content(document.graph(), box)) {
+            const GraphNode& n = *document.graph().find(id);
+            const NodeSize s = node_size(n);
+            if (n.x < f.x || n.y < f.y || n.x + s.w > f.x + f.w || n.y + s.h > f.y + f.h) return false;
+        }
+        return true;
+    };
+    CHECK(fits(group));
+    // The box follows its nodes.
+    REQUIRE(document.edit("Move", [&](Graph& g) { g.change(all.back())->x += 900; return Status{}; }));
+    CHECK(fits(group));
+    document.undo();
+
+    // A smaller one in it. Collapsing moves up what comes after, and expanding puts it back.
+    const NodeId first = document.graph().next(event), second = document.graph().next(first);
+    REQUIRE(second);
+    NodeId inner = 0;
+    REQUIRE(document.edit("Group", [&](Graph& g) { inner = add_group(g, {first}, "In"); return Status{}; }));
+    CHECK(document.graph().find(inner)->group == group);
+    CHECK(group_content(document.graph(), group).size() == all.size() + 1);
+    CHECK(document.graph().find(second)->y >= document.graph().find(inner)->y + document.graph().find(inner)->h);
+    std::vector<std::pair<float, float>> before;
+    for (const auto& n : document.graph().nodes) before.emplace_back(n->x, n->y);
+    REQUIRE(document.edit("Collapse", [&](Graph& g) { set_group_open(g, inner, false); return Status{}; }));
+    CHECK(document.graph().find(inner)->closed);
+    CHECK(node_size(*document.graph().find(inner)).h == closed_group.h);
+    CHECK(document.graph().find(second)->y > document.graph().find(inner)->y + closed_group.h);
+    CHECK(text() == sample);
+    REQUIRE(document.edit("Colour", [&](Graph& g) { g.change(inner)->color = "#12abEF"; return Status{}; }));
+
+    // The file keeps all of it.
+    const auto read = read_graph_file(write_graph_file(document.graph(), "x"));
+    REQUIRE(read);
+    CHECK(read->graph.find(inner)->closed);
+    CHECK(read->graph.find(inner)->color == "#12abEF");
+    CHECK(read->graph.find(inner)->group == group);
+    CHECK(read->graph.find(first)->group == inner);
+    CHECK(write_graph_file(read->graph, "x") == write_graph_file(document.graph(), "x"));
+
+    // Arrange keeps the groups together and what is collapsed small.
+    Graph tidy = document.graph();
+    arrange(tidy);
+    fit_groups(tidy);
+    CHECK(tidy.find(second)->y > tidy.find(inner)->y + closed_group.h);
+    CHECK(tidy.find(second)->y < tidy.find(inner)->y + closed_group.h + 120);
+
+    REQUIRE(document.edit("Expand", [&](Graph& g) { set_group_open(g, inner, true); return Status{}; }));
+    bool same = true;
+    for (std::size_t i = 0; i < before.size(); ++i) same &= near_to(document.graph().nodes[i]->x, before[i].first) && near_to(document.graph().nodes[i]->y, before[i].second);
+    CHECK(same);
+
+    // Copies have groups of their own.
+    Graph copied = document.graph();
+    const auto pasted = paste_nodes(copied, copy_nodes(copied, with_group_content(copied, {group})), 5000, 0, "");
+    REQUIRE(pasted);
+    CHECK(pasted->size() == all.size() + 2);
+    fit_groups(copied);
+    std::size_t boxes = 0;
+    for (const NodeId id : *pasted) boxes += copied.find(id)->kind == NodeKind::frame && !group_content(copied, id).empty();
+    CHECK(boxes == 2);
+    CHECK(group_content(copied, group).size() == all.size() + 1);
+
+    // Ungrouping leaves the nodes, and those of the inner group in the outer one.
+    REQUIRE(document.edit("Ungroup", [&](Graph& g) { ungroup(g, inner); return Status{}; }));
+    CHECK_FALSE(document.graph().find(inner));
+    CHECK(document.graph().find(first)->group == group);
+    REQUIRE(document.edit("Ungroup", [&](Graph& g) { ungroup(g, group); return Status{}; }));
+    CHECK(document.graph().find(first)->group == 0);
+    CHECK(text() == sample);
+    document.undo(), document.undo();
+    CHECK(document.graph().find(first)->group == inner);
+
+    // A node that is dropped into the box belongs to it.
+    Graph dropped = document.graph();
+    GraphNode note;
+    note.kind = NodeKind::comment, note.name = "comment", note.w = 100, note.h = 50, note.x = frame().x + 5, note.y = frame().y + 60;
+    const NodeId added = dropped.add(note);
+    drop_in_groups(dropped, {added});
+    CHECK(dropped.find(added)->group != 0);
+}
+
+TEST_CASE("Damaged and old files with groups of nodes can be read", "[script][nodes][groups]") {
+    // Boxes of older versions held what lay in them.
+    Graph old;
+    GraphNode n;
+    n.kind = NodeKind::action, n.name = "wait", n.args = {"50"}, n.x = 40, n.y = 60;
+    const NodeId inside = old.add(n);
+    n.x = 2000;
+    const NodeId outside = old.add(n);
+    n.kind = NodeKind::frame, n.name = "frame", n.args.clear(), n.text = "Old", n.x = 0, n.y = 0, n.w = 600, n.h = 400;
+    const NodeId box = old.add(n);
+    std::string file = write_graph_file(old, "x");
+    const std::string mark = "\"groups\"";
+    REQUIRE(file.find(mark) != std::string::npos);
+    file.replace(file.find(mark), mark.size(), "\"gruops\"");
+    const auto read = read_graph_file(file);
+    REQUIRE(read);
+    CHECK(read->graph.find(inside)->group == box);
+    CHECK(read->graph.find(outside)->group == 0);
+    // Rings, groups that do not exist and bad colours.
+    Graph bad = old;
+    bad.change(box)->group = box;
+    bad.change(box)->color = "red; or worse";
+    bad.change(inside)->group = 4000000000u;
+    bad.change(outside)->group = inside;
+    GraphNode ring = *bad.find(box);
+    ring.id = 0, ring.group = box;
+    const NodeId other = bad.add(ring);
+    bad.change(box)->group = other;
+    const auto healed = read_graph_file(write_graph_file(bad, "x"));
+    REQUIRE(healed);
+    CHECK(healed->graph.find(inside)->group == 0);
+    CHECK(healed->graph.find(outside)->group == 0);
+    CHECK(healed->graph.find(box)->color.empty());
+    for (const auto& node : healed->graph.nodes) {
+        int up = 0;
+        for (const GraphNode* g = node.get(); g && g->group && up < 100; g = healed->graph.find(g->group)) ++up;
+        CHECK(up < 100);
+    }
+}
+
 TEST_CASE("Nodes become a function, and can be taken out of a chain", "[script][nodes]") {
     Builder b;
     const NodeId spawn = b.event("a", "spawn");
@@ -1692,7 +1835,7 @@ TEST_CASE("A vehicle can be damaged and repaired, stopped by roadblocks and load
             s.health = kind.health;
             REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), s); }));
             CHECK(vehicle().health == kind.health);
-            CHECK(*named(b.map.content(), "truck_1")->find("spawnflags") == "62");
+            CHECK(*named(b.map.content(), "truck_1")->find("spawnflags") == (*kind.gun ? "190" : "62")); // as in goldrush and fueldump
             REQUIRE(named(b.map.content(), "truck_1_repair"));
             sound();
             RoadblockSpec wall;
@@ -1780,6 +1923,30 @@ TEST_CASE("A vehicle can be damaged and repaired, stopped by roadblocks and load
                 REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), to); }));
                 CHECK(*named(b.map.content(), "truck_1")->find("model2") == other.model);
                 CHECK(vehicle().health == other.health);
+                {
+                    // The gun is on the part that has a place for a player, and not in the middle of the tank.
+                    const Entity* body = named(b.map.content(), "truck_1");
+                    const std::string* on = body->find("tagent");
+                    CHECK(vehicle().gun == (*other.gun != 0));
+                    CHECK((on != nullptr) == (*other.gun != 0));
+                    if (on) {
+                        REQUIRE(named(b.map.content(), on->c_str()));
+                        CHECK(*named(b.map.content(), on->c_str())->find("model") == other.parts[0].model);
+                        VehicleSettings none = settings();
+                        none.gun = false;
+                        REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), none); }));
+                        CHECK_FALSE(vehicle().gun);
+                        none.gun = true;
+                        REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), none); }));
+                        CHECK(vehicle().gun);
+                        // A map of an older version, where somebody ticked MOUNTED_GUN.
+                        MapContent older = b.map.content();
+                        for (Entity& e : older.entities) if (e.find("_vehicle")) std::erase_if(e.keys, [](const KeyValue& k) { return k.key == "tagent" || k.key == "gun"; });
+                        add_map_helpers(older, CompiledGraph{});
+                        CHECK(*named(older, "truck_1")->find("tagent") == "truck_1_part1");
+                        CHECK(*named(older, "truck_1")->find("gun") == other.gun);
+                    }
+                }
                 CHECK(vehicle().blocks.size() == 1);
                 CHECK(text().find("My words") != std::string::npos);
                 sound();

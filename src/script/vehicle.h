@@ -50,6 +50,7 @@ struct VehicleSettings {
     double speed = 120;
     bool escorted = true;
     int health = 0; // 0 when nothing can damage it
+    bool gun = false; // on top, for players. A new kind that has one gets it
 };
 std::optional<VehicleSettings> vehicle_settings(const Vehicle& vehicle, const Graph& graph);
 // With corners it gets a new way. Without them it stays where it is.

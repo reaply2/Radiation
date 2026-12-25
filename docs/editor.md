@@ -256,6 +256,7 @@ A red node is an **event**, such as "When somebody uses it". When it happens, th
   - **When all have happened** has several inputs, and goes on when each was reached. The inputs may come from different things, such as two generators.
   - **By chance** says Yes as often as you like.
 - **See what starts what:** a violet line leads from a Tell node to the event that it starts. A double click on the node goes there. An event lists what starts it, and **In words** tells what it does.
+- **Groups:** click a node and press **Group** (Ctrl+G) to put a box around everything that is connected with it. Give it a name and a colour on the right, with a colour wheel. The small arrow in its title collapses it to one small box, and **Collapse all** does it for every group. The game never sees groups.
 - **Find your way:** when not everything fits, a small overview is in the corner. Click or drag in it.
 - **Numbers** have names here, such as `doors_open`. The editor gives each one a place in the memory of the game, and shows how many are left.
 - **Things that happen in the map:** the group Events has When a player spawns, When a player comes near, When something is used, Again and again, After some time, and When a number changes to. They belong to nobody, so there is no script name to choose. The first two can also show a text that only this player sees.

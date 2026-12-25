@@ -61,6 +61,14 @@ With **Can be damaged and repaired**, this happens in the match:
 
 ![Everything about the vehicle in the Inspector.](vehicle-settings.png)
 
+## The gun on the tank
+
+Both tanks have a machine gun on top. A player goes close to the tank, looks at it and presses the key for using things. The same key gets off again. Players of both teams can do it.
+
+- **Players can use its gun** in the Inspector turns it on and off.
+- The game allows it only for a tank that **can be damaged**, and only while it is not broken.
+- A map with a tank from an older version of the editor needs no change. The gun is in its right place after the next Play.
+
 ## A tank instead of a truck
 
 Click the vehicle and choose another **Kind** in the Inspector. Its way, its roadblocks and what you added to the script stay.

@@ -155,7 +155,7 @@ bool VehicleTool::finish() {
         before_.clear();
     } else {
         const Vehicle v = *changing_;
-        const VehicleSettings to{options.vehicle, options.name, options.speed, options.escorted, !damage ? 0 : v.health > 0 ? v.health : kind().health};
+        const VehicleSettings to{options.vehicle, options.name, options.speed, options.escorted, !damage ? 0 : v.health > 0 ? v.health : kind().health, v.gun};
         if (!editor_.edit_vehicle("Change the way of " + v.base, [&](const VehicleWork& w) { return change_vehicle(w, v, to, corners_); })) return false;
         for (const Entity& e : editor_.document().content().entities) {
             if (const std::string* name = e.find("targetname"); !name || !e.find("_vehicle") || !iequals(*name, v.base)) continue;

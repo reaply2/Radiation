@@ -1169,6 +1169,24 @@ TEST_CASE("Pictures of the script window for the manual", "[.][manual-pictures][
     };
     write("mat\n{\n\tactivate\n\t{\n\t\ttrigger gate open\n\t}\n}\n\ngate\n{\n\ttrigger open\n\t{\n\t\tgotomarker gate_open 60 wait\n\t\tplaysound sound/world/alarm_01.wav\n\t\twm_announce \"^3The gate ^7is open!\"\n\t\twait 5000\n\t\tgotomarker gate_closed 60 wait\n\t}\n}\n");
     w.shot("script-window");
+    REQUIRE(editor.script.edit("Groups", [&](Graph& g) {
+        std::vector<NodeId> events;
+        for (const auto& n : g.nodes) if (n->kind == NodeKind::event) events.push_back(n->id);
+        for (const NodeId e : events) add_group(g, connected_nodes(g, e), g.find(e)->block == "gate" ? "The gate opens" : "The button");
+        return Status{};
+    }));
+    NodeId big = 0;
+    for (const auto& n : editor.script.graph().nodes) if (n->text == "The gate opens") big = n->id;
+    w.rest();
+    panel.frame_all();
+    panel.select(big);
+    w.shot("script-groups");
+    panel.set_all_open(false);
+    w.rest();
+    panel.frame_all();
+    w.shot("script-groups-closed");
+    editor.script.undo(), editor.script.undo();
+    w.rest();
     panel.show_node(node("wm_announce"));
     w.shot("script-colors");
     panel.show_node(node("gotomarker"));

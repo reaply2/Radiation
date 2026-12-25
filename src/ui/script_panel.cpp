@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <map>
 #include <utility>
 
 namespace spline {
@@ -38,6 +40,17 @@ ImU32 node_color(const GraphNode& node, const ScriptCatalogue& catalogue) {
     if (a->group == "Sound") return IM_COL32(140, 62, 112, 255);
     return IM_COL32(64, 84, 112, 255);
 }
+
+constexpr const char* group_colors[] = {"#4a7bd0", "#3f9d6a", "#c9822f", "#9a5fc4", "#c25555", "#2f9c9c", "#b8a23a", "#8a94a6"};
+
+ImVec4 group_color(const GraphNode& node) {
+    if (!is_color(node.color)) return {90 / 255.0f, 110 / 255.0f, 140 / 255.0f, 1};
+    unsigned rgb = 0;
+    std::from_chars(node.color.data() + 1, node.color.data() + node.color.size(), rgb, 16);
+    return {static_cast<float>(rgb >> 16 & 255) / 255, static_cast<float>(rgb >> 8 & 255) / 255, static_cast<float>(rgb & 255) / 255, 1};
+}
+
+ImU32 with_alpha(ImVec4 c, float alpha) { return ImGui::ColorConvertFloat4ToU32({c.x, c.y, c.z, alpha}); }
 
 float wire_bend(ImVec2 a, ImVec2 b, float zoom) { return std::clamp(std::abs(b.y - a.y) * 0.5f, 18.0f * zoom, 90.0f * zoom); }
 
@@ -90,8 +103,24 @@ void ScriptPanel::refresh() {
     shown_.clear();
     shown_.reserve(graph.nodes.size());
     index_.clear();
+    hidden_.clear();
+    frames_.clear();
+    std::unordered_map<NodeId, const GraphNode*> groups;
+    for (const Graph::NodePtr& n : graph.nodes) if (n->kind == NodeKind::frame) groups.emplace(n->id, n.get());
+    std::unordered_map<NodeId, std::pair<int, int>> held; // nodes in a group, and their worst problem
+    if (!groups.empty()) for (const Graph::NodePtr& n : graph.nodes) {
+        NodeId closed = 0;
+        const auto worst = problems.find(n->id);
+        for (auto up = groups.find(n->group); up != groups.end(); up = groups.find(up->second->group)) { // fit_groups keeps out rings
+            if (up->second->closed) closed = up->first;
+            auto& [count, problem] = held.try_emplace(up->first, 0, -1).first->second;
+            count += n->kind != NodeKind::frame;
+            if (worst != problems.end()) problem = std::max(problem, worst->second);
+        }
+        if (closed) hidden_.emplace(n->id, closed);
+    }
     for (const Graph::NodePtr& n : graph.nodes) {
-        if (!iequals(n->function, function_)) continue;
+        if (!iequals(n->function, function_) || hidden_.contains(n->id)) continue;
         index_[n->id] = shown_.size();
         const auto p = problems.find(n->id);
         std::string missing;
@@ -105,7 +134,14 @@ void ScriptPanel::refresh() {
             for (std::size_t i = 0; i < f->settings.size(); ++i) look(f->settings[i], i);
         }
         shown_.push_back({n.get(), node_title(*n, *script.catalogue), n->kind == NodeKind::event ? (n->args.empty() ? "" : n->args[0]) : node_summary(*n, *script.catalogue), std::move(missing), node_size(*n), node_color(*n, *script.catalogue), input_count(*n), output_count(*n), p == problems.end() ? -1 : p->second});
+        if (n->kind != NodeKind::frame) continue;
+        frames_.push_back(shown_.size() - 1);
+        if (const auto h = held.find(n->id); h != held.end()) {
+            shown_.back().count = h->second.first;
+            if (n->closed) shown_.back().problem = std::max(shown_.back().problem, h->second.second);
+        }
     }
+    std::stable_sort(frames_.begin(), frames_.end(), [&](std::size_t a, std::size_t b) { return shown_[a].size.w * shown_[a].size.h > shown_[b].size.w * shown_[b].size.h; });
     loose_.clear();
     for (const Shown& s : shown_) {
         for (int i = 0; i < s.outputs; ++i) loose_.insert({s.node->id, i});
@@ -204,6 +240,16 @@ void ScriptPanel::show_node(NodeId id) {
     const GraphNode* node = editor_.script.graph().find(id);
     if (!node) return;
     if (function_ != node->function) function_ = node->function, seen_version_ = 0;
+    if (hidden_.contains(id)) {
+        // Out of its collapsed groups, the outer one first.
+        editor_.script.edit("Expand group", [&](Graph& g) {
+            std::vector<NodeId> up;
+            for (const GraphNode* n = g.find(id); n && n->group; n = g.find(n->group)) up.push_back(n->group);
+            for (std::size_t i = up.size(); i-- > 0;) set_group_open(g, up[i], true);
+            return Status{};
+        });
+        refresh();
+    }
     selected_ = {id};
     frame_ = Frame::selection;
     if (on_open) on_open();
@@ -223,7 +269,8 @@ void ScriptPanel::set_arg(NodeId id, std::size_t place, const std::string& value
 
 bool ScriptPanel::command(std::string_view id, bool only_ask) {
     ScriptSession& script = editor_.script;
-    const std::vector<NodeId> chosen(selected_.begin(), selected_.end());
+    // A group stands for everything in it.
+    const std::vector<NodeId> chosen = with_group_content(script.graph(), {selected_.begin(), selected_.end()});
     const auto run = [&](bool can, const auto& what) {
         if (can && !only_ask) what();
         return can;
@@ -256,10 +303,111 @@ bool ScriptPanel::command(std::string_view id, bool only_ask) {
     });
     if (id == "edit.select_all") return run(true, [&] { for (const Shown& s : shown_) selected_.insert(s.node->id); });
     if (id == "edit.deselect") return run(true, [&] { if (search_open_) search_open_ = false; else if (drag_ != Drag::none) script.document().drop_preview(), drag_ = Drag::none; else selected_.clear(); });
+    if (id == "edit.group") return run(!chosen.empty(), [&] { group_selection(); });
+    if (id == "edit.ungroup") return run(std::any_of(chosen.begin(), chosen.end(), [&](NodeId n) { return script.graph().find(n)->kind == NodeKind::frame; }), [&] {
+        script.edit("Ungroup", [&](Graph& g) {
+            for (const NodeId n : selected_) if (const GraphNode* f = g.find(n); f && f->kind == NodeKind::frame) ungroup(g, n);
+            return Status{};
+        });
+    });
     if (id == "edit.replace") return run(true, [&] { find_focus_ = true; });
     if (id == "view.frame") return run(true, [&] { frame_ = selected_.empty() ? Frame::all : Frame::selection; });
     if (id == "view.frame_all") return run(true, [&] { frame_ = Frame::all; });
     return false;
+}
+
+// ---- Groups
+
+void ScriptPanel::group_selection() {
+    ScriptSession& script = editor_.script;
+    std::vector<NodeId> list(selected_.begin(), selected_.end());
+    if (list.empty()) return;
+    const GraphNode* only = list.size() == 1 ? script.graph().find(list[0]) : nullptr;
+    if (only && only->kind != NodeKind::frame) {
+        if (only->group) {
+            const GraphNode* in = script.graph().find(only->group);
+            editor_.report(Severity::info, "This node is in the group \"" + (in ? in->text : std::string()) + "\" already. Select several nodes to make a smaller group of them.");
+            return;
+        }
+        list = connected_nodes(script.graph(), only->id);
+    }
+    // The name of the thing says more than "Group".
+    std::string name;
+    for (const NodeId id : with_group_content(script.graph(), list)) {
+        const GraphNode* n = script.graph().find(id);
+        if (!n || n->kind != NodeKind::event) continue;
+        if (name.empty()) name = n->block;
+        else if (!iequals(name, n->block)) {
+            name.clear();
+            break;
+        }
+    }
+    NodeId made = 0;
+    script.edit("Group", [&](Graph& g) { made = add_group(g, list, name.empty() ? "Group" : name); return Status{}; });
+    if (!made) return;
+    refresh();
+    selected_ = {made};
+    name_focus_ = made;
+}
+
+void ScriptPanel::set_open(NodeId group, bool open) {
+    editor_.script.edit(open ? "Expand group" : "Collapse group", [&](Graph& g) { set_group_open(g, group, open); return Status{}; });
+}
+
+void ScriptPanel::set_all_open(bool open) {
+    editor_.script.edit(open ? "Expand all groups" : "Collapse all groups", [&](Graph& g) {
+        std::vector<std::pair<std::size_t, NodeId>> all;
+        for (const Graph::NodePtr& n : g.nodes) if (n->kind == NodeKind::frame && iequals(n->function, function_)) all.emplace_back(group_content(g, n->id).size(), n->id);
+        std::sort(all.begin(), all.end()); // the inner ones first, and to open them last
+        if (open) std::reverse(all.begin(), all.end());
+        for (const auto& [count, id] : all) set_group_open(g, id, open);
+        return Status{};
+    });
+}
+
+void ScriptPanel::draw_frame_settings(const GraphNode& node) {
+    ScriptSession& script = editor_.script;
+    const float unit = ImGui::GetFontSize();
+    const auto change = [&](const char* what, const std::function<void(GraphNode&)>& how) {
+        script.edit(what, [&](Graph& g) { how(*g.change(node.id)); return Status{}; });
+    };
+    const auto it = index_.find(node.id);
+    const int count = it == index_.end() ? 0 : shown_[it->second].count;
+    ImGui::TextDisabled(count == 1 ? "1 node in it" : "%d nodes in it", count);
+    if (count == 0) ImGui::TextWrapped("Drag nodes into it, or put it over them.");
+    ImGui::SeparatorText("Name");
+    std::string text = node.text;
+    if (name_focus_ == node.id) ImGui::SetKeyboardFocusHere(), name_focus_ = 0;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText("##text", &text, ImGuiInputTextFlags_AutoSelectAll);
+    if (ImGui::IsItemDeactivatedAfterEdit()) change("Rename group", [&](GraphNode& g) { g.text = text; });
+    ImGui::Spacing();
+    if (ImGui::Button(node.closed ? "Expand" : "Collapse")) set_open(node.id, node.closed);
+    tooltip("A double click on its title does the same, and so does the small arrow in it.");
+    ImGui::SameLine();
+    if (ImGui::Button("Ungroup")) command("edit.ungroup", false);
+    tooltip("Takes only the box away. The nodes in it stay.");
+    ImGui::SeparatorText("Colour");
+    for (std::size_t i = 0; i < std::size(group_colors); ++i) {
+        GraphNode sample;
+        sample.color = group_colors[i];
+        if (i) ImGui::SameLine(0, unit * 0.3f);
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::ColorButton("##ready", group_color(sample), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, {unit * 1.4f, unit * 1.4f})) change("Colour of the group", [&](GraphNode& g) { g.color = group_colors[i]; });
+        ImGui::PopID();
+    }
+    ImVec4 color = group_color(node);
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, unit * 16));
+    if (ImGui::ColorPicker3("##color", &color.x, ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoOptions)) {
+        // One step of undo for the whole way of the mouse. draw() ends it.
+        char hex[16];
+        const auto part = [](float v) { return std::clamp(static_cast<int>(std::lround(v * 255)), 0, 255); };
+        std::snprintf(hex, sizeof hex, "#%02x%02x%02x", static_cast<unsigned>(part(color.x)), static_cast<unsigned>(part(color.y)), static_cast<unsigned>(part(color.z)));
+        Graph next = script.graph();
+        if (GraphNode* n = next.change(node.id)) n->color = hex;
+        script.document().preview(std::move(next));
+        coloring_ = node.id;
+    }
 }
 
 // ---- Adding nodes
@@ -301,7 +449,13 @@ void ScriptPanel::draw_canvas_hint(ImDrawList* list, ImVec2 low, ImVec2 high) {
     using Do = LessonState::Do;
     if (!hint_ || search_open_ || drag_ == Drag::nodes) return;
     const auto at = index_.find(hint_->node);
-    if (at == index_.end()) return;
+    if (at == index_.end()) {
+        if (const auto in = hidden_.find(hint_->node); in != hidden_.end()) if (const auto box = index_.find(in->second); box != index_.end()) {
+            const GraphNode& n = *shown_[box->second].node;
+            point_at(list, to_screen(n.x + 13, n.y + header / 2), 9, "Expand this group");
+        }
+        return;
+    }
     const Shown& s = shown_[at->second];
     const bool dot = hint_->what == Do::node || hint_->what == Do::connect;
     const ImVec2 place = dot ? output_place(s, std::min(hint_->pin, s.outputs - 1)) : to_screen(s.node->x + s.size.w / 2, s.node->y + header / 2);
@@ -545,7 +699,7 @@ void ScriptPanel::draw_ghost(ImDrawList* list) {
     const GraphNode node = ghosts_[ghost_].make();
     const float wide = node_size(node).w, high = 62, x = s.node->x + (s.size.w + 40) * static_cast<float>(ghost_from_.second), y = s.node->y + s.size.h + 22;
     for (const Shown& o : shown_) {
-        if (o.node->kind != NodeKind::frame && o.node->x < x + wide && x < o.node->x + o.size.w && o.node->y < y + high && y < o.node->y + o.size.h) return; // no room
+        if (!o.open_frame() && o.node->x < x + wide && x < o.node->x + o.size.w && o.node->y < y + high && y < o.node->y + o.size.h) return; // no room
     }
     const ImVec2 a = to_screen(x, y), b = to_screen(x + wide, y + high);
     if (b.x < origin_.x || a.x > origin_.x + size_.x || b.y < origin_.y || a.y > origin_.y + size_.y) return;
@@ -574,6 +728,10 @@ bool ScriptPanel::fix_button(const GraphProblem& problem) {
 void ScriptPanel::add_nodes(const std::vector<NodeOffer>& offers) {
     if (offers.empty()) return;
     const NodeOffer& offer = offers[0];
+    if (offer.kind == NodeKind::frame && !selected_.empty()) {
+        search_open_ = false;
+        return group_selection();
+    }
     Pending p = pending_;
     NodeId made = 0;
     const Graph& before = editor_.script.graph();
@@ -587,15 +745,22 @@ void ScriptPanel::add_nodes(const std::vector<NodeOffer>& offers) {
         for (int turn = 0; turn < 50; ++turn) {
             const auto covers = std::find_if(before.nodes.begin(), before.nodes.end(), [&](const Graph::NodePtr& n) {
                 const NodeSize s = node_size(*n);
-                return n->kind != NodeKind::frame && iequals(n->function, function_) && n->x < p.x + size.w && p.x < n->x + s.w && n->y < p.y + size.h - 22 && p.y < n->y + s.h;
+                return (n->kind != NodeKind::frame || n->closed) && !hidden_.contains(n->id) && iequals(n->function, function_) && n->x < p.x + size.w && p.x < n->x + s.w && n->y < p.y + size.h - 22 && p.y < n->y + s.h;
             });
             if (covers == before.nodes.end()) break;
             p.x = (*covers)->x + node_size(**covers).w + 40;
         }
     }
+    // It joins the group of the node before it, or the one that it is placed in.
+    NodeId group = 0;
+    if (const GraphNode* n = before.find(p.from ? p.from : p.to)) group = n->group;
+    else for (const std::size_t i : frames_) {
+        const Shown& f = shown_[i];
+        if (f.open_frame() && p.x >= f.node->x && p.y >= f.node->y && p.x <= f.node->x + f.size.w && p.y <= f.node->y + f.size.h) group = f.node->id;
+    }
     editor_.script.edit("Add node", [&](Graph& g) -> Status {
         GraphNode node = offer.make();
-        node.function = function_;
+        node.function = function_, node.group = group;
         node.x = p.x, node.y = p.y;
         if (node.kind == NodeKind::event && !map_event(node.name)) {
             node.block = iequals(p.block, map_event_block) ? "" : p.block;
@@ -613,7 +778,7 @@ void ScriptPanel::add_nodes(const std::vector<NodeOffer>& offers) {
         float bottom = p.y + node_size(*g.find(made)).h;
         for (std::size_t i = 1; i < offers.size(); ++i) {
             GraphNode more = offers[i].make();
-            more.function = function_;
+            more.function = function_, more.group = group;
             more.x = p.x, more.y = bottom + 22;
             bottom = more.y + node_size(more).h;
             const NodeId id = g.add(std::move(more));
@@ -822,12 +987,13 @@ ImVec2 ScriptPanel::input_place(const Shown& s, int pin) const {
 const ScriptPanel::Shown* ScriptPanel::node_at(ImVec2 p) const {
     // The last one lies on top. Frames are below everything, and only their title counts.
     const Shown* frame = nullptr;
+    float smallest = 1e30f;
     for (std::size_t i = shown_.size(); i-- > 0;) {
         const Shown& s = shown_[i];
         if (p.x < s.node->x || p.y < s.node->y || p.x > s.node->x + s.size.w || p.y > s.node->y + s.size.h) continue;
-        if (s.node->kind != NodeKind::frame) return &s;
-        const bool corner = p.x > s.node->x + s.size.w - 16 && p.y > s.node->y + s.size.h - 16;
-        if (!frame && (corner || p.y < s.node->y + header)) frame = &s;
+        if (!s.open_frame()) return &s;
+        const bool corner = s.count == 0 && p.x > s.node->x + s.size.w - 16 && p.y > s.node->y + s.size.h - 16;
+        if (s.size.w * s.size.h < smallest && (corner || p.y < s.node->y + header)) frame = &s, smallest = s.size.w * s.size.h;
     }
     return frame;
 }
@@ -846,11 +1012,26 @@ std::optional<std::pair<NodeId, int>> ScriptPanel::pin_at(ImVec2 p, bool output)
     return best;
 }
 
+const ScriptPanel::Shown* ScriptPanel::shown_for(NodeId id) const {
+    if (const auto it = index_.find(id); it != index_.end()) return &shown_[it->second];
+    const auto in = hidden_.find(id);
+    if (in == hidden_.end()) return nullptr;
+    const auto it = index_.find(in->second);
+    return it == index_.end() ? nullptr : &shown_[it->second];
+}
+
+bool ScriptPanel::wire_ends(const GraphWire& w, ImVec2& a, ImVec2& b) const {
+    const Shown *from = shown_for(w.from), *to = shown_for(w.to);
+    if (!from || !to || (from == to && from->box())) return false;
+    a = from->box() ? to_screen(from->node->x + pin_first, from->node->y + from->size.h) : output_place(*from, w.pin);
+    b = to->box() ? to_screen(to->node->x + pin_first, to->node->y) : input_place(*to, w.to_pin);
+    return true;
+}
+
 std::optional<GraphWire> ScriptPanel::wire_at(ImVec2 p) const {
     for (const GraphWire& w : editor_.script.graph().wires) {
-        const auto from = index_.find(w.from), to = index_.find(w.to);
-        if (from == index_.end() || to == index_.end()) continue;
-        const ImVec2 a = output_place(shown_[from->second], w.pin), b = input_place(shown_[to->second], w.to_pin);
+        ImVec2 a, b;
+        if (!wire_ends(w, a, b)) continue;
         const float bend = wire_bend(a, b, zoom_);
         if (p.x < std::min(a.x, b.x) - 6 || p.x > std::max(a.x, b.x) + 6 || p.y < std::min(a.y, b.y - bend) - 6 || p.y > std::max(b.y, a.y + bend) + 6) continue;
         ImVec2 last = a;
@@ -893,14 +1074,14 @@ void ScriptPanel::go_to(float x, float y, float w, float h) {
 void ScriptPanel::draw_links(ImDrawList* list, ImVec2 low, ImVec2 high) {
     // From a node that tells something, to the event that this starts.
     for (const auto& [from, to] : told_) {
-        const auto a = index_.find(from), b = index_.find(to);
-        if (a == index_.end() || b == index_.end()) continue;
-        const Shown &s = shown_[a->second], &e = shown_[b->second];
+        const Shown *a = shown_for(from), *b = shown_for(to);
+        if (!a || !b || (a == b && a->box())) continue;
+        const Shown &s = *a, &e = *b;
         const bool right = e.node->x >= s.node->x;
         const ImVec2 p = to_screen(s.node->x + (right ? s.size.w : 0), s.node->y + header / 2), q = to_screen(e.node->x + (right ? 0 : e.size.w), e.node->y + header / 2);
         const float bend = std::clamp(std::abs(q.x - p.x) * 0.5f, 30 * zoom_, 160 * zoom_) * (right ? 1.0f : -1.0f);
         if (std::max(p.x, q.x) < low.x || std::min(p.x, q.x) > high.x || std::max(p.y, q.y) < low.y || std::min(p.y, q.y) > high.y) continue;
-        const bool on = selected_.contains(from) || selected_.contains(to);
+        const bool on = selected_.contains(s.node->id) || selected_.contains(e.node->id);
         const ImU32 color = on ? IM_COL32(190, 140, 250, 255) : IM_COL32(150, 120, 210, 90);
         list->AddBezierCubic(p, {p.x + bend, p.y}, {q.x - bend, q.y}, q, color, on ? 2.2f : 1.4f, 20);
         const float tip = std::max(4.0f, 7 * zoom_) * (right ? -1.0f : 1.0f), half = std::abs(tip) * 0.6f;
@@ -920,6 +1101,10 @@ bool ScriptPanel::draw_overview(ImDrawList* list, ImVec2 low, ImVec2 high) {
     list->AddRectFilled(a, b, IM_COL32(18, 20, 24, 215), 4);
     list->PushClipRect(a, b, true);
     const auto at = [&](float x, float y) { return ImVec2{a.x + 4 + (x - x0) * scale, a.y + 4 + (y - y0) * scale}; };
+    for (const std::size_t i : frames_) {
+        const Shown& s = shown_[i];
+        list->AddRectFilled(at(s.node->x, s.node->y), at(s.node->x + s.size.w, s.node->y + s.size.h), with_alpha(group_color(*s.node), s.box() ? 1.0f : 0.35f));
+    }
     for (const Shown& s : shown_) {
         if (s.node->kind == NodeKind::frame || s.node->kind == NodeKind::reroute) continue;
         const ImVec2 p = at(s.node->x, s.node->y), q = at(s.node->x + s.size.w, s.node->y + s.size.h);
@@ -948,25 +1133,46 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
         else draw_message(list, size, at, color, s, &clip);
     };
     // The node that the test run is at.
-    std::set<NodeId> running;
+    std::set<NodeId> running, live; // the boxes of what is hidden too
+    if (play) for (const auto& [id, when] : play->live().nodes) if (const auto in = hidden_.find(id); in != hidden_.end()) live.insert(in->second);
     if (result_ && tested_ && step_ < static_cast<int>(result_->steps.size())) {
-        if (const NodeId now = tested_->compiled.node_at(result_->steps[static_cast<std::size_t>(step_)].place)) running.insert(now);
+        if (const NodeId now = tested_->compiled.node_at(result_->steps[static_cast<std::size_t>(step_)].place)) running.insert(hidden_.contains(now) ? hidden_.at(now) : now);
     }
-    for (const Shown& s : shown_) {
-        if (s.node->kind != NodeKind::frame) continue;
+    const auto draw_frame = [&](const Shown& s) {
         const ImVec2 a = to_screen(s.node->x, s.node->y), b = to_screen(s.node->x + s.size.w, s.node->y + s.size.h);
-        if (b.x < low.x || b.y < low.y || a.x > high.x || a.y > high.y) continue;
-        const bool on = selected_.contains(s.node->id);
-        list->AddRectFilled(a, b, IM_COL32(90, 110, 140, 26), 6 * zoom_);
-        list->AddRectFilled(a, {b.x, a.y + header * zoom_}, IM_COL32(90, 110, 140, 90), 6 * zoom_, ImDrawFlags_RoundCornersTop);
-        list->AddRect(a, b, on ? chosen : IM_COL32(90, 110, 140, 130), 6 * zoom_, on ? 2.0f : 1.0f);
-        list->AddTriangleFilled({b.x - 12 * zoom_, b.y}, {b.x, b.y - 12 * zoom_}, b, IM_COL32(120, 140, 170, 160));
-        put({a.x + 8 * zoom_, a.y + 4 * zoom_}, text, ink, s.node->text, b.x - a.x - 12 * zoom_);
-    }
+        if (b.x < low.x || b.y < low.y || a.x > high.x || a.y > high.y) return;
+        const bool on = selected_.contains(s.node->id), closed = s.box();
+        const ImVec4 color = group_color(*s.node);
+        const float round = 6 * zoom_, top = a.y + header * zoom_, r = 5 * zoom_;
+        // Dark letters on a light colour.
+        const ImU32 letters = color.x * 0.299f + color.y * 0.587f + color.z * 0.114f > 0.6f ? IM_COL32(20, 22, 26, 255) : IM_COL32(245, 246, 248, 255);
+        if (closed) {
+            // The edge of a second sheet says that there is more below.
+            list->AddRectFilled({a.x + 5 * zoom_, a.y + 5 * zoom_}, {b.x + 5 * zoom_, b.y + 5 * zoom_}, with_alpha({color.x * 0.5f, color.y * 0.5f, color.z * 0.5f, 1}, 1), round);
+            list->AddRectFilled(a, b, IM_COL32(43, 47, 54, 255), round);
+        }
+        list->AddRectFilled(a, b, with_alpha(color, closed ? 0.3f : 0.12f), round);
+        list->AddRectFilled(a, {b.x, top}, with_alpha(color, 0.95f), round, ImDrawFlags_RoundCornersTop);
+        const ImU32 line = on ? chosen : closed && s.problem == static_cast<int>(Severity::error) ? ImGui::GetColorU32(colors::bad) : closed && s.problem == static_cast<int>(Severity::warning) ? ImGui::GetColorU32(colors::warning) : with_alpha(color, 0.9f);
+        list->AddRect(a, b, line, round, on || (closed && s.problem >= static_cast<int>(Severity::warning)) ? 2.0f : 1.0f);
+        if (!closed && s.count == 0) list->AddTriangleFilled({b.x - 12 * zoom_, b.y}, {b.x, b.y - 12 * zoom_}, b, with_alpha(color, 0.9f));
+        const ImVec2 m{a.x + 13 * zoom_, (a.y + top) / 2};
+        if (closed) list->AddTriangleFilled({m.x - r * 0.7f, m.y - r}, {m.x + r, m.y}, {m.x - r * 0.7f, m.y + r}, letters);
+        else list->AddTriangleFilled({m.x - r, m.y - r * 0.7f}, {m.x + r, m.y - r * 0.7f}, {m.x, m.y + r}, letters);
+        put({a.x + 24 * zoom_, a.y + 4 * zoom_}, text, letters, s.node->text, b.x - a.x - 28 * zoom_);
+        if (!closed) return;
+        put({a.x + 24 * zoom_, top + 5 * zoom_}, small, quiet, s.count == 1 ? "1 node" : std::to_string(s.count) + " nodes", b.x - a.x - 28 * zoom_);
+        if (running.contains(s.node->id)) list->AddRect({a.x - 3, a.y - 3}, {b.x + 3, b.y + 3}, ImGui::GetColorU32(colors::good), round, 3);
+        if (live.contains(s.node->id)) {
+            const ImU32 lit = ImGui::GetColorU32(colors::accent);
+            list->AddRect({a.x - 4, a.y - 4}, {b.x + 4, b.y + 4}, lit, round, 4);
+            put({a.x, a.y - text * 1.3f}, text, lit, "Now in the game", b.x - a.x);
+        }
+    };
+    for (const std::size_t i : frames_) if (!shown_[i].box()) draw_frame(shown_[i]);
     for (const GraphWire& w : editor_.script.graph().wires) {
-        const auto from = index_.find(w.from), to = index_.find(w.to);
-        if (from == index_.end() || to == index_.end()) continue;
-        const ImVec2 a = output_place(shown_[from->second], w.pin), b = input_place(shown_[to->second], w.to_pin);
+        ImVec2 a, b;
+        if (!wire_ends(w, a, b)) continue;
         const float bend = wire_bend(a, b, zoom_);
         if (std::max(a.x, b.x) < low.x || std::min(a.x, b.x) > high.x || std::max(a.y + bend, b.y) < low.y || std::min(a.y, b.y - bend) > high.y) continue;
         const bool on = selected_.contains(w.from) || selected_.contains(w.to);
@@ -977,6 +1183,7 @@ void ScriptPanel::draw_nodes(ImDrawList* list, ImVec2 low, ImVec2 high) {
         else list->AddBezierCubic(a, {a.x, a.y + bend}, {b.x, b.y - bend}, b, color, thick, 16);
     }
     draw_links(list, low, high);
+    for (const std::size_t i : frames_) if (shown_[i].box()) draw_frame(shown_[i]);
     for (const Shown& s : shown_) {
         const GraphNode& n = *s.node;
         if (n.kind == NodeKind::frame) continue;
@@ -1123,23 +1330,21 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
             }
         } else if (over) {
             const NodeId id = over->node->id;
-            const bool corner = (over->node->kind == NodeKind::frame || over->node->kind == NodeKind::comment) && at.x > over->node->x + over->size.w - 16 && at.y > over->node->y + over->size.h - 16;
-            if (io.KeyShift || io.KeyCtrl) {
+            const bool arrow = over->node->kind == NodeKind::frame && at.x < over->node->x + 24 && at.y < over->node->y + header;
+            const bool corner = ((over->open_frame() && over->count == 0) || over->node->kind == NodeKind::comment) && at.x > over->node->x + over->size.w - 16 && at.y > over->node->y + over->size.h - 16;
+            if (arrow) {
+                // The second click of a double click would turn it back.
+                selected_ = {id};
+                if (io.MouseClickedCount[ImGuiMouseButton_Left] == 1) set_open(id, over->node->closed);
+            } else if (io.KeyShift || io.KeyCtrl) {
                 if (!selected_.erase(id)) selected_.insert(id);
             } else if (!selected_.contains(id)) selected_ = {id};
             else pressed_ = id;
-            if (selected_.contains(id)) {
+            if (!arrow && selected_.contains(id)) {
                 drag_ = corner ? Drag::size : Drag::nodes;
-                dragged_ = corner ? std::set<NodeId>{id} : selected_;
-                if (!corner) {
-                    // A frame takes along what lies in it.
-                    for (const Shown& f : shown_) {
-                        if (f.node->kind != NodeKind::frame || !selected_.contains(f.node->id)) continue;
-                        for (const Shown& s : shown_) {
-                            if (s.node->x >= f.node->x && s.node->y >= f.node->y && s.node->x + s.size.w <= f.node->x + f.size.w && s.node->y + s.size.h <= f.node->y + f.size.h) dragged_.insert(s.node->id);
-                        }
-                    }
-                }
+                // A group takes along what is in it.
+                const std::vector<NodeId> all = with_group_content(script.graph(), corner ? std::vector<NodeId>{id} : std::vector<NodeId>(selected_.begin(), selected_.end()));
+                dragged_ = {all.begin(), all.end()};
             }
         } else {
             drag_ = Drag::box;
@@ -1155,12 +1360,16 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
         } else if (over && over->node->kind == NodeKind::call && script.graph().function(over->node->name)) {
             function_ = script.graph().function(over->node->name)->name;
             seen_version_ = 0, frame_ = Frame::all, drag_ = Drag::none;
+        } else if (over && over->node->kind == NodeKind::frame) {
+            drag_ = Drag::none, pressed_ = 0;
+            if (at.x >= over->node->x + 24 || at.y >= over->node->y + header) set_open(over->node->id, over->node->closed);
         } else if (!over && !output && !input) {
             drag_ = Drag::none;
             if (const auto w = wire_at(mouse)) {
                 script.edit("Add bend", [&](Graph& g) {
                     GraphNode bend;
                     bend.kind = NodeKind::reroute, bend.function = function_, bend.x = at.x - 8, bend.y = at.y - 8;
+                    if (const GraphNode *from = g.find(w->from), *to = g.find(w->to); from && to && from->group == to->group) bend.group = from->group;
                     const NodeId id = g.add(std::move(bend));
                     if (auto s = g.connect({w->from, id, w->pin, 0}); !s) return s;
                     return g.connect({id, w->to, 0, w->to_pin});
@@ -1208,6 +1417,9 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
         }
         if (ends) {
             if (script.document().previewing()) {
+                Graph next = script.graph();
+                drop_in_groups(next, {dragged_.begin(), dragged_.end()});
+                script.document().preview(std::move(next));
                 script.document().keep_preview(resize ? "Resize" : "Move nodes");
                 script.changed();
             }
@@ -1222,7 +1434,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
         const float x0 = std::min(at.x, drag_start_.x), x1 = std::max(at.x, drag_start_.x), y0 = std::min(at.y, drag_start_.y), y1 = std::max(at.y, drag_start_.y);
         if (moved > 3) {
             for (const Shown& s : shown_) {
-                const bool inside = s.node->kind == NodeKind::frame ? s.node->x >= x0 && s.node->y >= y0 && s.node->x + s.size.w <= x1 && s.node->y + s.size.h <= y1 : s.node->x < x1 && s.node->y < y1 && s.node->x + s.size.w > x0 && s.node->y + s.size.h > y0;
+                const bool inside = s.open_frame() ? s.node->x >= x0 && s.node->y >= y0 && s.node->x + s.size.w <= x1 && s.node->y + s.size.h <= y1 : s.node->x < x1 && s.node->y < y1 && s.node->x + s.size.w > x0 && s.node->y + s.size.h > y0;
                 if (inside) selected_.insert(s.node->id);
                 else if (!io.KeyShift && !io.KeyCtrl) selected_.erase(s.node->id);
             }
@@ -1246,6 +1458,8 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
         if (target) {
             const GraphWire wire = wire_from_output_ ? GraphWire{wire_node_, target->first, static_cast<std::uint8_t>(wire_pin_), static_cast<std::uint8_t>(target->second)} : GraphWire{target->first, wire_node_, static_cast<std::uint8_t>(target->second), static_cast<std::uint8_t>(wire_pin_)};
             script.edit("Connect", [&](Graph& g) { return g.connect(wire); });
+        } else if (const Shown* below = node_at(at); below && below->box()) {
+            editor_.report(Severity::info, "Expand the group first, to connect a node in it.");
         } else if (hovered || ImGui::IsMouseHoveringRect(low, high)) {
             Pending p;
             const bool click = moved < 6;
@@ -1283,7 +1497,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
     if (over && !output && !input && drag_ == Drag::none && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
         std::string tip;
         for (const GraphProblem& p : script.checked().problems) {
-            if (p.node == over->node->id) tip += p.message + (p.hint.empty() ? "" : " " + p.hint) + "\n";
+            if (p.node == over->node->id || (over->box() && hidden_.contains(p.node) && hidden_.at(p.node) == over->node->id)) tip += p.message + (p.hint.empty() ? "" : " " + p.hint) + "\n";
         }
         if (!tip.empty()) tip.pop_back();
         if (tip.empty() && over->node->kind == NodeKind::action) {
@@ -1354,23 +1568,26 @@ void ScriptPanel::draw_canvas_menu() {
         if (ImGui::MenuItem("Duplicate", "Ctrl+D")) command("edit.duplicate", false);
         if (ImGui::MenuItem("Delete", "Del")) command("edit.delete", false);
         ImGui::Separator();
-        if (ImGui::MenuItem("Put a frame around")) {
-            script.edit("Add frame", [&](Graph& g) {
-                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-                for (const NodeId id : selected_) {
-                    const GraphNode* n = g.find(id);
-                    const NodeSize s = node_size(*n);
-                    x0 = std::min(x0, n->x), y0 = std::min(y0, n->y), x1 = std::max(x1, n->x + s.w), y1 = std::max(y1, n->y + s.h);
-                }
-                GraphNode f;
-                f.kind = NodeKind::frame, f.name = "frame", f.text = "Group", f.function = function_, f.x = x0 - 20, f.y = y0 - 46, f.w = x1 - x0 + 40, f.h = y1 - y0 + 66;
-                selected_ = {g.add(std::move(f))};
+        const GraphNode* one = selected_.size() == 1 ? script.graph().find(*selected_.begin()) : nullptr;
+        if (one && one->kind == NodeKind::frame) {
+            if (ImGui::MenuItem(one->closed ? "Expand" : "Collapse")) set_open(one->id, one->closed);
+        } else {
+            if (ImGui::MenuItem("Group", "Ctrl+G")) command("edit.group", false);
+            tooltip("A box with a name and a colour around them, that can be collapsed. One node alone takes along everything that is connected with it.");
+        }
+        if (command("edit.ungroup", true) && ImGui::MenuItem("Ungroup", "Ctrl+Shift+G")) command("edit.ungroup", false);
+        const bool grouped = std::any_of(selected_.begin(), selected_.end(), [&](NodeId id) { const GraphNode* n = script.graph().find(id); return n && n->group; });
+        if (grouped && ImGui::MenuItem("Take out of the group")) {
+            script.edit("Take out of the group", [&](Graph& g) {
+                std::map<NodeId, NodeId> to; // the group around the group
+                for (const NodeId id : selected_) if (const GraphNode* n = g.find(id); n && n->group && !selected_.contains(n->group)) if (const GraphNode* f = g.find(n->group)) to[id] = f->group;
+                for (const auto& [id, group] : to) g.change(id)->group = group;
                 return Status{};
             });
         }
         if (ImGui::MenuItem("Make a function of them...")) dialog_ = "make", name_.clear();
         if (ImGui::MenuItem("Arrange")) {
-            const std::vector<NodeId> list(selected_.begin(), selected_.end());
+            const std::vector<NodeId> list = with_group_content(script.graph(), {selected_.begin(), selected_.end()});
             script.edit("Arrange nodes", [&](Graph& g) { arrange(g, &list); return Status{}; });
         }
         const bool stop = std::all_of(selected_.begin(), selected_.end(), [&](NodeId id) { return breaks_.contains(id); });
@@ -1660,10 +1877,14 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
     };
     const auto args_at = [&](std::size_t i) { return i < node.args.size() ? node.args[i] : std::string(); };
 
-    if (node.kind == NodeKind::comment || node.kind == NodeKind::frame) {
+    if (node.kind == NodeKind::frame) {
+        draw_frame_settings(node);
+        ImGui::PopID();
+        return;
+    }
+    if (node.kind == NodeKind::comment) {
         std::string text = node.text;
-        if (node.kind == NodeKind::comment) ImGui::InputTextMultiline("##text", &text, {-FLT_MIN, unit * 9});
-        else ImGui::SetNextItemWidth(-FLT_MIN), ImGui::InputText("##text", &text);
+        ImGui::InputTextMultiline("##text", &text, {-FLT_MIN, unit * 9});
         if (ImGui::IsItemDeactivatedAfterEdit()) change("Change text", [&](GraphNode& g) { g.text = text; });
         ImGui::PopID();
         return;
@@ -1927,6 +2148,9 @@ void ScriptPanel::draw_settings() {
     }
     if (selected_.size() > 1) {
         ImGui::Text("%zu nodes", selected_.size());
+        if (ImGui::Button("Group")) command("edit.group", false);
+        tooltip("Puts a box around them, with a name and a colour. It can be collapsed.");
+        ImGui::SameLine();
         if (ImGui::Button("Make a function of them...")) dialog_ = "make", name_.clear();
         return;
     }
@@ -2057,6 +2281,22 @@ void ScriptPanel::draw_names(float width) {
         open_pending(std::move(p));
     }
 
+    if (std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const Graph::NodePtr& n) { return n->kind == NodeKind::frame; })) {
+        ImGui::SeparatorText("Groups");
+        NodeId go = 0;
+        for (const Graph::NodePtr& n : graph.nodes) {
+            if (n->kind != NodeKind::frame) continue;
+            ImGui::PushID(static_cast<int>(n->id));
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float tall = ImGui::GetTextLineHeight();
+            if (ImGui::Selectable("##group", selected_.contains(n->id), 0, {0, tall})) go = n->id;
+            ImGui::GetWindowDrawList()->AddRectFilled({at.x + 2, at.y + 2}, {at.x + tall - 2, at.y + tall - 2}, with_alpha(group_color(*n), 1), 3);
+            ImGui::GetWindowDrawList()->AddText({at.x + tall + 4, at.y}, ImGui::GetColorU32(ImGuiCol_Text), n->text.c_str());
+            ImGui::PopID();
+        }
+        if (go) show_node(go);
+    }
+
     ImGui::SeparatorText("Numbers");
     const std::vector<GraphVariable> variables = graph.variables;
     const auto& given = script.checked().compiled.numbers;
@@ -2172,7 +2412,7 @@ void ScriptPanel::draw_name_dialog() {
             });
             function_ = name_, seen_version_ = 0, frame_ = Frame::all;
         } else {
-            const std::vector<NodeId> list(selected_.begin(), selected_.end());
+            const std::vector<NodeId> list = with_group_content(script.graph(), {selected_.begin(), selected_.end()});
             NodeId made = 0;
             script.edit("Make function", [&](Graph& g) -> Status {
                 const auto call = make_function(g, list, name_);
@@ -2660,6 +2900,17 @@ void ScriptPanel::draw_bar() {
     if (ImGui::Button("Arrange")) script.edit("Arrange nodes", [&](Graph& g) { arrange(g); return Status{}; }), frame_ = Frame::all;
     tooltip("Puts all nodes into tidy columns.");
     ImGui::SameLine();
+    ImGui::BeginDisabled(selected_.empty());
+    if (ImGui::Button("Group")) command("edit.group", false);
+    ImGui::EndDisabled();
+    tooltip("Puts a box with a name and a colour around the selected nodes. With one node selected, it takes everything that is connected with it. Ctrl+G does the same.");
+    if (!frames_.empty()) {
+        const bool open = std::none_of(frames_.begin(), frames_.end(), [&](std::size_t i) { return shown_[i].open_frame(); });
+        ImGui::SameLine();
+        if (ImGui::Button(open ? "Expand all" : "Collapse all")) set_all_open(open), frame_ = Frame::all;
+        tooltip(open ? "Shows the nodes in all groups." : "Shows only the names of the groups.");
+    }
+    ImGui::SameLine();
     if (ImGui::Checkbox("Watch in the game", &editor_.settings.play.watch_script)) editor_.save_settings_soon();
     tooltip("The next time you press Play, the nodes light up here while the game runs them. The game shows its messages about it in its console.");
     ImGui::SameLine();
@@ -2678,6 +2929,11 @@ void ScriptPanel::draw_bar() {
 void ScriptPanel::draw() {
     focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     focus_frames_ = focused_ ? std::min(focus_frames_ + 1, 100) : 0;
+    if (coloring_ && !ImGui::IsAnyItemActive()) {
+        coloring_ = 0;
+        editor_.script.document().keep_preview("Colour of the group");
+        editor_.script.changed();
+    }
     refresh();
     draw_outside();
     draw_bar();

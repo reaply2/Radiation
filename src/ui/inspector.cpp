@@ -660,7 +660,13 @@ void Inspector::draw() {
                 }
                 tooltip("How much damage it takes. Dynamite does 400, a panzerfaust 400, a grenade or a satchel 250. The truck of Gold Rush has 1050.");
             }
-            if (s.kind != was.kind || s.health != was.health) {
+            if (*v->kind->gun) {
+                ImGui::BeginDisabled(s.health == 0);
+                ImGui::Checkbox("Players can use its gun", &s.gun);
+                ImGui::EndDisabled();
+                tooltip(s.health == 0 ? "The game allows this only when the tank can be damaged." : "One player stands in the hatch and shoots with the machine gun. The key for using things gets on and off.");
+            }
+            if (s.kind != was.kind || s.health != was.health || s.gun != was.gun) {
                 const Vehicle whole = *v;
                 change("Change the settings", [&](const VehicleWork& w) { return change_vehicle(w, whole, s); });
                 return;

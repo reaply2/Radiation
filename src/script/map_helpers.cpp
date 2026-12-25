@@ -2,9 +2,11 @@
 
 #include "core/platform.h"
 #include "map/brush_geometry.h"
+#include "map/vehicle.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <set>
 
 namespace spline {
@@ -86,6 +88,16 @@ std::vector<std::string> add_map_helpers(MapContent& map, const CompiledGraph& s
     // SP_script_multiplayer in g_script.c is what runs the block game_manager, and stops at a second one.
     const bool managed = std::any_of(script.script.blocks.begin(), script.script.blocks.end(), [](const ScriptBlock& b) { return iequals(b.name, "game_manager") && !b.handlers.empty(); });
     if (managed && std::none_of(map.entities.begin(), map.entities.end(), [](const Entity& e) { return iequals(e.classname(), "script_multiplayer"); })) set_key(add("script_multiplayer"), "scriptname", "game_manager");
+
+    // Tanks of an older version of the editor do not say which part has the gun, and it sat inside of them.
+    for (Entity& e : map.entities) {
+        const std::string *kind = e.find("_vehicle"), *flags = e.find("spawnflags"), *base = e.find("targetname");
+        if (!kind || !flags || !base || (std::atoi(flags->c_str()) & 128) == 0 || (e.find("tagent") && !e.find("tagent")->empty())) continue;
+        const VehicleKind* k = find_vehicle_kind(*kind);
+        if (!k || !*k->gun) continue;
+        set_key(e, "tagent", *base + "_part1");
+        if (!e.find("gun")) set_key(e, "gun", k->gun);
+    }
 
     // What uses its targets already keeps them, and ours get the same name.
     const auto hook = [&](Entity& from, const std::string& name, const std::string& to, std::set<std::string>& done) {

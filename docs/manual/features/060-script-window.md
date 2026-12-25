@@ -38,7 +38,7 @@ A line leads from **Tell something** to the event that it starts, so you always 
 
 | Where | What |
 |---|---|
-| Above | **Add** a node, **Ideas**, undo, **Arrange**, **Watch in the game**, **Learn** |
+| Above | **Add** a node, **Ideas**, undo, **Arrange**, **Group**, **Watch in the game**, **Learn** |
 | The line below it | Says whether the script has mistakes. **Show** goes to the worst one |
 | Left | All scripts by the name of their thing, then **Numbers** and **Functions** |
 | Middle | The nodes |
@@ -66,6 +66,7 @@ A line leads from **Tell something** to the event that it starts, so you always 
 ## Where to read on
 
 - [Add nodes](script-add): four quick ways.
+- [Groups of nodes](script-groups), to keep a long script in order.
 - [Rules that surprise everybody](script-rules). Please read this one.
 - [Numbers](variables), to count and to remember.
 - [Test run](test-run), to try a script without the game.

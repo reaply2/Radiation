@@ -32,9 +32,9 @@ constexpr VehicleKind kinds[]{
     {"truck", "Truck", "models/mapobjects/blitz_sd/blitzbody.md3", 240, 0, truck_solid, "tag_wback", {68.7, 0.8, 20.6}, 288, truck_parts, "sound/vehicles/truck/truck_idle.wav", "sound/vehicles/truck/truck_move.wav",
      "models/mapobjects/blitz_sd/blitzbody_damaged.MD3", "sound/vehicles/truck/truck_stop.wav", "tag_wfront", false, {239.5, 0.8, 20.6}, 1050, "gfx/limbo/cm_truck", truck_cargo, {}},
     {"churchill", "Churchill tank", "models/mapobjects/tanks_sd/churchhill.md3", 144, 20, churchill_solid, "tag_turret", {0, 0, 48}, 256, churchill_parts, "sound/vehicles/tank/tank_idle.wav", "sound/vehicles/tank/tank_move.wav",
-     "models/mapobjects/tanks_sd/churchhill_broken.md3", "sound/vehicles/tank/tank_stop.wav", "tag_turret", false, {0, 0, 48}, 1200, "gfx/limbo/cm_churchill", {}, churchill_tracks},
+     "models/mapobjects/tanks_sd/churchhill_broken.md3", "sound/vehicles/tank/tank_stop.wav", "tag_turret", false, {0, 0, 48}, 1200, "gfx/limbo/cm_churchill", {}, churchill_tracks, "browning"},
     {"jagdpanther", "Jagdpanther tank", "models/mapobjects/tanks_sd/jagdpanther_africa_tracks.md3", 158, 0, jagdpanther_solid, "tag_tank", {17.1, -24.5, 86.2}, 272, jagdpanther_parts, "sound/vehicles/tank/tank_idle.wav", "sound/vehicles/tank/tank_move.wav",
-     "models/mapobjects/tanks_sd/jagdpanther_africa_tracks2.md3", "sound/vehicles/tank/tank_stop.wav", "tag_smoke", true, {-108.7, 0, 86.2}, 1200, "gfx/limbo/cm_jagdpanther", {}, jagdpanther_tracks},
+     "models/mapobjects/tanks_sd/jagdpanther_africa_tracks2.md3", "sound/vehicles/tank/tank_stop.wav", "tag_smoke", true, {-108.7, 0, 86.2}, 1200, "gfx/limbo/cm_jagdpanther", {}, jagdpanther_tracks, "mg42"},
 };
 
 std::string text_of(double v) {
@@ -340,12 +340,16 @@ struct Stand {
     }
 };
 
-std::string mover_flags(bool allies, bool damage) { // SOLID 2, EXPLOSIVEDAMAGEONLY 4, RESURECTABLE 8, COMPASS 16, ALLIED 32, AXIS 64, see SP_script_mover in g_script.c
-    return std::to_string(2 + (damage ? 4 + 8 : 0) + 16 + (allies ? 32 : 64));
+std::string mover_flags(bool allies, bool damage, bool gun) { // SOLID 2, EXPLOSIVEDAMAGEONLY 4, RESURECTABLE 8, COMPASS 16, ALLIED 32, AXIS 64, MOUNTED_GUN 128, see SP_script_mover in g_script.c
+    return std::to_string(2 + (damage ? 4 + 8 : 0) + 16 + (allies ? 32 : 64) + (gun ? 128 : 0));
 }
 
-Status set_body(MapEdit& edit, ObjectId body, bool allies, int health, const std::string& name) {
-    if (auto s = put(edit, body, {{"_name", name}, {"spawnflags", mover_flags(allies, health > 0)}}); !s) return s;
+Status set_body(MapEdit& edit, ObjectId body, const VehicleKind& kind, const std::string& base, bool allies, int health, const std::string& name, bool gun) {
+    if (auto s = put(edit, body, {{"_name", name}, {"spawnflags", mover_flags(allies, health > 0, gun && *kind.gun)}}); !s) return s;
+    // The part with "tag_player", where the gun and the eyes of the player go. Without it the game takes
+    // the body, which has no such tag, and puts both into the middle of the tank (script_mover_spawn in
+    // g_script.c, CG_AttachBitsToTank in cg_ents.c). It is there without the gun too, for who ticks MOUNTED_GUN.
+    if (*kind.gun) if (auto s = put(edit, body, {{"tagent", base + "_part1"}, {"gun", kind.gun}}); !s) return s;
     if (health > 0) return put(edit, body, {{"health", std::to_string(health)}, {"description", name}});
     for (const char* key : {"health", "description"}) {
         const auto at = edit.document().locate(body);
@@ -390,7 +394,7 @@ Result<VehicleMade> add_vehicle(const VehicleSpec& spec, MapDocument& document, 
     if (!body) return body.error();
     out.objects.push_back(*body);
     if (auto s = put(edit, *body, {{"_group", spec.base}, {"_vehicle", kind->id}, {"targetname", spec.base}, {"scriptname", spec.base}, {"model2", kind->model}, {"angles", text_of(stand.angles)}}); !s) return s.error();
-    if (auto s = set_body(edit, *body, spec.allies, spec.health, spec.name); !s) return s.error();
+    if (auto s = set_body(edit, *body, *kind, spec.base, spec.allies, spec.health, spec.name, spec.gun); !s) return s.error();
 
     int number = 0;
     for (const VehiclePart& part : kind->parts) if (auto s = stand.model(part.model, part.at, 0, spec.base + "_part" + std::to_string(++number)); !s) return s.error();
@@ -442,7 +446,7 @@ std::optional<Vehicle> find_vehicle(const MapContent& map, ObjectId part) {
     out.body = found->id;
     out.name = key_of(*found, "_name");
     out.health = std::clamp(std::atoi(key_of(*found, "health").c_str()), 0, 100000);
-    if (const std::string* flags = found->find("spawnflags")) out.allies = (std::atoi(flags->c_str()) & 64) == 0;
+    if (const std::string* flags = found->find("spawnflags")) out.allies = (std::atoi(flags->c_str()) & 64) == 0, out.gun = *out.kind->gun && (std::atoi(flags->c_str()) & 128) != 0;
     out.objects.push_back(found->id);
     std::vector<std::pair<int, const Entity*>> points;
     const std::string way = ascii_lower(out.base) + "_way", parts = ascii_lower(out.base) + "_part";
@@ -546,12 +550,13 @@ Result<VehicleMade> change_vehicle_kind(const Vehicle& v, const VehicleKind& kin
     spec.kind = kind.id, spec.base = v.base, spec.allies = v.allies, spec.corners = v.corners, spec.floor = floor, spec.name = v.name.empty() ? "Truck" : v.name;
     // Another kind has its own usual health, but a number that somebody chose stays.
     spec.health = v.health == v.kind->health ? kind.health : v.health;
+    spec.gun = v.gun || !*v.kind->gun;
     spec.blocks = places_of(v);
     auto made = add_vehicle(spec, document, edit, catalogue);
     if (!made) return made;
     for (const KeyValue& kv : keys) {
         const Entity* now = entity_of(document.content(), made->objects[0]);
-        if (now && !now->find(kv.key)) if (kv.key != "health" && kv.key != "description") if (auto s = edit.set_key(made->objects[0], kv.key, kv.value); !s) return s.error();
+        if (now && !now->find(kv.key)) if (kv.key != "health" && kv.key != "description" && kv.key != "tagent" && kv.key != "gun") if (auto s = edit.set_key(made->objects[0], kv.key, kv.value); !s) return s.error();
     }
     for (std::size_t i = 0; i < v.blocks.size(); ++i) if (auto s = move_roadblock(v.blocks[i], made->blocks[i], floor, document, edit); !s) return s.error();
     if (v.crates > 0) {
@@ -571,8 +576,13 @@ Status set_vehicle_health(const Vehicle& v, int health, const std::string& name,
         if (iequals(t, v.base + "_repair") || iequals(t, v.base + "_repair_area") || iequals(t, v.base + "_smoke")) old.push_back(e.id);
     }
     for (const ObjectId id : old) if (auto s = edit.remove_entity(id); !s) return s;
-    if (auto s = set_body(edit, v.body, v.allies, health, name); !s) return s;
+    if (auto s = set_body(edit, v.body, *v.kind, v.base, v.allies, health, name, v.gun); !s) return s;
     return health > 0 ? stand->repairs(health, name) : Status();
+}
+
+Status set_vehicle_gun(const Vehicle& v, bool gun, MapEdit& edit) {
+    if (gun && !*v.kind->gun) return Error{ErrorCode::invalid_argument, std::string("the ") + v.kind->name + " has no gun for players.", "", "Choose a tank first."};
+    return set_body(edit, v.body, *v.kind, v.base, v.allies, v.health, v.name.empty() ? v.kind->name : v.name, gun);
 }
 
 Status set_vehicle_cargo(const Vehicle& v, int crates, Vec3 place, const std::string& name, MapDocument& document, MapEdit& edit, const Catalogue& catalogue) {

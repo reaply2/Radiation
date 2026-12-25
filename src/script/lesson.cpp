@@ -294,7 +294,7 @@ LessonState look_at(const Lesson& lesson, const Graph& graph, const ScriptCatalo
             for (const Graph::NodePtr& n : graph.nodes) {
                 if (same_node(*n, s.node)) out.made[i] = n->id;
             }
-            const char* name = s.node.kind == NodeKind::frame ? "Frame" : "Note";
+            const char* name = s.node.kind == NodeKind::frame ? "Group" : "Note";
             out.value = name;
             if (!out.made[i]) return stop(Do::event, i, "Press Add above the canvas, and choose " + quoted(name) + ". Then write its text on the right.");
             continue;

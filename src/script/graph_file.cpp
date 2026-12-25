@@ -89,6 +89,9 @@ std::string write_graph_file(const Graph& graph, std::string_view script_text) {
         if (!n.end_comments.empty()) node["end_comments"] = n.end_comments;
         if (n.origin) node["raw"] = n.origin->raw;
         if (n.w > 0) node["w"] = std::round(n.w), node["h"] = std::round(n.h);
+        if (n.group) node["group"] = n.group;
+        text("color", n.color);
+        if (n.closed) node["closed"] = true;
         nodes.push_back(std::move(node));
     }
     for (const GraphWire& w : graph.wires) wires.push_back(json::array({w.from, w.pin, w.to, w.to_pin}));
@@ -96,7 +99,7 @@ std::string write_graph_file(const Graph& graph, std::string_view script_text) {
     for (const GraphFunction& f : graph.functions) functions.push_back({{"name", f.name}, {"note", f.note}, {"params", f.params}});
     for (const GraphBlock& b : graph.blocks) blocks.push_back({{"name", b.name}, {"lead", b.lead}, {"head", b.head}, {"tail", b.tail}, {"close", b.close}});
     json file = {{"about", "Places and names for the script graph of SplineEditor. The game does not need this file."}, {"version", 1}, {"nodes", nodes}, {"wires", wires},
-        {"variables", variables}, {"functions", functions}, {"blocks", blocks}, {"tail", graph.tail}, {"newline", graph.newline}, {"broken", graph.broken}, {"script", script_text}};
+        {"variables", variables}, {"functions", functions}, {"blocks", blocks}, {"tail", graph.tail}, {"newline", graph.newline}, {"broken", graph.broken}, {"groups", true}, {"script", script_text}};
     bool plain = true;
     each_text(file, [&](std::string& s) { plain &= is_utf8(s); });
     if (!plain) {
@@ -135,6 +138,10 @@ Result<GraphFile> read_graph_file(std::string_view text) {
             node.comments = n.value("comments", std::vector<std::string>());
             node.end_comments = n.value("end_comments", std::vector<std::string>());
             node.x = place(n, "x"), node.y = place(n, "y"), node.w = place(n, "w"), node.h = place(n, "h");
+            node.group = n.value("group", NodeId{0});
+            node.color = n.value("color", "");
+            if (!is_color(node.color)) node.color.clear();
+            node.closed = node.kind == NodeKind::frame && n.value("closed", false);
             if (n.contains("raw")) {
                 ParsedScript parsed = parse_script("x {\n" + n["raw"].get<std::string>() + "\n}");
                 if (parsed.script.blocks.size() == 1 && parsed.script.blocks[0].handlers.size() == 1 && !parsed.script.broken) node.origin = std::make_shared<const ScriptHandler>(std::move(parsed.script.blocks[0].handlers[0]));
@@ -142,6 +149,10 @@ Result<GraphFile> read_graph_file(std::string_view text) {
             const NodeId id = graph.add(std::move(node));
             known[id] = graph.nodes.back().get();
         }
+        if (!in.value("groups", false)) group_by_place(graph);
+        fit_groups(graph); // also leaves out groups that do not exist
+        known.clear();
+        for (const Graph::NodePtr& n : graph.nodes) known[n->id] = n.get();
         for (const json& w : in.at("wires")) {
             const GraphWire wire{w.at(0).get<NodeId>(), w.at(2).get<NodeId>(), w.at(1).get<std::uint8_t>(), w.at(3).get<std::uint8_t>()};
             const auto from = known.find(wire.from), to = known.find(wire.to);

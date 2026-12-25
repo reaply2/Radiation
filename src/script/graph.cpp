@@ -324,6 +324,7 @@ Graph import_script(const Script& script) {
 }
 
 NodeSize node_size(const GraphNode& node) {
+    if (node.kind == NodeKind::frame && node.closed) return closed_group;
     if (node.kind == NodeKind::comment || node.kind == NodeKind::frame) return {std::max(node.w, 80.0f), std::max(node.h, 40.0f)};
     if (node.kind == NodeKind::reroute) return {16, 16};
     const bool keys = node.kind == NodeKind::action && takes_keys(node.name);
@@ -345,6 +346,12 @@ void arrange(Graph& graph, const std::vector<NodeId>* only) {
     struct Placed {
         float right, bottom;
     };
+    std::vector<NodeId> fresh; // placed by the last call
+    const auto group_of = [&](NodeId id) {
+        const auto at = index.find(id);
+        return at == index.end() ? NodeId{0} : graph.nodes[at->second]->group;
+    };
+    const bool folded = std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const Graph::NodePtr& n) { return n->kind == NodeKind::frame && n->closed; });
     const auto place = [&](NodeId start, float left, float top) {
         // Depth first with an own stack, because a chain may have thousands of nodes.
         struct Item {
@@ -353,12 +360,14 @@ void arrange(Graph& graph, const std::vector<NodeId>* only) {
         };
         float right = left, bottom = top;
         std::vector<Item> stack{{start, left, top}};
+        fresh.clear();
         while (!stack.empty()) {
             const Item item = stack.back();
             stack.pop_back();
             const auto at = index.find(item.id);
             if (at == index.end() || !wanted(*graph.nodes[at->second]) || !done.insert(item.id).second) continue;
             const float x = std::max(item.x, item.x > left ? right + gap_x - 60 : left);
+            fresh.push_back(item.id);
             const NodeSize size = node_size(*graph.nodes[at->second]);
             if (graph.nodes[at->second]->x != x || graph.nodes[at->second]->y != item.y) {
                 auto copy = std::make_shared<GraphNode>(*graph.nodes[at->second]);
@@ -371,7 +380,33 @@ void arrange(Graph& graph, const std::vector<NodeId>* only) {
             const auto [begin, end] = out.equal_range(item.id);
             for (auto it = begin; it != end; ++it) next.push_back(it->second);
             std::sort(next.begin(), next.end(), [](const GraphWire& a, const GraphWire& b) { return a.pin > b.pin; });
-            for (const GraphWire& w : next) stack.push_back({w.to, x + (w.pin == 0 ? 0 : 1), item.y + size.h + gap_y});
+            for (const GraphWire& w : next) stack.push_back({w.to, x + (w.pin == 0 ? 0 : 1), item.y + size.h + gap_y + (group_of(w.to) == group_of(item.id) ? 0 : group_of(w.to) ? 56.0f : 24.0f)}); // room for the title and the edge of a group
+        }
+        if (folded) {
+            // Closed groups take less room than what they hold.
+            const std::unordered_set<NodeId> mine(fresh.begin(), fresh.end());
+            fit_groups(graph);
+            std::vector<std::pair<std::size_t, NodeId>> closed; // the small ones first, because they may be in others
+            for (const Graph::NodePtr& n : graph.nodes) {
+                if (n->kind != NodeKind::frame || !n->closed) continue;
+                const std::vector<NodeId> in = group_content(graph, n->id);
+                if (!in.empty() && std::all_of(in.begin(), in.end(), [&](NodeId id) { return mine.contains(id) || !index.contains(id) || !wanted(*graph.nodes[index[id]]); })) closed.emplace_back(in.size(), n->id);
+            }
+            std::sort(closed.begin(), closed.end());
+            std::unordered_set<NodeId> hidden;
+            for (const auto& [count, id] : closed) {
+                close_gap(graph, id);
+                for (const NodeId in : group_content(graph, id)) hidden.insert(in);
+            }
+            if (!closed.empty()) {
+                right = left, bottom = top;
+                const auto count = [&](NodeId id) {
+                    const GraphNode& n = *graph.nodes[index[id]];
+                    if (!hidden.contains(id)) right = std::max(right, n.x + node_size(n).w), bottom = std::max(bottom, n.y + node_size(n).h);
+                };
+                for (const NodeId id : fresh) count(id);
+                for (const auto& [n, id] : closed) count(id);
+            }
         }
         return Placed{right, bottom};
     };
@@ -576,6 +611,7 @@ Status GraphDocument::edit(std::string label, const std::function<Status(Graph&)
     drop_preview();
     Graph after = graph_;
     if (const Status status = change(after); !status) return status;
+    fit_groups(after);
     if (same_graph(graph_, after)) return {};
     Graph before = graph_;
     show(after);
@@ -585,6 +621,7 @@ Status GraphDocument::edit(std::string label, const std::function<Status(Graph&)
 
 void GraphDocument::preview(Graph graph) {
     if (!before_) before_ = std::make_unique<Graph>(graph_);
+    fit_groups(graph);
     show(graph);
 }
 

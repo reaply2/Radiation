@@ -47,6 +47,10 @@ public:
     void use_idea(const ScriptIdea& idea);
     void open_ideas() { ideas_opening_ = true; } // the list of them
     void select(NodeId id) { selected_ = {id}; }
+    void group_selection();             // one node takes along everything that is connected with it
+    void set_open(NodeId group, bool open);
+    void set_all_open(bool open);
+    bool hidden_node(NodeId id) const { return hidden_.contains(id); } // in a collapsed group
     std::string new_entity_name(const Entity& entity, const char* key) const; // for a thing without one
     void find(const std::string& text); // opens the search in the script
     std::function<void(const std::string&)> on_rename; // in the map and the script
@@ -93,7 +97,10 @@ private:
         NodeSize size;
         ImU32 color;
         int inputs, outputs;
-        int problem = -1; // the worst one, as a Severity
+        int problem = -1; // the worst one, as a Severity. Of a collapsed group also of what is in it
+        int count = 0;    // nodes in a group
+        bool box() const { return node->kind == NodeKind::frame && node->closed; }
+        bool open_frame() const { return node->kind == NodeKind::frame && !node->closed; }
     };
     struct Pending { // what to do with the node that the search gives
         float x = 0, y = 0;
@@ -125,6 +132,10 @@ private:
     bool choose_from(const char* id, std::string& value, const std::vector<std::pair<std::string, std::string>>& choices);
     void set_arg(NodeId id, std::size_t place, const std::string& value);
 
+    // Where a wire begins and ends on the screen. False when it cannot be seen.
+    bool wire_ends(const GraphWire& wire, ImVec2& a, ImVec2& b) const;
+    const Shown* shown_for(NodeId id) const; // the node, or the collapsed group that hides it
+    void draw_frame_settings(const GraphNode& node);
     ImVec2 to_screen(float x, float y) const { return {origin_.x + (x - pan_.x) * zoom_, origin_.y + (y - pan_.y) * zoom_}; }
     ImVec2 to_graph(ImVec2 p) const { return {pan_.x + (p.x - origin_.x) / zoom_, pan_.y + (p.y - origin_.y) / zoom_}; }
     ImVec2 output_place(const Shown& s, int pin) const;
@@ -172,6 +183,9 @@ private:
     std::vector<Shown> shown_;
     std::set<std::pair<NodeId, int>> loose_; // outputs without a wire
     std::unordered_map<NodeId, std::size_t> index_;
+    std::unordered_map<NodeId, NodeId> hidden_; // the collapsed group that is shown instead
+    std::vector<std::size_t> frames_;           // in shown_, the large ones first
+    NodeId coloring_ = 0, name_focus_ = 0;      // the group that gets a colour or a name now
     std::uint64_t seen_map_ = UINT64_MAX;
 
     Drag drag_ = Drag::none;

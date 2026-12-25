@@ -2939,6 +2939,119 @@ TEST_CASE("A tour of the plants, and of a tunnel in a mountain", "[.][plantland]
     CHECK(w.app->workbench().play().good());
 }
 
+TEST_CASE("Connected nodes are grouped, named, coloured and collapsed with the mouse", "[window][script][groups]") {
+    Window w;
+    ScriptPanel& panel = w.app->workbench().script();
+    ScriptSession& script = w.app->editor().script;
+    w.app->workbench().show_script();
+    script_settle(w);
+    REQUIRE(script.edit("Script", [](Graph& g) {
+        add_script_text(g, "gate\n{\n\ttrigger open\n\t{\n\t\twait 100\n\t\twm_announce \"One\"\n\t\twait 200\n\t}\n}\nmat\n{\n\tactivate\n\t{\n\t\ttrigger gate open\n\t}\n}\n");
+        return Status{};
+    }));
+    panel.hide_bottom();
+    panel.frame_all();
+    script_settle(w);
+    const std::string text = script.checked().compiled.text;
+    NodeId say = 0, open = 0, tell = 0;
+    for (const auto& n : script.graph().nodes) {
+        if (n->name == "wm_announce") say = n->id;
+        if (n->kind == NodeKind::event && n->block == "gate") open = n->id;
+        if (n->kind == NodeKind::action && n->name == "trigger") tell = n->id;
+    }
+    REQUIRE((say && open && tell));
+    const auto keep = [&](const char* name) {
+        script_settle(w);
+        w.keep((std::string("out/") + name + ".png").c_str());
+    };
+    // One node takes along everything that is connected. The name can be written at once.
+    w.click(panel.node_place(say));
+    script_settle(w);
+    w.key(SDLK_G, SDL_SCANCODE_G, SDL_KMOD_LCTRL);
+    script_settle(w);
+    REQUIRE(panel.selection().size() == 1);
+    const NodeId group = panel.selection()[0];
+    CHECK(group_content(script.graph(), group).size() == 4);
+    CHECK(script.graph().find(group)->text == "gate");
+    type(w, "The big gate");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    CHECK(script.graph().find(group)->text == "The big gate");
+    keep("group_open");
+
+    // The wheel: a drag on it is one step of undo.
+    const std::string blue = script.graph().find(group)->color;
+    ImGuiWindow* settings = nullptr;
+    for (ImGuiWindow* x : ImGui::GetCurrentContext()->Windows) if (std::string_view(x->Name).find("##settings") != std::string_view::npos && x->WasActive) settings = x;
+    REQUIRE(settings);
+    const float wide = settings->WorkRect.GetWidth();
+    std::string now = blue;
+    for (float y = 0.35f; y < 0.8f && now == blue; y += 0.05f) {
+        const ImVec2 at{settings->WorkRect.Min.x + wide * 0.45f, settings->Pos.y + settings->Size.y * y};
+        w.drag(at, {at.x + 12, at.y + 8});
+        script_settle(w);
+        now = script.graph().find(group)->color;
+    }
+    CHECK(now != blue);
+    CHECK(is_color(now));
+    CHECK_FALSE(script.document().previewing());
+    script.undo();
+    CHECK(script.graph().find(group)->color == blue);
+    script.redo();
+    CHECK(script.graph().find(group)->color == now);
+
+    // Collapsed by a double click on the title. The nodes are out of sight, and the script stays the same.
+    const auto twice = [&](ImVec2 at) {
+        ImGuiIO& io = ImGui::GetIO(); // the hidden window is slow
+        const std::pair quick{io.MouseSingleClickDelay, io.MouseDoubleClickTime};
+        io.MouseSingleClickDelay = 6, io.MouseDoubleClickTime = 5;
+        w.click(at), w.click(at);
+        std::tie(io.MouseSingleClickDelay, io.MouseDoubleClickTime) = quick;
+        script_settle(w);
+    };
+    twice(panel.node_place(group));
+    CHECK(script.graph().find(group)->closed);
+    CHECK(panel.hidden_node(say));
+    CHECK(panel.node_place(say).x == -1);
+    CHECK(script.checked().compiled.text == text);
+    keep("group_closed");
+    // It is moved with everything in it.
+    const float x = script.graph().find(group)->x, say_x = script.graph().find(say)->x;
+    const ImVec2 title = panel.node_place(group);
+    w.drag(title, {title.x + 90, title.y + 40});
+    script_settle(w);
+    CHECK(script.graph().find(group)->x > x + 30);
+    CHECK(script.graph().find(say)->x - say_x == script.graph().find(group)->x - x);
+    // Whoever looks for a node in it gets it.
+    panel.show_node(say);
+    script_settle(w);
+    CHECK_FALSE(script.graph().find(group)->closed);
+    CHECK(panel.selection() == std::vector<NodeId>{say});
+    // Undo collapses it again, and Ungroup leaves the nodes.
+    script.undo();
+    script_settle(w);
+    CHECK(script.graph().find(group)->closed);
+    panel.select(group);
+    REQUIRE(panel.command("edit.ungroup", false));
+    script_settle(w);
+    CHECK_FALSE(script.graph().find(group));
+    CHECK(script.graph().find(say));
+    CHECK(script.checked().compiled.text == text);
+    // Copying and deleting a group means everything in it.
+    script.undo();
+    script_settle(w);
+    panel.select(group);
+    const std::size_t count = script.graph().nodes.size();
+    REQUIRE(panel.command("edit.delete", false));
+    script_settle(w);
+    CHECK(script.graph().nodes.size() == count - 5);
+    CHECK(script.graph().find(tell));
+    script.undo();
+    script_settle(w);
+    CHECK(script.graph().nodes.size() == count);
+    CHECK(script.checked().compiled.text == text);
+}
+
 TEST_CASE("The next node and whole ideas are one key or one click away", "[window][script][ideas]") {
     Window w(std::getenv("SPLINE_GAME"));
     const char* folder = std::getenv("SPLINE_KEEP_PICTURES");

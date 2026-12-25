@@ -37,6 +37,7 @@ struct VehicleKind {
     std::span<const VehiclePart> cargo; // where something can be loaded. Only the truck has room
     // Textures of tracks: at rest, and while it drives.
     std::span<const std::pair<const char*, const char*>> tracks;
+    const char* gun = ""; // for players, on the first part: "mg42" or "browning". Nothing when it has none
 };
 std::span<const VehicleKind> vehicle_kinds();
 const VehicleKind* find_vehicle_kind(std::string_view id);
@@ -73,6 +74,7 @@ struct VehicleSpec {
     std::string name = "Truck"; // shown to players
     int health = 0;             // 0 when nothing can damage it
     std::vector<Vec3> blocks;   // roadblocks that are there already
+    bool gun = true;            // players can use the gun on top, when this kind has one
     Floor floor;
 };
 struct VehicleMade {
@@ -103,6 +105,7 @@ struct Vehicle {
     std::vector<Vec3> corners;
     std::string name; // empty when an older version of the editor made it
     int health = 0;   // 0 when nothing can damage it
+    bool gun = false; // players can use the gun on top
     // What has to be loaded before it leaves: how many, what players call it, and the thing itself in the map.
     int crates = 0;
     std::string crate_name;
@@ -114,6 +117,8 @@ std::optional<Vehicle> find_vehicle(const MapContent& map, ObjectId part);
 // Another model on the same way. Everything else about it stays.
 Result<VehicleMade> change_vehicle_kind(const Vehicle& vehicle, const VehicleKind& kind, const Floor& floor, MapDocument& document, MapEdit& edit, const Catalogue& catalogue);
 Status set_vehicle_health(const Vehicle& vehicle, int health, const std::string& name, MapDocument& document, MapEdit& edit, const Catalogue& catalogue);
+// The game lets nobody at the gun of a vehicle without health (G_TankIsMountable in g_cmds.c).
+Status set_vehicle_gun(const Vehicle& vehicle, bool gun, MapEdit& edit);
 // Boxes to steal at this place, and room for them on the vehicle. 0 takes them away.
 Status set_vehicle_cargo(const Vehicle& vehicle, int crates, Vec3 place, const std::string& name, MapDocument& document, MapEdit& edit, const Catalogue& catalogue);
 

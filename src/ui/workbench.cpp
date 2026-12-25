@@ -294,7 +294,7 @@ void Workbench::add_actions() {
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
     // While the Script window has the focus, these work on its nodes.
-    for (const char* id : {"edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select_all", "edit.deselect", "edit.replace", "view.frame", "view.frame_all"}) {
+    for (const char* id : {"edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select_all", "edit.deselect", "edit.replace", "edit.group", "edit.ungroup", "view.frame", "view.frame_all"}) {
         Action* action = actions_.find(id);
         action->run = [this, id, old = action->run] {
             if (script_.focused()) static_cast<void>(script_.command(id, false));

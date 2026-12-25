@@ -5,7 +5,7 @@ Date: 2026-12-23. Status: accepted.
 ## Decision
 
 - The `.script` file is the truth, because the game reads it and other people edit it. The graph is made from it, so every script opens as nodes, also one that this editor never saw.
-- What a script cannot hold is in a second file, `<map>.script.graph`: places, names of numbers, flow nodes, functions and frames. It also holds the script text that was written with it. When the script on disk differs from that text, somebody else edited it, and the changed events are merged into the graph.
+- What a script cannot hold is in a second file, `<map>.script.graph`: places, names of numbers, flow nodes, functions and groups. It also holds the script text that was written with it. When the script on disk differs from that text, somebody else edited it, and the changed events are merged into the graph.
 - A script is split into words exactly as the game does it, and each event keeps its original text. An event that nobody changed is written back byte for byte, with its comments. Unknown actions stay as they are.
 - Each event is a chain of nodes from top to bottom, because the game has no other order. Flow nodes, numbers and functions exist only in the graph. They become plain actions, numbers in `accum` and `globalaccum`, and extra `trigger` events whose names begin with `_sp_`.
 - A pause inside such an extra event can cut short another one of the same thing, as in every script. The checks say where.
@@ -15,6 +15,8 @@ Date: 2026-12-23. Status: accepted.
 - **Some flow nodes stand for others** (2026-12-24): If several, Choose by number and Wait until become If nodes just before the script is written, so there is only one way to compare. When all have happened keeps a bit for each input in one number. It is a shared number when events of different things lead to the node.
 - **Sentences are read by fixed rules,** without a language model or the network. Only names of the map, numbers, times and the words of the catalogue count. What often comes next is our own short list, and what the open script did before.
 - **A fix is data in the problem,** made by the check that found it, and one function applies it to the graph as one undo step.
+
+- **Which nodes are in a group is written in the nodes** (2026-12-25), and not taken from where they lie, because a collapsed group is smaller than what it holds. The file got three keys that may be missing: `group` and `color` and `closed` of a node, and `groups` at the top. A file without `groups` is from an older version, and there a box holds what lies in it. An older editor can still open the new file, shows groups as open boxes, and forgets the rest when it saves. The box always fits around its nodes. `fit_groups` does that after every edit, and takes out rings and groups that do not exist. The compiler never looks at groups.
 
 - **Some nodes add entities to the map** (2026-12-24). The game tells a script nothing when a player spawns: `playerstart` is only sent to players with a script name, and in a match no player has one (`ClientSpawn` and `ClientConnect` in `g_client.c`). What works in both games is entities. So `compile_graph` lists what a node needs, and `add_map_helpers` puts it into the copy of the map that goes to q3map2. The map of the user does not change.
   - Spawn points use their target when somebody spawns (`G_UseTargets` in `ClientSpawn`). That starts a `target_script_trigger`, which has a script of its own.

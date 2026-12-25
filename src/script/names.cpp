@@ -63,7 +63,7 @@ std::vector<FoundNode> find_nodes(const Graph& graph, const ScriptCatalogue& cat
     std::vector<FoundNode> out;
     if (words.empty()) return out;
     for (const Graph::NodePtr& n : graph.nodes) {
-        FoundNode found{n->id, n->kind == NodeKind::comment || n->kind == NodeKind::frame ? "Note" : node_title(*n, catalogue), n->kind == NodeKind::comment || n->kind == NodeKind::frame ? n->text : node_summary(*n, catalogue)};
+        FoundNode found{n->id, n->kind == NodeKind::frame ? "Group" : n->kind == NodeKind::comment ? "Note" : node_title(*n, catalogue), n->kind == NodeKind::comment || n->kind == NodeKind::frame ? n->text : node_summary(*n, catalogue)};
         std::string all = found.title + " " + found.detail + " " + n->name + " " + n->block + " " + n->text + " " + n->side_comment + " " + n->function;
         for (const std::string& a : n->args) all += " " + a;
         for (const std::string& c : n->comments) all += " " + c;
