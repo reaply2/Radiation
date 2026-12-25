@@ -12,6 +12,7 @@ Last update: 2026-12-24. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 - **Things that engineers build:** two clicks in the hidden window made a bridge. In ET: Legacy 2.83.2, a player as an engineer held the pliers at the crates, the bridge appeared and the crates went away. A tank from the game files as the thing to build is in the compiled map with its light. Blowing it up was not tried with a player.
 - **Models with light for moving things** (248 places in the shaders of the game) were black as a part of the map. The tank above was, and is now lit.
 - **Repeat and Drop:** in unit tests and the hidden window.
+- **Seen once, cause unknown:** the window test "Blocks are drawn, moved, resized, copied and deleted with the mouse" failed one time on 2026-12-24 in a release run with six tests at once, and its output was lost. It then passed in a full run of the window tests and 40 times in a row with eight at once. When it fails again, keep the output.
 - **Compiled map in the view:** light, portals and what can be seen from a place, read from the map that q3map2 made. The pictures were looked at.
 - **As in the game:** the compiled map with textures, light and sky, without markers. The loading picture and the command map come from it, and compile first when needed. Looked at with a room under a sky of the game and with a real map of the user with ground.
 - **Groups** of any things: made, copied, renamed, taken apart and undone in unit tests.

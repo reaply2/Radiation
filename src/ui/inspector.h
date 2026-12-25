@@ -51,6 +51,7 @@ private:
         ObjectId first = 0;         // brush or patch
         bool patches = false;
         MapStats stats;
+        std::optional<BuildingSite> site; // that the first one belongs to
     };
     void summarize();
     Summary now_;

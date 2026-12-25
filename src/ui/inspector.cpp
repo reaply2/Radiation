@@ -119,6 +119,7 @@ void Inspector::summarize() {
     const MapContent& map = editor_.document().content();
     if (editor_.selection().empty() && editor_.faces().empty()) now_.stats = count_objects(map);
     now_.entities = editor_.selected_entities();
+    if (!editor_.selection().empty()) now_.site = building_site(editor_.document(), editor_.selection()[0]);
     std::vector<bool> used(map.shaders.size());
     const auto use = [&](ShaderId shader) { used[shader] = true; };
     for (const FaceRef& f : editor_.faces()) {
@@ -624,7 +625,7 @@ void Inspector::draw() {
     if (editor_.selection().size() == 1) ImGui::SeparatorText(to_text(editor_.selection()[0], doc).c_str());
     else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
     draw_placement();
-    if (const auto site = building_site(doc, editor_.selection()[0])) {
+    if (const std::optional<BuildingSite> site = now_.site) {
         ImGui::SeparatorText("Engineers build this");
         const auto at = doc.locate(site->built);
         const std::string* flags = at.found() ? doc.content().entities[at.entity].find("spawnflags") : nullptr;
