@@ -44,6 +44,12 @@ TEST_CASE("The 3D view shows textures, transparency and tool surfaces", "[window
     };
     paint("test/hole");
     CHECK(w.pixel().green()); // through the hole
+    editor.undo();
+    paint("test/water");
+    CHECK(w.pixel().b > 25); // thin, but it is there
+    CHECK_FALSE(w.pixel().green());
+    editor.undo();
+    paint("test/hole");
     paint("test/tool");
     CHECK_FALSE(w.pixel().green());
     editor.settings.tool_surfaces = false;
@@ -2822,12 +2828,34 @@ TEST_CASE("The real game runs a real place", "[.][realplace]") {
             }
             return {};
         };
-        maker.place.get({-1.2437, 49.3056}, "Carentan"), wait();
+        GeoPoint at{-1.2437, 49.3056};
+        const char* other = std::getenv("SPLINE_AT"); // degrees to the east and to the north, and the pictures are of its bridges
+        if (other) REQUIRE(std::sscanf(other, "%lf %lf", &at.lon, &at.lat) == 2);
+        maker.place.get(at, other ? "Elsewhere" : "Carentan"), wait();
         w.app->draw_frame(1, 0.016f);
         REQUIRE(maker.place.ready());
         PlaceData data = *maker.place.data;
         std::printf("%zu things, heights %d x %d\n", data.things.size(), data.heights.width, data.heights.height);
-        show(std::move(data), "carentan");
+        if (other) {
+            maker.place.spec.width = maker.place.spec.depth = 380, maker.change();
+            w.app->draw_frame(1, 0.016f);
+            const Vec3 m = maker.place.spec.middle;
+            maker.keep();
+            maker.close();
+            w.app->settle(20);
+            w.look(m + Vec3{-5200, -3600, 2600}, 35, -22), keep("bridge_side");
+            w.look(m + Vec3{-3600, 700, 330}, 0, -1), keep("bridge_river");
+            w.look(m + Vec3{0, 0, 11000}, 90, -89), keep("bridge_top");
+            w.look(m + Vec3{2300, -5200, 1300}, 112, -14), keep("bridge_end");
+            w.look(m + Vec3{-1900, 6200, 1300}, 292, -14), keep("bridge_other_end");
+            w.look(m + Vec3{600, -1200, 420}, 116, -2), keep("bridge_on");
+            editor.save(path_from_utf8(folder) / "bridges.map", true);
+            w.app->settle(20);
+            std::size_t groups = 0;
+            for (const auto& e : editor.document().content().entities) if (const std::string* n = e.find("_bridge")) std::printf("BRIDGE %s\n", n->c_str()), ++groups;
+            std::printf("%zu bridges\n", groups);
+            if (std::getenv("SPLINE_ONLY_LOOK")) return;
+        } else        show(std::move(data), "carentan");
     } else if (const char* files = std::getenv("SPLINE_PLACE")) { // a folder with data of a place
         std::vector<std::filesystem::path> list;
         for (const auto& f : std::filesystem::directory_iterator(path_from_utf8(files))) list.push_back(f.path());

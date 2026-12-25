@@ -128,7 +128,8 @@ std::optional<PlaceThing> thing_of(const Tags& tag, bool closed, bool point) {
     }
     if (!closed) return std::nullopt;
     t.area = true;
-    if (one_of(natural, {"wood", "scrub"}) || land == "forest") t.kind = PlaceKind::wood;
+    if (man == "bridge") t.kind = PlaceKind::bridge;
+    else if (one_of(natural, {"wood", "scrub"}) || land == "forest") t.kind = PlaceKind::wood;
     else if (one_of(land, {"farmland", "vineyard", "orchard", "allotments", "plant_nursery"})) t.kind = PlaceKind::field;
     else if (one_of(land, {"grass", "meadow", "village_green", "recreation_ground", "cemetery"}) || one_of(leisure, {"park", "garden", "pitch", "golf_course"}) || one_of(natural, {"grassland", "heath"})) t.kind = PlaceKind::grass;
     else if (one_of(natural, {"sand", "beach", "bare_rock", "scree", "shingle"}) || land == "quarry") t.kind = PlaceKind::sand;
@@ -525,7 +526,7 @@ std::string overpass_question(GeoPoint middle, double radius) {
     char box[160];
     std::snprintf(box, sizeof box, "[bbox:%.6f,%.6f,%.6f,%.6f]", a.lat, a.lon, b.lat, b.lon);
     return "[out:json][timeout:40][maxsize:67108864]" + std::string(box) +
-           ";(wr[building];wr[\"building:part\"];way[highway];way[railway];way[waterway];wr[natural];node[natural=tree];wr[landuse];wr[leisure];way[barrier];wr[amenity~\"^(parking|marketplace)$\"];way[man_made=pier];wr[place=square];);out tags geom qt;";
+           ";(wr[building];wr[\"building:part\"];way[highway];way[railway];way[waterway];wr[natural];node[natural=tree];wr[landuse];wr[leisure];way[barrier];wr[amenity~\"^(parking|marketplace)$\"];way[man_made=pier];wr[man_made=bridge];wr[place=square];);out tags geom qt;";
 }
 
 } // namespace spline

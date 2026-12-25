@@ -43,7 +43,7 @@ private:
 };
 
 // ---- What is there
-enum class PlaceKind { building, building_part, road, rail, water, stream, coast, wood, grass, field, sand, paved, tree, tree_row, wall, fence, hedge };
+enum class PlaceKind { building, building_part, road, rail, water, stream, coast, wood, grass, field, sand, paved, tree, tree_row, wall, fence, hedge, bridge }; // bridge: its outline. The ways on it are roads
 struct PlaceThing {
     PlaceKind kind = PlaceKind::building;
     bool area = false;                        // the lines are closed: the first is the outside, the others are holes

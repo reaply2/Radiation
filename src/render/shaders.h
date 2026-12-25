@@ -103,9 +103,11 @@ void main() {
     } else if (mode == 2 || kind == 4) {
         c = vec4(base_color.rgb * 1.25 * tint.rgb, base_color.a);
     } else {
-        c = texture(picture, st) * vec4(tint.rgb, base_color.a);
+        c = texture(picture, st);
+        // The picture alone decides what is cut out, as in the game. How clear the editor shows it comes after that.
+        if (kind == 0 && mode != 2 && alpha_test.y != 0 && (c.a - alpha_test.x) * alpha_test.y <= 0) discard;
+        c *= vec4(tint.rgb, base_color.a);
     }
-    if (kind == 0 && mode != 2 && alpha_test.y != 0 && (c.a - alpha_test.x) * alpha_test.y <= 0) discard;
     if (mode == 1 && kind == 0) {
         vec3 light = vec3(0.045 + 0.015 * n.z);
         for (int i = 0; i < light_count; ++i) {
@@ -212,8 +214,8 @@ void main() {
         return;
     }
     vec4 c = texture(picture, st);
-    c.a *= opacity;
     if (alpha_test.y != 0 && (c.a - alpha_test.x) * alpha_test.y <= 0) discard;
+    c.a *= opacity;
     if (over == 1) c.a = tint.a;
     if (kind == 0) {
         vec3 l = (place.z < 0 ? tint.rgb : texture(lights, place).rgb) * 4;

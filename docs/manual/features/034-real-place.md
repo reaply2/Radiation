@@ -33,6 +33,12 @@ The longest side can be 32768 units. That is 830 metres in the true size.
 | Fineness | How close the points of the ground are. Fewer units give sharper edges of streets, and a slower map |
 | Streets, Water, Walls and hedges | Leaves them out, or puts them in |
 
+## Bridges
+
+All lanes, tracks and paths that OpenStreetMap has for a bridge become one bridge, from bank to bank and above the water. It gets walls at its sides, and pillars when it is long. Ramps and stairs that begin on it join it at its height. It is a group of its own, so you can select it with one click and change it after **Keep it**.
+
+Towers, cables and high arches of famous bridges are not built. Add them by hand.
+
 ## Buildings
 
 | Setting | Meaning |

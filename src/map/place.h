@@ -13,6 +13,7 @@ struct PlacePicture { // a part of a texture, such as the window in a wall of st
 };
 struct PlaceLook { // textures without "textures/". Empty ones are left out, or the ground is used
     std::string ground, steep, road, path, paved, field, sand, rail;
+    std::string bed;                     // below the water. Empty takes the steep one
     std::vector<std::string> walls;
     std::string roof, tiles;             // flat and pitched
     std::string stone, wood, hedge;      // of walls, fences and hedges beside the streets
@@ -48,7 +49,7 @@ struct PlaceSpec {
 };
 struct PlaceResult {
     std::vector<ObjectId> objects;       // the ground first
-    std::size_t buildings = 0, left_out = 0, open = 0, trees = 0, brushes = 0;
+    std::size_t buildings = 0, left_out = 0, open = 0, trees = 0, bridges = 0, brushes = 0;
     double size_x = 0, size_y = 0;       // units
     double lowest = 0, highest = 0;      // metres above the sea, of the ground
     double highest_top = 0;              // units, of everything

@@ -71,6 +71,29 @@ private:
         bool open = false;
     };
     struct Line { const PlaceThing* thing = nullptr; std::vector<Flat> points; Box2 box; };
+    struct Spot { double s = 0, off = 0; };                     // along a bridge, and to its left
+    struct Strip { double from, to; int kind; };                 // across it: 0 for cars, 1 rails, 2 feet
+    struct Deck {
+        std::vector<Flat> axis;
+        double from = 0, to = 0, z0 = 0, z1 = 0, arch = 0, thick = 0; // along the axis, and heights of its top
+        std::vector<Strip> strips;                               // from the right to the left, without gaps
+        bool wood = false, feet = false;
+        int layer = 0;
+        Spot locate(Flat p) const;
+        Flat point(double s, double off) const;
+        bool covers(Flat p, double more) const;
+        bool sharp(std::size_t i) const { // more than 50 degrees at this point of the axis
+            const Flat a = axis[i - 1], m = axis[i], b = axis[i + 1];
+            return ((m.x - a.x) * (b.x - m.x) + (m.y - a.y) * (b.y - m.y)) / (gap(a, m) * gap(m, b)) < 0.64;
+        }
+        std::vector<std::pair<double, double>> level;             // where a sharp bend is, it does not climb
+        double climbed(double s) const { // from 0 to 1
+            double flat = 0, before = 0;
+            for (const auto& [a, b] : level) flat += b - a, before += std::clamp(s, a, b) - a;
+            return (s - from - before) / std::max(to - from - flat, 1.0);
+        }
+        double height(double s) const { const double t = (s - from) / std::max(to - from, 1.0); return mix(z0, z1, climbed(s)) + arch * 4 * t * (1 - t); }
+    };
 
     void heights();
     void collect();
@@ -82,6 +105,9 @@ private:
     Status houses();
     Status house(House& h);
     bool walk_in(const House& h, double level, double top, ShaderId wall, std::vector<Part>& parts);
+    void plan_bridges();
+    double ground_at(Flat p) const;
+    double wet_at(Flat p) const;
     Status bridges();
     Status barriers();
     Status plants();
@@ -166,7 +192,8 @@ private:
     std::map<std::pair<int, int>, std::vector<std::size_t>> cells_;
     std::vector<Line> roads_, streams_, coasts_;
     struct Area { const PlaceThing* thing; std::vector<Ring> shape; Box2 box; };
-    std::vector<Area> areas_, lakes_;
+    std::vector<Area> areas_, lakes_, bridge_areas_;
+    std::vector<Deck> decks_;
     std::vector<double> wet_;           // the height of the water at each point, or NaN
     std::vector<std::uint8_t> paint_;   // what is painted at each point
     std::vector<std::string> paints_;
@@ -239,6 +266,7 @@ void Builder::collect() {
                 h.far = std::hypot((box.x0 + box.x1) / 2 - s_.middle.x, (box.y0 + box.y1) / 2 - s_.middle.y);
                 (t.kind == PlaceKind::building ? outlines : parts).push_back(std::move(h));
             } else if (t.kind == PlaceKind::water) lakes_.push_back({&t, std::move(shape), box});
+            else if (t.kind == PlaceKind::bridge) bridge_areas_.push_back({&t, std::move(shape), box});
             else areas_.push_back({&t, std::move(shape), box});
         } else {
             Line l{&t, to_map(t.lines[0]), {}};
@@ -354,6 +382,7 @@ void Builder::lower_water() {
             if (area_.holds(g_.point(x, y))) lower(g_.index(x, y), level, deep);
         }
     }
+    const std::vector<double> lakes = wet_; // a wide river is drawn twice: its shores, and a line in its middle
     for (const Line& l : streams_) {
         if (l.thing->tunnel) continue;
         const double half = std::max(l.thing->width * s_.scale / 2, g_.step * 0.55), depth = std::clamp(l.thing->width * s_.scale * 0.25, 20.0, deep);
@@ -368,11 +397,11 @@ void Builder::lower_water() {
                 if (low > 1e17) continue;
                 // Rivers are level for a long way, and step down at a few places.
                 const double drop = l.thing->width >= 5 ? 48 : 16, level = std::floor(low / drop) * drop - 8;
-                g_.around(box, half, [&](int x, int y) { if (near_line(g_.point(x, y), a, b).distance <= half) lower(g_.index(x, y), level, depth); });
+                g_.around(box, half, [&](int x, int y) { if (const double w = lakes[g_.index(x, y)]; !std::isfinite(w) && near_line(g_.point(x, y), a, b).distance <= half) lower(g_.index(x, y), level, depth); });
             }
         }
     }
-    const std::string& stones = s_.look.steep.empty() ? s_.look.sand : s_.look.steep;
+    const std::string& stones = !s_.look.bed.empty() ? s_.look.bed : s_.look.steep.empty() ? s_.look.sand : s_.look.steep;
     std::uint8_t bed = 0;
     if (!stones.empty()) {
         const auto it = std::find(paints_.begin(), paints_.end(), stones);
@@ -707,44 +736,358 @@ Status Builder::houses() {
     return {};
 }
 
-Status Builder::bridges() {
-    if (!s_.roads) return {};
+// ---- Bridges
+//
+// OpenStreetMap draws a line for every lane, track and path on a bridge, and
+// often cuts them in the middle. Here, all lines that run beside each other or
+// go on from each other become one deck from bank to bank. Its height comes
+// from the ground at its two ends only, never from the river below it.
+
+Builder::Spot Builder::Deck::locate(Flat p) const {
+    Spot best;
+    double distance = 1e18, before = 0;
+    for (std::size_t i = 0; i + 1 < axis.size(); ++i) {
+        const Flat a = axis[i], b = axis[i + 1];
+        const double l = gap(a, b), x = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l, off = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / l;
+        const double in = std::clamp(x, i ? 0.0 : -1e18, i + 2 < axis.size() ? l : 1e18), d = std::hypot(x - in, off); // the first and the last piece go on
+        if (d < distance) distance = d, best = {before + in, off};
+        before += l;
+    }
+    return best;
+}
+Flat Builder::Deck::point(double s, double off) const {
+    double before = 0;
+    std::size_t i = 0;
+    while (i + 2 < axis.size() && s > before + gap(axis[i], axis[i + 1])) before += gap(axis[i], axis[i + 1]), ++i;
+    const auto corner = [&](std::size_t k) { // moved to the side, so that the pieces meet in a curve
+        const auto across = [&](std::size_t n) { const double l = gap(axis[n], axis[n + 1]); return Flat{-(axis[n + 1].y - axis[n].y) / l, (axis[n + 1].x - axis[n].x) / l}; };
+        const Flat u = across(k ? k - 1 : 0), v = across(std::min(k, axis.size() - 2));
+        const double grow = off / std::max(0.5, 1 + u.x * v.x + u.y * v.y);
+        return Flat{axis[k].x + (u.x + v.x) * grow, axis[k].y + (u.y + v.y) * grow};
+    };
+    const Flat a = corner(i), b = corner(i + 1);
+    const double t = (s - before) / gap(axis[i], axis[i + 1]);
+    return {mix(a.x, b.x, t), mix(a.y, b.y, t)};
+}
+bool Builder::Deck::covers(Flat p, double more) const {
+    const Spot at = locate(p);
+    return at.s > from - more && at.s < to + more && at.off > strips.front().from - more && at.off < strips.back().to + more;
+}
+
+// The ground, also beside the map, where a bridge may end.
+double Builder::ground_at(Flat p) const {
+    if (area_.holds(p) || data_.heights.values.empty()) return g_.at(p);
+    const auto m = HeightField(data_.heights).at(frame_.to_place(p));
+    return m ? s_.middle.z + (*m - base_) * s_.relief * s_.scale : g_.at(p);
+}
+double Builder::wet_at(Flat p) const { // the height of the water, or NaN
+    if (!area_.holds(p)) return NAN;
+    return wet_[g_.index(std::clamp(static_cast<int>(std::lround((p.x - g_.x0) / g_.step)), 0, g_.nx - 1), std::clamp(static_cast<int>(std::lround((p.y - g_.y0) / g_.step)), 0, g_.ny - 1))];
+}
+
+void Builder::plan_bridges() {
+    if (!s_.roads) return;
+    const double u = s_.scale;
+    struct Way { const PlaceThing* thing; std::vector<Flat> points; double half, length; int kind; }; // 0 for cars, 1 rails, 2 feet
+    std::vector<Way> ways;
     for (const Line& r : roads_) {
         const PlaceThing& t = *r.thing;
-        if (!t.bridge || t.tunnel || r.points.size() < 2 || brushes_ > max_place_brushes) continue;
-        std::vector<Flat> way{r.points[0]};
-        for (const Flat p : r.points) if (gap(p, way.back()) > 0.5 * s_.scale) way.push_back(p);
-        if (way.size() < 2) continue;
-        std::vector<double> along{0};
-        for (std::size_t i = 1; i < way.size(); ++i) along.push_back(along.back() + gap(way[i - 1], way[i]));
-        const auto end = [&](Flat p) { return g_.at({std::clamp(p.x, area_.x0, area_.x1), std::clamp(p.y, area_.y0, area_.y1)}); };
-        const double z0 = end(way.front()) + 2, z1 = end(way.back()) + 2, half = std::max(t.width * s_.scale / 2, 48.0), thick = 0.6 * s_.scale;
-        const auto side = [&](std::size_t i, double off) { // of the way at this point
-            const Flat a = way[i ? i - 1 : 0], b = way[std::min(i + 1, way.size() - 1)];
-            const double l = std::max(gap(a, b), 1.0);
-            return Flat{way[i].x - (b.y - a.y) / l * off, way[i].y + (b.x - a.x) / l * off};
-        };
-        std::vector<Part> parts;
-        const ShaderId top = shader(s_.look.road), stone = shader(s_.look.stone);
-        for (std::size_t i = 0; i + 1 < way.size(); ++i) {
-            const double a = mix(z0, z1, along[i] / along.back()), b = mix(z0, z1, along[i + 1] / along.back());
-            if (!area_.holds(way[i], -half) || !area_.holds(way[i + 1], -half)) continue;
-            const auto bar = [&](double from, double to, double low, double high, ShaderId above) {
-                std::vector<Vec3> p;
-                for (const double off : {from, to}) for (const double h : {low, high}) {
-                    const Flat m = side(i, off), n = side(i + 1, off);
-                    p.push_back({m.x, m.y, a + h}), p.push_back({n.x, n.y, b + h});
-                }
-                if (auto brush = solid(p, stone, above)) {
-                    for (Face& f : brush->faces) if (f.shader == hidden_) f.shader = stone;
-                    parts.emplace_back(std::move(*brush));
-                }
-            };
-            bar(-half, half, -thick, 0, top);
-            bar(-half - 8, -half, -thick, 1.0 * s_.scale, stone), bar(half, half + 8, -thick, 1.0 * s_.scale, stone);
-            top_ = std::max({top_, a + 64, b + 64});
+        if (!t.bridge || t.tunnel || ways.size() >= 600) continue;
+        Way w{&t, {}, t.width * u / 2, 0, t.kind == PlaceKind::rail ? 1 : t.foot ? 2 : 0};
+        for (const Flat p : r.points) if (w.points.empty() || gap(p, w.points.back()) > 0.25 * u) w.points.push_back(p);
+        if (w.points.size() < 2) continue;
+        for (std::size_t i = 0; i + 1 < w.points.size(); ++i) w.length += gap(w.points[i], w.points[i + 1]);
+        ways.push_back(std::move(w));
+    }
+    const auto direction = [](Flat a, Flat b) { const double l = std::max(gap(a, b), 1e-9); return Flat{(b.x - a.x) / l, (b.y - a.y) / l}; };
+    const auto dot = [](Flat a, Flat b) { return a.x * b.x + a.y * b.y; };
+    // The end of b that goes on from the end of a: 0 its first point, 1 its last one, -1 none.
+    const auto goes_on = [&](const std::vector<Flat>& a, const std::vector<Flat>& b) {
+        const Flat out = direction(a[a.size() - 2], a.back());
+        if (gap(a.back(), b.front()) < u && dot(out, direction(b[0], b[1])) > 0.77) return 0;
+        if (gap(a.back(), b.back()) < u && dot(out, direction(b.back(), b[b.size() - 2])) > 0.77) return 1;
+        return -1;
+    };
+    const auto turned = [](std::vector<Flat> p) { std::reverse(p.begin(), p.end()); return p; };
+    const auto beside = [&](const Way& a, const Way& b) {
+        const Way &s = a.length < b.length ? a : b, &l = a.length < b.length ? b : a;
+        int near = 0;
+        constexpr int samples = 9;
+        for (int k = 0; k < samples; ++k) {
+            double rest = s.length * (k + 0.5) / samples;
+            std::size_t i = 0;
+            while (i + 2 < s.points.size() && rest > gap(s.points[i], s.points[i + 1])) rest -= gap(s.points[i], s.points[i + 1]), ++i;
+            const double t = std::min(rest / gap(s.points[i], s.points[i + 1]), 1.0);
+            const Flat p{mix(s.points[i].x, s.points[i + 1].x, t), mix(s.points[i].y, s.points[i + 1].y, t)}, d = direction(s.points[i], s.points[i + 1]);
+            for (std::size_t j = 0; j + 1 < l.points.size(); ++j) {
+                const Near n = near_line(p, l.points[j], l.points[j + 1]);
+                const bool past = (j == 0 && n.along <= 0) || (j + 2 == l.points.size() && n.along >= 1);
+                if (!past && n.distance < a.half + b.half + 6 * u && std::abs(dot(d, direction(l.points[j], l.points[j + 1]))) > 0.975) { ++near; break; }
+            }
         }
+        return near * 2 > samples;
+    };
+    std::vector<std::size_t> group(ways.size());
+    for (std::size_t i = 0; i < ways.size(); ++i) group[i] = i;
+    const auto root = [&](std::size_t i) { while (group[i] != i) i = group[i] = group[group[i]]; return i; };
+    for (std::size_t i = 0; i < ways.size(); ++i) for (std::size_t j = 0; j < i; ++j) {
+        const Way &a = ways[i], &b = ways[j];
+        if (a.thing->layer != b.thing->layer || root(i) == root(j)) continue;
+        if (goes_on(a.points, b.points) >= 0 || goes_on(turned(a.points), b.points) >= 0 || beside(a, b)) group[root(i)] = root(j);
+    }
+    std::map<std::size_t, std::vector<const Way*>> groups;
+    for (std::size_t i = 0; i < ways.size(); ++i) groups[root(i)].push_back(&ways[i]);
+    for (auto& [id, all] : groups) {
+        // The longest line, and what goes on from it, is the axis.
+        std::stable_sort(all.begin(), all.end(), [](const Way* a, const Way* b) { return a->length > b->length; });
+        Deck d;
+        std::vector<Flat> axis = all[0]->points;
+        std::set<const Way*> used{all[0]};
+        for (int end = 0; end < 2; ++end, axis = turned(axis)) for (bool more = true; more;) {
+            more = false;
+            for (const Way* w : all) if (!used.contains(w)) if (const int from = goes_on(axis, w->points); from >= 0) {
+                const std::vector<Flat> next = from ? turned(w->points) : w->points;
+                axis.insert(axis.end(), next.begin() + 1, next.end()), used.insert(w), more = true;
+                break;
+            }
+        }
+        double bent = 0;
+        for (const Flat p : axis) bent = std::max(bent, near_line(p, axis.front(), axis.back()).distance);
+        if (bent < 1.2 * u && gap(axis.front(), axis.back()) > u) axis = {axis.front(), axis.back()};
+        for (const Flat p : axis) if (d.axis.empty() || gap(p, d.axis.back()) > 0.8 * u) d.axis.push_back(p);
+        if (d.axis.size() < 2) continue;
+        // What lies side by side on it.
+        d.from = 1e18, d.to = -1e18;
+        bool only_feet = true;
+        for (const Way* w : all) {
+            double low = 1e18, high = -1e18;
+            for (const Flat p : w->points) {
+                const Spot at = d.locate(p);
+                d.from = std::min(d.from, at.s), d.to = std::max(d.to, at.s), low = std::min(low, at.off), high = std::max(high, at.off);
+            }
+            const double middle = (low + high) / 2, half = std::max(w->half, std::min(w->half + (high - low) / 2, w->half * 1.5));
+            d.strips.push_back({middle - half, middle + half, w->kind});
+            only_feet &= w->kind == 2;
+        }
+        if (d.to - d.from < 1.5 * u) continue;
+        std::sort(d.strips.begin(), d.strips.end(), [](const Strip& a, const Strip& b) { return a.from + a.to < b.from + b.to; });
+        std::vector<Strip> strips;
+        for (const Strip& s : d.strips) {
+            if (strips.empty()) { strips.push_back(s); continue; }
+            Strip& last = strips.back();
+            if (s.kind == last.kind) last.from = std::min(last.from, s.from), last.to = std::max(last.to, s.to);
+            else if (s.to <= last.to + 0.5 * u) continue; // a track in the middle of a lane
+            else {
+                const double edge = std::round(std::clamp((last.to + s.from) / 2, last.from + 0.5 * u, s.to - 0.5 * u));
+                last.to = edge, strips.push_back({edge, s.to, s.kind});
+            }
+        }
+        for (const Area& a : bridge_areas_) { // the outline of the real one, where somebody has drawn it
+            if (!contains(a.shape, d.point((d.from + d.to) / 2, (strips.front().from + strips.back().to) / 2))) continue;
+            double low = strips.front().from, high = strips.back().to;
+            for (const Flat p : a.shape[0]) if (const Spot at = d.locate(p); at.s > d.from - 5 * u && at.s < d.to + 5 * u) low = std::min(low, at.off), high = std::max(high, at.off);
+            strips.front().from = std::max(low, strips.front().from - 8 * u), strips.back().to = std::min(high, strips.back().to + 8 * u);
+        }
+        if (const double lack = 96 - (strips.back().to - strips.front().from); lack > 0) strips.front().from -= lack / 2, strips.back().to += lack / 2;
+        strips.front().from = std::round(strips.front().from), strips.back().to = std::round(strips.back().to);
+        d.strips = std::move(strips);
+        d.wood = only_feet && d.strips.back().to - d.strips.front().from < 4 * u;
+        d.feet = only_feet, d.layer = all[0]->thing->layer;
+        Box2 box;
+        for (const double s : {d.from, d.to}) for (const double off : {d.strips.front().from, d.strips.back().to}) box.add(d.point(s, off));
+        for (const Flat p : d.axis) box.add(p);
+        if (box.touches(area_)) decks_.push_back(std::move(d));
+    }
+    // Large ones first. Ramps and stairs that begin on them take their height.
+    std::stable_sort(decks_.begin(), decks_.end(), [](const Deck& a, const Deck& b) { return (a.to - a.from) * (a.strips.back().to - a.strips.front().from) > (b.to - b.from) * (b.strips.back().to - b.strips.front().from); });
+    const std::vector<double> natural = g_.z;
+    for (std::size_t n = 0; n < decks_.size(); ++n) {
+        Deck& d = decks_[n];
+        const double middle = (d.strips.front().from + d.strips.back().to) / 2, half = (d.strips.back().to - d.strips.front().from) / 2;
+        bool on_ground[2] = {true, true};
+        double z[2] = {};
+        for (int e = 0; e < 2; ++e) {
+            const double out = e ? 1 : -1;
+            double& s = e ? d.to : d.from;
+            const Deck* on = nullptr;
+            for (std::size_t k = 0; k < n && !on; ++k) if (decks_[k].covers(d.point(s, middle), 1.5 * u)) on = &decks_[k];
+            if (on) {
+                // It ends at the edge of the other one.
+                const double begin = s, least = (d.to - d.from) * 0.7;
+                while (std::abs(s - begin) < least && on->covers(d.point(s, middle), 0)) s -= out * 4;
+                z[e] = on->height(std::clamp(on->locate(d.point(s, middle)).s, on->from, on->to)), on_ground[e] = false;
+                continue;
+            }
+            const Flat tip = d.point(s, middle);
+            bool road = false, house = false;
+            for (const Line& r : roads_) if (!r.thing->bridge && !r.thing->tunnel && r.box.holds(tip, 2 * u)) for (std::size_t i = 0; i + 1 < r.points.size() && !road; ++i) road = near_line(tip, r.points[i], r.points[i + 1]).distance < 2 * u;
+            for (const double x : {-2.0, 0.0, 2.0}) for (const double y : {-2.0, 0.0, 2.0}) house |= house_at({tip.x + x * u, tip.y + y * u}) != nullptr;
+            if (d.feet && house && !road) { // from one house to another
+                z[e] = ground_at(tip) + std::max(d.layer, 1) * 3.4 * u, on_ground[e] = false;
+                continue;
+            }
+            // To the dry land, and a little onto it.
+            for (int k = 0; k < 40 && std::isfinite(wet_at(d.point(s, middle))); ++k) s += out * 2 * u;
+            s += out * std::min(g_.step * 0.6, 3 * u);
+            for (const double more : {0.0, 4.0, 8.0}) if (const Flat p = d.point(s + out * more * u, middle); !std::isfinite(wet_at(p))) z[e] = more > 0 ? std::max(z[e], ground_at(p)) : ground_at(p);
+        }
+        const double length = std::max(d.to - d.from, 1.0);
+        double before = 0;
+        for (std::size_t i = 1; i + 1 < d.axis.size(); ++i) {
+            before += gap(d.axis[i - 1], d.axis[i]);
+            if (!d.sharp(i)) continue;
+            const double a = std::max(before - half - u, d.from), b = std::min(before + half + u, d.to);
+            if (b <= a) continue;
+            if (!d.level.empty() && a <= d.level.back().second) d.level.back().second = b;
+            else d.level.push_back({a, b});
+        }
+        double flat = 0;
+        for (const auto& [a, b] : d.level) flat += b - a;
+        if (flat > length * 0.6) d.level.clear(); // too short for that
+        d.thick = std::round(std::clamp(length * 0.02, (d.feet ? 0.3 : 0.5) * u, 1.4 * u));
+        // Above the water everywhere, by raising both ends if need be. Then an arch where ships or cars go below.
+        const auto along = [&](double t) { return d.point(mix(d.from, d.to, t), middle); };
+        const auto line = [&](double t) { return mix(z[0], z[1], d.climbed(mix(d.from, d.to, t))); };
+        constexpr int samples = 60;
+        double lift = 0;
+        for (int k = 0; k <= samples; ++k) if (const double w = wet_at(along(double(k) / samples)); std::isfinite(w)) lift = std::max(lift, w + 0.4 * u + d.thick - line(double(k) / samples));
+        for (int e = 0; e < 2; ++e) if (on_ground[e]) z[e] += lift;
+        double arch = 0;
+        const auto clear = [&](double t, double least) { if (t > 0.2 && t < 0.8) arch = std::max(arch, (least + d.thick - line(t)) / (4 * t * (1 - t))); };
+        for (int k = 0; k <= samples; ++k) if (const double w = wet_at(along(double(k) / samples)); std::isfinite(w)) clear(double(k) / samples, w + (length > 40 * u ? 3 : 1) * u);
+        for (const Line& r : roads_) {
+            if (r.thing->bridge || r.thing->tunnel) continue;
+            for (std::size_t i = 0; i + 1 < r.points.size(); ++i) {
+                const int pieces = std::clamp(static_cast<int>(gap(r.points[i], r.points[i + 1]) / (2 * u)), 1, 300);
+                for (int k = 0; k < pieces; ++k) if (const Flat p{mix(r.points[i].x, r.points[i + 1].x, double(k) / pieces), mix(r.points[i].y, r.points[i + 1].y, double(k) / pieces)}; area_.holds(p) && d.covers(p, 0)) clear((d.locate(p).s - d.from) / length, g_.at(p) + (r.thing->foot ? 2.6 : 4) * u);
+            }
+        }
+        d.arch = std::min(arch, length * (d.feet ? 0.035 : 0.022));
+        if (d.arch < 6) d.arch = 0;
+        d.z0 = std::round(z[0]) + 1, d.z1 = std::round(z[1]) + 1;
+        // The ground meets it at its ends and stays below it everywhere else.
+        Box2 box;
+        for (const Flat p : d.axis) box.add(p);
+        for (const double s : {d.from, d.to}) for (const double off : {d.strips.front().from, d.strips.back().to}) box.add(d.point(s, off));
+        const double reach = std::max(g_.step * 3, 12 * u);
+        g_.around(box, reach + g_.step, [&](int x, int y) {
+            const std::size_t i = g_.index(x, y);
+            const Spot at = d.locate(g_.point(x, y));
+            const double aside = std::max(0.0, std::abs(at.off - middle) - half);
+            if (std::isfinite(wet_[i])) return;
+            for (int e = 0; e < 2; ++e) {
+                if (!on_ground[e]) continue;
+                const double past = e ? at.s - d.to : d.from - at.s, level = (e ? d.z1 : d.z0) - 1;
+                if (past < -g_.step) continue;
+                const double far = std::hypot(std::max(past - g_.step * 0.5, 0.0), std::max(aside - g_.step * 0.5, 0.0)), wide = std::clamp(std::abs(level - natural[i]) * 6, g_.step * 1.5, reach);
+                if (far < wide) g_.z[i] = mix(level, g_.z[i], soft(far / wide));
+            }
+            if (aside < g_.step * 0.8 && at.s > d.from && at.s < d.to) g_.z[i] = std::min(g_.z[i], d.height(at.s) - std::min(at.s - d.from, d.to - at.s) / g_.step * 6 - 1);
+        });
+    }
+}
+
+Status Builder::bridges() {
+    const double u = s_.scale;
+    const ShaderId stone = shader(s_.look.stone), wood = shader(s_.look.wood.empty() ? s_.look.stone : s_.look.wood), road = shader(s_.look.road), rail = shader(s_.look.rail.empty() ? s_.look.road : s_.look.rail);
+    for (std::size_t n = 0; n < decks_.size() && brushes_ <= max_place_brushes; ++n) {
+        const Deck& d = decks_[n];
+        const double length = d.to - d.from, left = d.strips.front().from, right = d.strips.back().to;
+        const ShaderId side = d.wood ? wood : stone;
+        std::vector<Part> parts;
+        // Between two places along it and across it, from `low` to `high` above the deck.
+        const auto piece = [&](double s0, double s1, double from, double to, double low, double high, ShaderId above, bool level = false) {
+            const Ring r = clipped(hull_of({d.point(s0, from), d.point(s1, from), d.point(s1, to), d.point(s0, to)}), area_.x0, area_.y0, area_.x1, area_.y1);
+            if (r.size() < 3 || std::abs(area_of(r)) < 8) return;
+            std::vector<Vec3> p;
+            for (const Flat q : r) {
+                const double z = d.height(std::clamp(d.locate(q).s, s0, s1));
+                p.push_back({q.x, q.y, level ? low : z + low}), p.push_back({q.x, q.y, z + high});
+            }
+            if (auto brush = solid(p, side, above)) {
+                for (Face& f : brush->faces) if (f.shader == hidden_) f.shader = side; // it is seen from below
+                parts.emplace_back(std::move(*brush));
+            }
+            for (const Vec3& q : p) top_ = std::max(top_, q.z);
+        };
+        std::vector<double> cuts;
+        const int pieces = std::clamp(static_cast<int>(std::ceil(length / ((d.arch > 0 ? 12 : 40) * u))), 1, 40);
+        for (int k = 0; k <= pieces; ++k) cuts.push_back(mix(d.from, d.to, double(k) / pieces));
+        for (const auto& [a, b] : d.level) cuts.push_back(a), cuts.push_back(b);
+        double before = 0;
+        for (std::size_t i = 0; i + 1 < d.axis.size(); ++i) if (before += gap(d.axis[i], d.axis[i + 1]); before > d.from + 8 && before < d.to - 8 && i + 2 < d.axis.size()) cuts.push_back(before);
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end(), [](double a, double b) { return b - a < 4; }), cuts.end());
+        cuts.back() = d.to;
+        for (std::size_t k = 0; k + 1 < cuts.size(); ++k) for (const Strip& s : d.strips) {
+            const bool raised = s.kind == 2 && d.strips.size() > 1; // like beside a street
+            piece(cuts[k], cuts[k + 1], s.from, s.to, -d.thick, raised ? 5 : 0, s.kind == 0 ? road : s.kind == 1 ? rail : side);
+        }
+        // A landing where a path turns back on itself. There, the pieces leave a gap at the outside.
+        before = 0;
+        for (std::size_t i = 1; i + 1 < d.axis.size(); ++i) {
+            const Flat m = d.axis[i];
+            before += gap(d.axis[i - 1], m);
+            if (!d.sharp(i) || before < d.from || before > d.to) continue;
+            const double z = d.height(before), wide = std::max(-left, right) / std::cos(std::numbers::pi / 8);
+            Ring round;
+            for (int k = 0; k < 8; ++k) round.push_back({m.x + std::cos(std::numbers::pi / 4 * k) * wide, m.y + std::sin(std::numbers::pi / 4 * k) * wide});
+            round = clipped(round, area_.x0, area_.y0, area_.x1, area_.y1);
+            if (round.size() < 3 || std::abs(area_of(round)) < 8) continue;
+            std::vector<Vec3> p;
+            for (const Flat q : round) p.push_back({q.x, q.y, z - d.thick}), p.push_back({q.x, q.y, z + 1});
+            if (auto brush = solid(p, side, d.strips.size() > 1 || d.strips[0].kind == 2 ? side : d.strips[0].kind ? rail : road)) {
+                for (Face& f : brush->faces) if (f.shader == hidden_) f.shader = side;
+                parts.emplace_back(std::move(*brush));
+            }
+        }
+        // A wall at both sides, open where another bridge begins.
+        const double wide = d.wood ? 4 : 8;
+        for (const bool second : {false, true}) {
+            const double off = second ? right : left - wide, look = second ? right + 0.5 * u : left - 0.5 * u;
+            double begin = d.from;
+            const auto wall = [&](double to) {
+                for (std::size_t k = 0; k + 1 < cuts.size(); ++k) if (const double a = std::max(begin, cuts[k]), b = std::min(to, cuts[k + 1]); b - a > 4) piece(a, b, off, off + wide, -d.thick, u, side);
+            };
+            const double step = 0.5 * u;
+            for (double s = d.from; s < d.to; s += step) {
+                const Spot own = d.locate(d.point(s, off + wide / 2)); // beside a sharp bend, a wall would cross the way
+                bool open = std::abs(own.s - s) > u && own.off > left && own.off < right;
+                for (std::size_t o = 0; o < decks_.size() && !open; ++o) open = o != n && decks_[o].covers(d.point(s, look), 4) && std::abs(decks_[o].height(std::clamp(decks_[o].locate(d.point(s, look)).s, decks_[o].from, decks_[o].to)) - d.height(s)) < u;
+                if (open) { if (begin < s) wall(s); begin = s + step; }
+            }
+            if (begin < d.to) wall(d.to);
+        }
+        // Pillars, but not on a road, and the ends down to the ground.
+        const auto pillar = [&](double s, double thick, double from, double to) {
+            double low = 1e18;
+            for (const double a : {s - thick / 2, s + thick / 2}) for (const double b : {from, (from + to) / 2, to}) low = std::min(low, g_.at(d.point(a, b)));
+            low = std::floor(low) - 40;
+            if (low > d.height(s) - d.thick - 16) return;
+            piece(s - thick / 2, s + thick / 2, from, to, low, -d.thick / 2, side, true);
+        };
+        const int spans = static_cast<int>(length / ((d.wood ? 14 : 34) * u));
+        const double thick = std::round((d.wood ? 0.4 : 1.8) * u);
+        for (int k = 1; k <= spans; ++k) for (const double shift : {0.0, 4.0, -4.0, 8.0, -8.0}) {
+            const double s = mix(d.from, d.to, double(k) / (spans + 1)) + shift * u;
+            bool free = true;
+            for (const Line& r : roads_) if (!r.thing->bridge && !r.thing->tunnel) for (std::size_t i = 0; i + 1 < r.points.size() && free; ++i) {
+                const double l = gap(r.points[i], r.points[i + 1]);
+                for (double m = 0; m <= l && free; m += 2 * u) if (const Flat p{mix(r.points[i].x, r.points[i + 1].x, l > 0 ? m / l : 0), mix(r.points[i].y, r.points[i + 1].y, l > 0 ? m / l : 0)}; r.box.holds(p) && d.covers(p, 0)) free = std::abs(d.locate(p).s - s) > r.thing->width * u / 2 + thick;
+            }
+            for (std::size_t o = 0; o < n && free; ++o) free = !decks_[o].covers(d.point(s, (left + right) / 2), thick);
+            if (!free) continue;
+            const double narrow = (right - left) * 0.12;
+            pillar(s, thick, left + narrow, right - narrow);
+            break;
+        }
+        if (length > 6 * u) pillar(d.from + thick / 2 + 1, thick, left, right), pillar(d.to - thick / 2 - 1, thick, left, right);
+        if (parts.empty()) continue;
         if (auto st = add(std::move(parts)); !st) return st;
+        ++out_.bridges;
+        char size[120];
+        std::snprintf(size, sizeof size, "%.0f m long, %.0f m wide", length / u, (right - left) / u);
+        if (auto st = edit_.set_key(out_.objects.back(), "_bridge", size); !st) return st;
     }
     return {};
 }
@@ -875,6 +1218,7 @@ Result<PlaceResult> Builder::run() {
     level_roads();
     lower_water();
     level_open();
+    plan_bridges();
     choose_bases();
     if (auto st = houses(); !st) return st.error();
     if (auto st = bridges(); !st) return st.error();

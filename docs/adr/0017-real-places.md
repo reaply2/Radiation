@@ -35,3 +35,16 @@ The user wants to move freely over the map and not only get what a search finds.
 - At most two transfers at once, with eight tiles each. Tiles that failed are tried again after 8 seconds at the earliest, and later each time.
 - Nothing is asked for while the tab cannot be seen, and never in hidden runs such as tests.
 - **Random places** come from our list `data/world_places.json`. A really random point would mostly be sea.
+
+## Addition, 2026-12-25: bridges
+
+OpenStreetMap draws every lane, track and path on a bridge as a line of its own, and cuts lines wherever a tag changes. The Nibelungen Bridge in Linz has ten lines beside each other, and some end above the middle of the river. One block for each line gave many narrow bridges whose ends lay on the bed of the river.
+
+- Lines on the same layer that go on from each other, or run beside each other with less than 6 metres between their edges, are **one deck**. Its axis is the longest line with what goes on from it. The kinds side by side on it (lanes, tracks, paths) become strips without gaps.
+- The **height** comes from the ground at both ends only. The ends are moved out of the water onto the bank. The deck is raised until it is 0.4 metres above the water everywhere, and gets a flat arch where ships or cars go below, if its length allows one. The ground at the ends is fitted to it.
+- A bridge that begins on a larger one takes its height there, and the wall is open at that place. Sharp bends of ramps are level.
+- Pillars stand every 34 metres, never on a street.
+- `man_made=bridge`, the outline of the real one, sets the width where somebody has drawn it.
+- A river is often there twice, with its shores and as a line. The line no longer changes the water inside the shores.
+
+Not built: the towers, cables and arches above the deck of famous bridges.

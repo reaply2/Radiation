@@ -73,6 +73,7 @@ void PlacePanel::use_look(int number) {
     for (std::string* s : {&out.roof, &out.stone, &out.wood, &out.floor, &out.inside}) if (s->empty()) *s = out.walls[0];
     for (const PlacePicture& p : l.windows) if (is_there(p.texture)) out.windows.push_back(p);
     for (const PlacePicture& p : l.doors) if (is_there(p.texture)) out.doors.push_back(p);
+    out.bed = there({"temperate_sd/master_grass_dirt3", "temperate_sd/dirt3"}); // the water is thin, and mud makes it dark
     out.water = there({"liquids_sd/siwa_water", "liquids_sd/sea_bright_na", "liquids/lake_m01"});
     if (sky) out.sky = sky();
     spec.look = std::move(out);
@@ -335,7 +336,7 @@ bool PlacePanel::draw(const std::function<bool(const char*, double&, double, dou
 }
 
 std::string PlacePanel::note(const PlaceResult& r, double seconds) const {
-    std::string s = std::to_string(r.buildings) + " buildings, " + std::to_string(r.trees) + " plants, " + std::to_string(r.brushes) + " blocks";
+    std::string s = std::to_string(r.buildings) + " buildings, " + std::to_string(r.trees) + " plants, " + (r.bridges ? std::to_string(r.bridges) + (r.bridges == 1 ? " bridge, " : " bridges, ") : "") + std::to_string(r.brushes) + " blocks";
     if (r.left_out) s += ". " + std::to_string(r.left_out) + " buildings at the edges are left out";
     char more[120];
     if (r.flat) std::snprintf(more, sizeof more, ". No heights, so the ground is level");

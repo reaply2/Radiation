@@ -55,7 +55,9 @@ struct Window {
         dir.write("game/etmain/textures/test/red.tga", color(200, 0, 0));
         dir.write("game/etmain/textures/test/green.tga", color(0, 200, 0));
         dir.write("game/etmain/textures/test/hole.tga", color(200, 200, 200, 0));
-        dir.write("game/etmain/scripts/test.shader", "textures/test/hole\n{\n cull none\n { map textures/test/hole.tga\n alphaFunc GE128 }\n}\n"
+        dir.write("game/etmain/textures/test/water.tga", color(0, 0, 200, 137)); // just above the limit of its shader, as siwa_water in the game
+        dir.write("game/etmain/scripts/test.shader", "textures/test/water\n{\n qer_trans .5\n surfaceparm water\n surfaceparm trans\n { map textures/test/water.tga\n blendFunc blend\n alphaFunc GE128 }\n}\n"
+                  "textures/test/hole\n{\n cull none\n { map textures/test/hole.tga\n alphaFunc GE128 }\n}\n"
                                                      "textures/test/tool\n{\n surfaceparm nodraw\n}\n");
         // A red cube, behind it a green one, both seen from the south.
         dir.write("a.map", "{\n\"classname\" \"worldspawn\"\n" + box(-64, 0, -64, 64, 128, 64, "test/red") + box(-64, 300, -64, 64, 428, 64, "test/green") + "}\n");

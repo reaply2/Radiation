@@ -486,3 +486,207 @@ TEST_CASE("The places to begin at are on the Earth", "[place][world]") {
     }
     CHECK(names.size() > 50);
 }
+
+// ---- Bridges
+namespace {
+
+struct Drawn { std::string tags; std::vector<GeoXY> line; };
+PlaceData river_place(const std::vector<Drawn>& ways, double bank = 0) {
+    PlaceData d;
+    d.middle = {5.5, 47.25}, d.radius = 400;
+    const LocalFrame frame(d.middle);
+    std::string out = "{\"elements\":[";
+    for (const Drawn& w : ways) {
+        out += std::string(&w == ways.data() ? "" : ",") + "{\"type\":\"way\",\"id\":1,\"tags\":{" + w.tags + "},\"geometry\":[";
+        for (std::size_t i = 0; i < w.line.size(); ++i) {
+            const GeoPoint p = frame.to_degrees(w.line[i]);
+            char text[80];
+            std::snprintf(text, sizeof text, "%s{\"lat\":%.8f,\"lon\":%.8f}", i ? "," : "", p.lat, p.lon);
+            out += text;
+        }
+        out += "]}";
+    }
+    auto things = read_overpass(out + "]}");
+    REQUIRE(things);
+    d.things = std::move(*things);
+    d.heights = town_heights(d.middle);
+    // A river bed between two banks that are not equally high, from the west to the east.
+    for (int y = 0; y < d.heights.height; ++y) for (int x = 0; x < d.heights.width; ++x) {
+        const double north = 500 - (y + 0.5) * 5;
+        d.heights.values[static_cast<std::size_t>(y * d.heights.width + x)] = static_cast<float>(std::abs(north) < 62 ? 250 : north > 0 ? 256 + bank : 256);
+    }
+    return d;
+}
+const std::string of_bridge = "\"bridge\":\"yes\",\"layer\":\"1\",";
+// The way Linz has it: lanes, tracks and paths, each a line, some in two pieces that meet above the water.
+std::vector<Drawn> like_linz() {
+    const std::string lane = "\"highway\":\"primary\",\"oneway\":\"yes\",", tram = "\"railway\":\"tram\"", path = "\"highway\":\"path\"";
+    return {{"\"natural\":\"water\"", {{-450, -62}, {450, -62}, {450, 62}, {-450, 62}, {-450, -62}}}, {"\"waterway\":\"river\"", {{-450, 5}, {0, -3}, {450, 4}}},
+            {of_bridge + lane + "\"lanes\":\"3\"", {{-6, 80}, {-6, 10}}}, {of_bridge + lane + "\"lanes\":\"3\"", {{-6, 10}, {-6.4, -80}}}, {of_bridge + tram, {{-1.6, 80}, {-1.6, -80}}}, {of_bridge + tram, {{1.6, -80}, {1.5, 0}}}, {of_bridge + tram, {{1.5, 0}, {1.6, 80}}},
+            {of_bridge + lane + "\"lanes\":\"2\"", {{6, -80}, {6, -40}}}, {of_bridge + lane + "\"lanes\":\"2\"", {{6, -40}, {6, 80}}}, {of_bridge + path, {{-12, 80}, {-12, -80}}}, {of_bridge + path, {{12, -78}, {12, 82}}},
+            {lane + "\"lanes\":\"2\"", {{6, -190}, {6, -80}}}, {lane + "\"lanes\":\"3\"", {{-6, 190}, {-6, 80}}}, {lane + "\"lanes\":\"3\"", {{-6.4, -80}, {-6, -190}}}, {lane + "\"lanes\":\"2\"", {{6, 80}, {6, 190}}}};
+}
+struct Bridges {
+    Made made;
+    GroundHeight ground;
+    PlaceFrame frame;
+    LocalFrame local;
+    std::vector<const Brush*> parts;
+    std::vector<std::string> names;
+    double water = -1e18;
+    Bridges(const PlaceData& data, const PlaceSpec& s) : made(data, s), ground(made.map.content()), frame(data, s), local(data.middle) {
+        for (const Entity& e : made.map.content().entities) {
+            const std::string* n = e.find("_bridge");
+            if (n) names.push_back(*n);
+            for (const PrimitivePtr& p : e.primitives) if (const Brush* b = p->brush()) {
+                INFO((n ? *n : ""));
+                CHECK(build_shape(*b).problem == BrushProblem::none);
+                if (n) parts.push_back(b);
+                else if (&e == made.map.content().entities.data() && made.map.content().shaders.name(b->faces[0].shader) == "t/water") water = std::max(water, bounds_of(*p).max.z);
+            }
+        }
+        CHECK(made.result.bridges == names.size());
+    }
+    Flat at(double x, double y) const { return frame.to_map(local.to_degrees({x, y})); }
+    // The highest top of a bridge here, or NaN
+    double top(Flat p) const {
+        double best = NAN;
+        for (const Brush* b : parts) {
+            double low = -1e18, high = 1e18;
+            for (const Face& f : b->faces) {
+                const Plane plane = f.plane();
+                const double rest = plane.dist - plane.normal.x * p.x - plane.normal.y * p.y;
+                if (std::abs(plane.normal.z) < 1e-9) { if (rest < -0.01) low = 1e18; }
+                else if (plane.normal.z > 0) high = std::min(high, rest / plane.normal.z);
+                else low = std::max(low, rest / plane.normal.z);
+            }
+            if (low < high) best = std::fmax(best, high);
+        }
+        return best;
+    }
+    // From one point to another on foot: no step is higher than the 18 units a player can climb (STEPSIZE in bg_local.h).
+    void walk(GeoXY a, GeoXY b, double least = -1e18) const {
+        double before = NAN;
+        const Flat p = at(a.x, a.y), q = at(b.x, b.y);
+        const int n = static_cast<int>(std::hypot(q.x - p.x, q.y - p.y) / 12);
+        for (int i = 0; i <= n; ++i) {
+            const double t = double(i) / n;
+            const Flat m{p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t};
+            const double here = std::fmax(top(m), ground.at(m.x, m.y).value_or(-1e18));
+            INFO("at " << a.x + (b.x - a.x) * t << " " << a.y + (b.y - a.y) * t << ": " << here << " after " << before << ", ground " << ground.at(m.x, m.y).value_or(-1e18) << ", bridge " << top(m));
+            REQUIRE(here > least);
+            if (std::isfinite(before)) REQUIRE(std::abs(here - before) <= 18);
+            before = here;
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("A bridge that is drawn in many pieces is one bridge above the water", "[place][make][bridge]") {
+    for (const double bank : {0.0, 3.0}) for (const double turn : {0.0, 27.0}) for (const double scale : {39.37, 20.0}) {
+        INFO(bank << " " << turn << " " << scale);
+        PlaceSpec s = usual();
+        s.width = s.depth = 360, s.turn = turn, s.scale = scale;
+        const Bridges b(river_place(like_linz(), bank), s);
+        REQUIRE(b.names.size() == 1);
+        CHECK(b.water > -1e17);
+        for (const double x : {-12.0, -6.0, 0.0, 6.0, 12.0}) b.walk({x, -78}, {x, 78}, b.water + 8);
+        for (const double x : {-6.0, 6.0}) b.walk({x, -130}, {x, 130}, b.water); // from the street onto it, and off again
+        for (double y = -70; y <= 70; y += 10) b.walk({-12.3, y}, {12.3, y}, b.water + 8);                     // no gaps between the lanes
+    }
+}
+
+TEST_CASE("Bridges with bends, ramps, streets below and ends outside of the map", "[place][make][bridge]") {
+    PlaceSpec s = usual();
+    s.width = s.depth = 360;
+    const std::vector<Drawn> all = like_linz();
+    const std::vector<Drawn> river(all.begin(), all.begin() + 2);
+    const auto with = [&](std::vector<Drawn> more) { std::vector<Drawn> out = river; out.insert(out.end(), more.begin(), more.end()); return river_place(out); };
+    {
+        INFO("a bend");
+        const Bridges b(with({{of_bridge + "\"highway\":\"secondary\"", {{-40, -80}, {-30, -30}, {-5, 15}, {40, 50}, {70, 66}}}}), s);
+        REQUIRE(b.names.size() == 1);
+        b.walk({-40, -80}, {-30, -30}, b.water), b.walk({-30, -30}, {-5, 15}, b.water), b.walk({-5, 15}, {40, 50}, b.water), b.walk({40, 50}, {70, 66}, b.water);
+    }
+    {
+        INFO("a street below, and a path that joins from the side");
+        const Bridges b(with({{of_bridge + "\"highway\":\"primary\",\"lanes\":\"4\"", {{0, -110}, {0, 110}}}, {"\"highway\":\"residential\"", {{-170, 80}, {170, 80}}}, {of_bridge + "\"highway\":\"footway\"", {{0, 20}, {50, 20}, {50, 90}}}}), s);
+        REQUIRE(b.names.size() == 2);
+        b.walk({0, -110}, {0, 110}, b.water);
+        b.walk({2, 20}, {50, 20}, b.water), b.walk({50, 20}, {50, 90}, b.water);
+    }
+    {
+        INFO("a ramp that turns back on itself, as in Linz");
+        const Bridges b(with({{of_bridge + "\"highway\":\"cycleway\",\"width\":\"3.5\"", {{38, 90}, {7, 73}, {-14, 72}, {-16, 75}, {-13, 78}, {2, 86}}}}), s);
+        REQUIRE(b.names.size() == 1);
+        b.walk({38, 90}, {7, 73}), b.walk({7, 73}, {-14, 72}), b.walk({-14, 72}, {-16, 75}), b.walk({-16, 75}, {-13, 78});
+    }
+    {
+        INFO("two bridges beside each other stay two");
+        const Bridges b(with({{of_bridge + "\"highway\":\"primary\"", {{-40, -80}, {-40, 80}}}, {of_bridge + "\"highway\":\"primary\"", {{40, -80}, {40, 80}}}}), s);
+        CHECK(b.names.size() == 2);
+    }
+    {
+        INFO("longer than the map");
+        s.width = s.depth = 80;
+        const Bridges b(with({{of_bridge + "\"highway\":\"primary\"", {{0, -300}, {0, 300}}}}), s);
+        REQUIRE(b.names.size() == 1);
+        b.walk({0, -38}, {0, 38}, b.water);
+        for (const Entity& e : b.made.map.content().entities) if (e.find("_bridge")) { const Aabb box = box_of(e); CHECK(std::max(box.max.y, -box.min.y) <= 41 * s.scale + 200); }
+        s.width = s.depth = 360;
+    }
+    // Odd ones: any lines at all give valid blocks, or nothing.
+    std::mt19937 engine(11);
+    const auto any = [&](double most) { return (engine() / 4294967295.0 * 2 - 1) * most; };
+    for (int i = 0; i < 60; ++i) {
+        std::vector<Drawn> odd;
+        for (int k = 0; k < 6; ++k) {
+            Drawn d{of_bridge + (k % 3 ? "\"highway\":\"primary\"" : k % 2 ? "\"railway\":\"rail\"" : "\"highway\":\"footway\""), {}};
+            GeoXY p{any(150), any(150)};
+            for (int n = 0; n < 2 + k; ++n) d.line.push_back(p), p.x += any(i % 3 ? 40 : 3), p.y += any(i % 3 ? 40 : 3);
+            if (k % 2) d.line.front() = odd.back().line.back();
+            odd.push_back(d);
+        }
+        INFO(i);
+        const Bridges b(with(odd), s);
+        CHECK(b.names.size() <= 6);
+    }
+}
+
+// With an answer of OpenStreetMap and its heights in a folder, see docs/adr/0017-real-places.md. Says how one walks over all bridges.
+TEST_CASE("Bridges of a real place", "[.][realbridges]") {
+    const char *folder = std::getenv("SPLINE_ANSWERS"), *where = std::getenv("SPLINE_AT");
+    if (!folder || !where) SKIP("SPLINE_ANSWERS and SPLINE_AT are not set.");
+    PlaceData d;
+    REQUIRE(std::sscanf(where, "%lf %lf", &d.middle.lon, &d.middle.lat) == 2);
+    const auto text = read_file(path_from_utf8(folder) / "map.json", 64u << 20);
+    REQUIRE(text);
+    auto things = read_overpass(*text);
+    REQUIRE(things);
+    d.things = std::move(*things), d.radius = 300;
+    d.heights = town_heights(d.middle);
+    for (float& h : d.heights.values) h = 255 + (h - 30) * 0.1f;
+    PlaceSpec s = usual();
+    s.width = s.depth = 380;
+    const Bridges b(d, s);
+    for (const std::string& n : b.names) std::printf("%s\n", n.c_str());
+    const Aabb all = box_of(b.made.map.content().entities[0]);
+    for (const PlaceThing& t : d.things) {
+        if (!t.bridge || t.area || t.tunnel) continue;
+        double before = NAN, worst = 0, low = 1e18;
+        Flat bad{};
+        for (std::size_t i = 0; i + 1 < t.lines[0].size(); ++i) {
+            const Flat p = b.frame.to_map(t.lines[0][i]), q = b.frame.to_map(t.lines[0][i + 1]);
+            const int n = std::max(1, static_cast<int>(std::hypot(q.x - p.x, q.y - p.y) / 12));
+            for (int k = 0; k <= n; ++k) {
+                const Flat m{p.x + (q.x - p.x) * k / n, p.y + (q.y - p.y) * k / n};
+                if (std::max(std::abs(m.x), std::abs(m.y)) > 190 * s.scale || m.x < all.min.x) continue;
+                const double here = std::fmax(b.top(m), b.ground.at(m.x, m.y).value_or(-1e18));
+                if (std::isfinite(before) && std::abs(here - before) > worst) worst = std::abs(here - before), bad = m;
+                before = here, low = std::min(low, here - b.water);
+            }
+        }
+        std::printf("%-26s width %4.1f points %2zu: highest step %6.1f at %.0f %.0f, %.0f above the water\n", t.name.empty() ? t.kind == PlaceKind::rail ? "rail" : t.foot ? "path" : "road" : t.name.c_str(), t.width, t.lines[0].size(), worst, bad.x, bad.y, low);
+    }
+}
