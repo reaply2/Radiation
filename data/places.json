@@ -1,0 +1,7 @@
+{
+  "about": "Where the window Real place gets its data from. {z}, {x} and {y} are the tile, {q} is what was typed.",
+  "client": "game-map-editor/1.0",
+  "search": "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q={q}",
+  "map": "https://overpass-api.de/api/interpreter",
+  "heights": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+}

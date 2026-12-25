@@ -1,0 +1,408 @@
+// Maps of real places. All data here is made up.
+#include "map/check.h"
+#include "map/io.h"
+#include "map/place.h"
+#include "vfs/raster.h"
+
+#include "place_data.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <bit>
+#include <chrono>
+#include <random>
+#include <set>
+
+using namespace spline;
+using Catch::Approx;
+
+namespace {
+
+PlaceSpec usual() {
+    PlaceSpec s;
+    s.look = {.ground = "t/grass", .steep = "t/rock", .road = "t/road", .path = "t/path", .paved = "t/paved", .field = "t/field", .sand = "t/sand", .rail = "t/rail", .walls = {"t/wall1", "t/wall2"}, .roof = "t/roof", .tiles = "t/tiles", .stone = "t/stone", .wood = "t/wood", .hedge = "t/hedge", .floor = "t/floor", .inside = "t/inside", .windows = {{"t/window", 0.25, 0, 0.75, 0.6}}, .doors = {{"t/door"}}, .water = "t/water", .sky = "t/sky"};
+    s.plants = {{"models/spline/oak_1.md3", 200}, {"models/spline/bush_1.md3", 90, LandPlant::Place::meadow}};
+    return s;
+}
+struct Made {
+    MapDocument map;
+    PlaceResult result;
+    explicit Made(const PlaceData& data, const PlaceSpec& spec) {
+        MapEdit e(map, "Place");
+        auto made = make_place(map, e, data, spec);
+        INFO((made ? "" : made.error().message));
+        REQUIRE(made);
+        result = *made;
+        e.commit();
+    }
+    const Entity* named(std::string_view name) const {
+        for (const Entity& e : map.content().entities) if (const std::string* n = e.find("_name"); n && *n == name) return &e;
+        return nullptr;
+    }
+};
+Aabb box_of(const Entity& e) {
+    Aabb b;
+    for (const PrimitivePtr& p : e.primitives) if (const Aabb one = bounds_of(*p); !one.empty()) b.add(one.min), b.add(one.max);
+    return b;
+}
+
+// ---- A TIFF writer for the tests
+struct TiffMaker {
+    bool big = false;
+    int packing = 1, predictor = 1, format = 3, bits = 32, tile = 0;
+    std::string put(std::uint64_t v, int size) const {
+        std::string s;
+        for (int i = 0; i < size; ++i) s += static_cast<char>(v >> (8 * (big ? size - 1 - i : i)));
+        return s;
+    }
+    static std::string stored(const std::string& data) { // zlib without compression
+        std::string out = "\x78\x01";
+        std::uint32_t a = 1, b = 0;
+        for (const char c : data) a = (a + static_cast<std::uint8_t>(c)) % 65521, b = (b + a) % 65521;
+        for (std::size_t at = 0; at < data.size(); at += 60000) {
+            const auto n = static_cast<unsigned>(std::min<std::size_t>(60000, data.size() - at));
+            out += static_cast<char>(at + n == data.size());
+            for (const unsigned v : {n, ~n}) out += static_cast<char>(v), out += static_cast<char>(v >> 8);
+            out += data.substr(at, n);
+        }
+        for (const std::uint32_t v : {b, a}) out += static_cast<char>(v >> 8), out += static_cast<char>(v);
+        return out;
+    }
+    static std::string lzw(const std::string& data) {
+        std::string out;
+        std::uint32_t bits = 0;
+        int have = 0, width = 9;
+        const auto code = [&](unsigned c) {
+            bits = (bits << width) | c, have += width;
+            while (have >= 8) out += static_cast<char>(bits >> (have - 8)), have -= 8;
+        };
+        std::map<std::string, unsigned> table;
+        unsigned next = 258;
+        const auto reset = [&] { table.clear(), next = 258; };
+        code(256);
+        std::string w;
+        const auto number = [&](const std::string& s) { return s.size() == 1 ? static_cast<std::uint8_t>(s[0]) : table[s]; };
+        for (const char c : data) {
+            if (w.empty() || table.contains(w + c)) { w += c; continue; }
+            code(number(w));
+            table[w + c] = next++;
+            if (next == 4094) { code(256), reset(), width = 9; }
+            else width = next + 1 > 2048 ? 12 : next + 1 > 1024 ? 11 : next + 1 > 512 ? 10 : 9;
+            w = c;
+        }
+        code(number(w)), ++next;
+        width = next + 1 > 2048 ? 12 : next + 1 > 1024 ? 11 : next + 1 > 512 ? 10 : 9;
+        code(257);
+        if (have) out += static_cast<char>(bits << (8 - have));
+        return out;
+    }
+    std::string make(const Raster& r) const {
+        const int size = bits / 8, pw = tile ? tile : r.width, ph = tile ? tile : 7;
+        std::vector<std::string> parts;
+        for (int top = 0; top < r.height; top += ph) for (int left = 0; left < r.width; left += pw) {
+            std::string part;
+            for (int y = top; y < (tile ? top + ph : std::min(top + ph, r.height)); ++y) {
+                std::string row;
+                std::uint64_t before = 0;
+                for (int x = left; x < left + pw; ++x) {
+                    const float f = x < r.width && y < r.height ? r.values[static_cast<std::size_t>(y * r.width + x)] : 0.0f;
+                    std::uint64_t v = format == 3 ? (size == 4 ? std::bit_cast<std::uint32_t>(f) : std::bit_cast<std::uint64_t>(static_cast<double>(f))) : static_cast<std::uint64_t>(static_cast<std::int64_t>(f));
+                    const std::uint64_t mine = v;
+                    if (predictor == 2) v -= before, before = mine;
+                    row += put(v, size);
+                }
+                if (predictor == 3) {
+                    std::string sorted;
+                    for (int b = 0; b < size; ++b) for (int x = 0; x < pw; ++x) sorted += row[static_cast<std::size_t>(x * size + (big ? b : size - 1 - b))];
+                    for (std::size_t i = sorted.size() - 1; i > 0; --i) sorted[i] = static_cast<char>(sorted[i] - sorted[i - 1]);
+                    row = sorted;
+                }
+                part += row;
+            }
+            parts.push_back(packing == 8 ? stored(part) : packing == 5 ? lzw(part) : part);
+        }
+        std::string body, offsets, sizes;
+        for (const std::string& p : parts) offsets += put(8 + body.size(), 4), sizes += put(p.size(), 4), body += p;
+        struct Tag { int id, type; std::string data; };
+        const auto n = [&](int v) { return put(static_cast<std::uint64_t>(v), 2); };
+        const auto d = [&](std::initializer_list<double> l) { std::string s; for (const double v : l) s += put(std::bit_cast<std::uint64_t>(v), 8); return s; };
+        std::vector<Tag> tags{{256, 3, n(r.width)}, {257, 3, n(r.height)}, {258, 3, n(bits)}, {259, 3, n(packing)}, {277, 3, n(1)}, {317, 3, n(predictor)}, {339, 3, n(format)}, {33550, 12, d({r.step_x, r.step_y, 0})}, {33922, 12, d({0, 0, 0, r.left, r.top, 0})},
+                              {34735, 3, n(1) + n(1) + n(0) + n(2) + n(1024) + n(0) + n(1) + n(r.epsg == 4326 ? 2 : 1) + n(r.epsg == 4326 ? 2048 : 3072) + n(0) + n(1) + n(r.epsg)}, {42113, 2, std::string("-9999") + '\0'}};
+        if (tile) tags.push_back({322, 3, n(tile)}), tags.push_back({323, 3, n(tile)}), tags.push_back({324, 4, offsets}), tags.push_back({325, 4, sizes});
+        else tags.push_back({278, 3, n(ph)}), tags.push_back({273, 4, offsets}), tags.push_back({279, 4, sizes});
+        std::string list = put(tags.size(), 2), more;
+        const std::size_t list_at = 8 + body.size(), more_at = list_at + 2 + tags.size() * 12 + 4;
+        for (Tag t : tags) {
+            const int one = t.type == 3 ? 2 : t.type == 4 ? 4 : t.type == 12 ? 8 : 1;
+            list += put(static_cast<std::uint64_t>(t.id), 2) + put(static_cast<std::uint64_t>(t.type), 2) + put(t.data.size() / static_cast<std::size_t>(one), 4);
+            if (t.data.size() <= 4) t.data.resize(4), list += t.data;
+            else list += put(more_at + more.size(), 4), more += t.data;
+        }
+        return std::string(big ? "MM" : "II") + put(42, 2) + put(list_at, 4) + body + list + put(0, 4) + more;
+    }
+};
+Raster hills(int w, int h) {
+    Raster r;
+    r.width = w, r.height = h, r.left = 5.25, r.top = 47.5, r.step_x = r.step_y = 0.0001, r.epsg = 4326;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) r.values.push_back(static_cast<float>(std::round(200 + 40 * std::sin(x * 0.2) + 30 * std::cos(y * 0.13) - 180 * (x == 3))));
+    return r;
+}
+
+} // namespace
+
+TEST_CASE("Coordinate systems are right to the metre", "[place]") {
+    // The Eiffel tower in UTM zone 31.
+    const GeoPoint tower{2.2945, 48.8582};
+    const GeoXY m = from_degrees(tower, 32631);
+    CHECK(m.x == Approx(448252).margin(3));
+    CHECK(m.y == Approx(5411933).margin(3));
+    for (const int epsg : {4326, 3857, 32631, 25832, 26918, 32733}) {
+        INFO(epsg);
+        const GeoPoint p{epsg == 26918 ? -74.01 : epsg == 32733 ? 18.42 : 7.1, epsg == 26918 ? 40.7 : epsg == 32733 ? -33.92 : 51.3}, q = to_degrees(from_degrees(p, epsg), epsg);
+        CHECK(std::abs(q.lon - p.lon) < 1e-8);
+        CHECK(std::abs(q.lat - p.lat) < 1e-8);
+        // The scale of the local frame against UTM, which is 0.9996 to 1.001.
+        if (epsg > 20000) {
+            const LocalFrame frame(p);
+            const GeoXY a = from_degrees(p, epsg), b = from_degrees(frame.to_degrees({700, 700}), epsg);
+            CHECK(std::hypot(b.x - a.x, b.y - a.y) == Approx(700 * std::sqrt(2.0)).epsilon(0.0015));
+        }
+    }
+    CHECK_FALSE(knows_epsg(27700));
+    CHECK(read_coordinates("49.3056, -1.2437")->lon == Approx(-1.2437));
+    CHECK(read_coordinates("https://www.openstreetmap.org/#map=16/49.3056/-1.2437")->lat == Approx(49.3056));
+    CHECK(read_coordinates("https://www.google.com/maps/place/Carentan/@49.3056,-1.2437,15z")->lon == Approx(-1.2437));
+    CHECK(read_coordinates("33.9 S 18.4 E")->lat == Approx(-33.9));
+    CHECK(read_coordinates("40.7 N, 74.0 W")->lon == Approx(-74.0));
+    CHECK_FALSE(read_coordinates("Main Street 12, 4500 Somewhere"));
+    CHECK_FALSE(read_coordinates("Carentan"));
+    CHECK_FALSE(read_coordinates("95.0, 10"));
+}
+
+TEST_CASE("Heights from GeoTIFF and ASCII grids", "[place][raster]") {
+    const Raster r = hills(70, 50);
+    for (const bool big : {false, true}) for (const int packing : {1, 5, 8}) for (const int tile : {0, 32}) for (const int kind : {0, 1, 2, 3, 4}) {
+        TiffMaker t;
+        t.big = big, t.packing = packing, t.tile = tile;
+        if (kind == 1) t.format = 2, t.bits = 16, t.predictor = 2;
+        if (kind == 2) t.predictor = 3;
+        if (kind == 3) t.bits = 64;
+        if (kind == 4) t.format = 2, t.bits = 32;
+        INFO(big << packing << " " << tile << " " << kind);
+        const auto back = read_raster(t.make(r));
+        REQUIRE(back);
+        CHECK(back->width == 70);
+        CHECK(back->epsg == 4326);
+        CHECK(back->left == Approx(5.25));
+        CHECK(back->step_y == Approx(0.0001));
+        CHECK(back->values == r.values);
+    }
+    const auto grid = read_raster("ncols 3\nnrows 2\nxllcorner 100\nyllcorner 200\ncellsize 10\nNODATA_value -9999\n1 2 3\n4 -9999 6\n");
+    REQUIRE(grid);
+    CHECK(grid->top == 220);
+    CHECK(grid->values[3] == 4);
+    CHECK(std::isnan(grid->values[4]));
+    CHECK_FALSE(read_raster(""));
+    CHECK_FALSE(read_raster("ncols 90000\nnrows 90000\ncellsize 1\n1 2 3"));
+    // Damaged files give an error or wrong heights, but never a crash.
+    std::mt19937 engine(4);
+    for (const int packing : {1, 5, 8}) {
+        TiffMaker t;
+        t.packing = packing, t.predictor = 3;
+        const std::string good = t.make(r);
+        for (int i = 0; i < 1500; ++i) {
+            std::string bad = good;
+            for (int k = 0; k < 1 + i % 6; ++k) bad[i % 2 ? bad.size() - 1 - engine() % 700 : engine() % bad.size()] = static_cast<char>(engine());
+            if (i % 7 == 0) bad.resize(engine() % bad.size());
+            static_cast<void>(read_raster(bad));
+        }
+    }
+}
+
+TEST_CASE("Pictures with heights of web maps land at the right place", "[place]") {
+    const GeoPoint middle{5.5, 47.25};
+    const TileSpan span = tiles_around(middle, 300);
+    CHECK(span.zoom == 15);
+    CHECK(span.count() <= 25);
+    std::vector<std::optional<Image>> tiles;
+    const double size = 2 * 6378137.0 * 3.14159265358979 / 32768;
+    const LocalFrame frame(middle);
+    for (int y = span.y0; y <= span.y1; ++y) for (int x = span.x0; x <= span.x1; ++x) {
+        Image i;
+        i.width = i.height = 256;
+        for (int py = 0; py < 256; ++py) for (int px = 0; px < 256; ++px) {
+            const GeoPoint p = to_degrees({-size * 16384 + (x + (px + 0.5) / 256) * size, size * 16384 - (y + (py + 0.5) / 256) * size}, 3857);
+            const double v = town_height(frame.to_metres(p)) + 32768;
+            i.rgba.insert(i.rgba.end(), {static_cast<std::uint8_t>(v / 256), static_cast<std::uint8_t>(std::fmod(v, 256)), static_cast<std::uint8_t>((v - std::floor(v)) * 256), 255});
+        }
+        tiles.push_back(i);
+    }
+    const auto r = heights_from_tiles(span, tiles);
+    REQUIRE(r);
+    const HeightField field(*r);
+    for (const GeoXY m : {GeoXY{0, 0}, GeoXY{-250, 100}, GeoXY{222, -280}}) CHECK(field.at(frame.to_degrees(m)).value() == Approx(town_height(m)).margin(0.03));
+    CHECK_FALSE(heights_from_tiles(span, {}));
+    CHECK(tiles_around(middle, 3000).zoom < 15);
+}
+
+TEST_CASE("Outlines become convex pieces of the same size", "[place][polygon]") {
+    std::mt19937 engine(9);
+    int empty = 0;
+    for (int n = 0; n < 400; ++n) {
+        // Stars with a hole are simple shapes, and as concave as it gets.
+        std::vector<Ring> shape(n % 3 ? 1 : 2);
+        const int corners = 3 + static_cast<int>(engine() % 30);
+        for (int i = 0; i < corners; ++i) {
+            const double r = 300 + engine() % 900, a = 6.283185 * i / corners;
+            shape[0].push_back({std::round(r * std::cos(a)), std::round(r * std::sin(a))});
+        }
+        if (shape.size() > 1) shape[1] = {{-40, -40}, {-40, 40}, {50, 30}, {40, -50}};
+        shape[0] = simplified(shape[0], 0);
+        if (corners < 5) shape.resize(1);
+        const auto parts = convex_parts(shape);
+        if (parts.empty()) { ++empty; continue; }
+        double sum = 0;
+        for (const Ring& p : parts) { sum += area_of(p); CHECK(area_of(hull_of(p)) == Approx(area_of(p))); }
+        const double holes = shape.size() > 1 ? std::abs(area_of(shape[1])) : 0;
+        CHECK(sum == Approx(std::abs(area_of(shape[0])) - holes).epsilon(0.002));
+        CHECK(parts.size() <= static_cast<std::size_t>(corners) + 8);
+    }
+    CHECK(empty < 8);
+    CHECK(convex_parts({{{0, 0}, {10, 0}, {10, 10}, {0, 10}}}).size() == 1);
+    const auto in = inset({{0, 0}, {100, 0}, {100, 60}, {0, 60}}, 8);
+    REQUIRE(in);
+    CHECK(area_of(*in) == Approx(84 * 44));
+    CHECK_FALSE(inset({{0, 0}, {100, 0}, {100, 12}, {0, 12}}, 8));
+}
+
+TEST_CASE("A real place has the right size, at the right spot", "[place][make]") {
+    for (const double turn : {0.0, 0.35}) for (const double scale : {39.37, 24.0}) {
+        INFO(turn << " " << scale);
+        const PlaceData data = town(turn);
+        REQUIRE(data.things.size() == 20);
+        PlaceSpec s = usual();
+        s.scale = scale, s.middle = {512, -256, 128}, s.smooth = 0;
+        s.turn = straight_turn(data);
+        CHECK(s.turn == Approx(-turn * 180 / 3.14159265).margin(1.5));
+        const Made made(data, s);
+        CHECK(made.result.buildings == 7);
+        CHECK(made.result.left_out == 0);
+        CHECK(made.result.open == 3);
+        CHECK(made.result.wet);
+        CHECK(made.result.trees > 20);
+        // The church stands from (40,20) to (80,55) and is 25 metres high.
+        const Entity* church = made.named("Church");
+        REQUIRE(church);
+        const Aabb box = box_of(*church);
+        const double error = 0.35 * scale; // tidying up may move a corner by 0.3 metres
+        CHECK(box.min.x == Approx(512 + 40 * scale).margin(error + turn * 70));
+        CHECK(box.max.x == Approx(512 + 80 * scale).margin(error + turn * 70));
+        CHECK(box.max.y == Approx(-256 + 55 * scale).margin(error + turn * 70));
+        CHECK(made.named("Old Mill"));
+        // The ground, compared with the real heights far away from streets, water and houses.
+        const GroundHeight ground(made.map.content());
+        const PlaceFrame frame(data, s);
+        const LocalFrame local(data.middle);
+        for (const GeoXY m : {GeoXY{-20, 110}, GeoXY{120, 100}, GeoXY{-10, 100}, GeoXY{-10, -110}, GeoXY{-120, -110}}) {
+            const double c = std::cos(turn), n = std::sin(turn);
+            const GeoXY t{m.x * c - m.y * n, m.x * n + m.y * c};
+            const Flat p = frame.to_map(local.to_degrees(t));
+            CHECK(ground.at(p.x, p.y).value_or(-1e9) == Approx(128 + (town_height(t) - town_height({0, 0})) * scale).margin(0.15 * scale + 1));
+        }
+        for (const MapProblem& p : check_map(made.map.content())) { INFO(p.message); CHECK(p.severity != Severity::error); }
+        std::size_t brushes = 0;
+        for (const Entity& e : made.map.content().entities) for (const PrimitivePtr& p : e.primitives) if (p->brush()) {
+            ++brushes;
+            CHECK(build_shape(*p->brush()).problem == BrushProblem::none);
+        }
+        CHECK(brushes >= made.result.brushes);
+        CHECK(brushes < 700);
+        // Written and read again it is the same.
+        const std::string text = write_map(made.map.content());
+        const auto again = parse_map(text);
+        REQUIRE(again);
+        CHECK(write_map(again->map) == text);
+        // Bases are on the street.
+        CHECK(std::abs(made.result.bases[0].x - made.result.bases[1].x) > 150 * scale);
+    }
+}
+
+TEST_CASE("Settings of a real place are followed, and odd ones refused", "[place][make]") {
+    const PlaceData data = town();
+    PlaceSpec s = usual();
+    s.buildings = s.roads = s.water = s.barriers = false, s.growth = 0, s.plants.clear();
+    {
+        const Made made(data, s);
+        CHECK(made.result.buildings == 0);
+        CHECK(made.result.brushes == 0);
+        CHECK(made.result.trees == 0);
+        CHECK_FALSE(made.result.wet);
+    }
+    s = usual(), s.most = 2, s.open = 0, s.east = 40, s.windows = false;
+    {
+        const Made made(data, s);
+        CHECK(made.result.buildings == 2);
+        CHECK(made.result.left_out > 0);
+    }
+    s = usual(), s.width = 2000;
+    CHECK_FALSE(place_problem(s).empty());
+    s = usual(), s.width = std::nan("");
+    CHECK_FALSE(place_problem(s).empty());
+    // Without heights the ground is level, and the rest still stands on it.
+    PlaceData level = data;
+    level.heights = {};
+    CHECK(Made(level, usual()).result.flat);
+    PlaceData none;
+    none.middle = {0, 0};
+    CHECK(Made(none, usual()).result.buildings == 0);
+}
+
+TEST_CASE("GeoJSON of QGIS is read, also without tags and in metres", "[place]") {
+    const auto tagged = read_geojson(R"({"type":"FeatureCollection","crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:OGC:1.3:CRS84"}},"features":[
+        {"type":"Feature","properties":{"osm_id":"1","other_tags":"\"building\"=>\"yes\",\"height\"=>\"12.5\""},"geometry":{"type":"MultiPolygon","coordinates":[[[[5.5,47.2],[5.501,47.2],[5.501,47.201],[5.5,47.2]]]]}},
+        {"type":"Feature","properties":{"highway":"primary","lanes":"4"},"geometry":{"type":"LineString","coordinates":[[5.5,47.2],[5.51,47.2]]}}]})");
+    REQUIRE(tagged);
+    REQUIRE(tagged->size() == 2);
+    CHECK((*tagged)[0].height == 12.5);
+    CHECK((*tagged)[1].width == Approx(13.6));
+    const auto bare = read_geojson(R"({"features":[{"properties":{"HEIGHT":9,"id":3},"geometry":{"type":"Polygon","coordinates":[[[500000,5200000],[500020,5200000],[500020,5200010],[500000,5200000]]]}}],"crs":{"properties":{"name":"urn:ogc:def:crs:EPSG::32631"}}})");
+    REQUIRE(bare);
+    CHECK((*bare)[0].kind == PlaceKind::building);
+    CHECK((*bare)[0].height == 9);
+    CHECK((*bare)[0].lines[0][0].lon == Approx(3.0));
+    CHECK_FALSE(read_geojson("{}"));
+    CHECK_FALSE(read_geojson(std::string(100000, '[')));
+    CHECK_FALSE(read_geojson(R"({"features":[],"crs":{"properties":{"name":"EPSG:27700"}}})"));
+    CHECK_FALSE(read_overpass("<html>busy</html>"));
+    // Damaged answers never crash, and neither does a map made of them.
+    std::mt19937 engine(7);
+    const std::string good = town_json({5.5, 47.25});
+    for (int i = 0; i < 150; ++i) {
+        std::string bad = good;
+        for (int k = 0; k < 12; ++k) { const std::size_t at = engine() % bad.size(); if (bad[at] >= '0' && bad[at] <= '9') bad[at] = static_cast<char>('0' + engine() % 10); else if (k == 0 && i % 5 == 0) bad[at] = static_cast<char>(engine()); }
+        PlaceData d;
+        d.middle = {5.5, 47.25};
+        if (auto things = read_overpass(bad)) d.things = std::move(*things);
+        MapDocument map;
+        MapEdit e(map, "Bad");
+        static_cast<void>(make_place(map, e, d, usual()));
+        e.commit();
+        static_cast<void>(check_map(map.content()));
+    }
+    CHECK(read_place_names(R"([{"display_name":"Carentan","lat":"49.3","lon":"-1.24"},{"x":1}])")->size() == 1);
+    CHECK(overpass_question({5.5, 47.25}, 300).find("[bbox:47.2") != std::string::npos);
+}
+
+TEST_CASE("A dense town stays inside of the limits of the game", "[place][make]") {
+    PlaceSpec s = usual();
+    s.width = s.depth = 500, s.most = 2000;
+    const PlaceData data = city();
+    const auto begin = std::chrono::steady_clock::now();
+    const Made made(data, s);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    std::printf("%zu buildings, %zu left out, %zu brushes in %.0f ms\n", made.result.buildings, made.result.left_out, made.result.brushes, seconds * 1000);
+    CHECK(made.result.buildings > 700);
+    CHECK(made.result.brushes < max_place_brushes + 200);
+    CHECK(made.result.buildings + made.result.left_out <= 900);
+}

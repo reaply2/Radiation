@@ -8,6 +8,7 @@
 #include "script/mission.h"
 #include "script/names.h"
 #include "ui/editor.h"
+#include "ui/place_panel.h"
 
 struct SDL_Window;
 
@@ -19,7 +20,7 @@ class Maker {
 public:
     Maker(Editor& editor, Viewports& views, SDL_Window* window);
 
-    enum class Page { none, breaking, landscape, plan, behaviour, scale, replace, rename, recipes, numbers, kinds };
+    enum class Page { none, breaking, landscape, place, plan, behaviour, scale, replace, rename, recipes, numbers, kinds };
     void open(Page page);
     void close(); // takes back what was not kept
     Page page() const { return page_; }
@@ -37,6 +38,7 @@ public:
     bool allies_attack = true;
     LandSpec land;
     int theme = 0;
+    PlacePanel place;
     MissionSpec plan;
     BehaviourSpec behaviour;
     ReplaceSpec replace;
@@ -57,7 +59,7 @@ private:
     bool show(); // what the settings say, in the map
     void use_theme();
     void begin_plan();
-    void draw_breaking(), draw_landscape(), draw_plan(), draw_behaviour(), draw_scale(), draw_replace(), draw_rename(), draw_recipes(), draw_numbers(), draw_kinds();
+    void draw_breaking(), draw_landscape(), draw_place(), draw_plan(), draw_behaviour(), draw_scale(), draw_replace(), draw_rename(), draw_recipes(), draw_numbers(), draw_kinds();
     bool slider(const char* name, double& value, double low, double high, const char* help, const char* format = "%.0f", bool curved = false);
     bool texture(const char* name, std::string& value);
     bool thing(const char* name, const char* help, std::string& value, ArgType type);
@@ -70,10 +72,12 @@ private:
     SDL_Window* window_;
     Page page_ = Page::none;
     bool changed_ = false, fresh_ = false, begun_ = false;
+    bool look_ = false;          // moves the camera to a new place
     std::vector<ObjectId> from_; // what was selected when it opened
     Aabb size_;
     double seconds_ = 0;         // that the last preview took
     std::optional<LandResult> made_land_;
+    std::optional<PlaceResult> made_place_;
     std::vector<ObjectId> made_;
     std::string note_;
     std::optional<std::array<Vec3, 2>> bases_; // of the last landscape

@@ -16,6 +16,7 @@ void ask_map_to_open(SDL_Window* window, JobSystem& jobs, const std::filesystem:
 void ask_map_to_save(SDL_Window* window, JobSystem& jobs, const std::filesystem::path& start, PathAnswer answer);
 void ask_program(SDL_Window* window, JobSystem& jobs, const std::filesystem::path& start, PathAnswer answer);
 void ask_picture_to_open(SDL_Window* window, JobSystem& jobs, const std::filesystem::path& start, PathAnswer answer);
+void ask_places_to_open(SDL_Window* window, JobSystem& jobs, const std::filesystem::path& start, std::function<void(std::vector<std::filesystem::path>)> answer); // several files
 void ask_picture_to_save(SDL_Window* window, JobSystem& jobs, const std::filesystem::path& start, PathAnswer answer);
 
 class GameSetup {

@@ -270,6 +270,12 @@
   "name": "Whole landscape..."
  },
  {
+  "help": "A town, a street or a valley from the real world, with its hills, houses and streets in their true size. Also from files of QGIS.",
+  "id": "build.place",
+  "keys": "",
+  "name": "Real place..."
+ },
+ {
   "help": "Makes the ground level below the selected building, with soft slopes around it.",
   "id": "build.fit_ground",
   "keys": "",

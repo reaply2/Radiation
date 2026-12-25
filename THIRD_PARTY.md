@@ -43,3 +43,12 @@ No code was copied. These sources were read to learn how the games and tools beh
 | id-Software/Enemy-Territory | GPL-3.0-or-later with additional terms | the same for the original game |
 | Garux/netradiant-custom | GPL and BSD parts | `.map` format, q3map2 tokenizer and limits, texture coordinates, light rules |
 | jswigart/omni-bot | no clear terms | waypoint file format only |
+
+## Data that users get while they work
+
+Nothing of it is in this repository. The window **Real place** gets it when the user asks for a place, from the addresses in `data/places.json`.
+
+| Data | Licence | What for |
+|---|---|---|
+| OpenStreetMap, through Nominatim and Overpass | ODbL 1.0. Maps made of it must name "OpenStreetMap contributors" | Buildings, streets, water, trees |
+| Terrain Tiles (Mapzen, Tilezen joerd) on Amazon | Several open licences, see `docs/attribution.md` of tilezen/joerd | Heights |

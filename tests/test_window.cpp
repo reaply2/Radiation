@@ -7,6 +7,8 @@
 #include "mcp/transport.h"
 #include "map/solid.h"
 #include "map/terrain.h"
+#include "core/file_io.h"
+#include "place_data.h"
 #include "temp_dir.h"
 #include "window.h"
 #include "ui/theme.h"
@@ -2768,6 +2770,176 @@ TEST_CASE("F1 opens the page of what is in hand, and the manual lists every comm
     }
 }
 
+TEST_CASE("The real game runs a real place", "[.][realplace]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Maker& maker = w.app->workbench().maker();
+    const std::filesystem::path home = path_from_utf8(folder) / "realplace";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    const auto keep = [&](const char* name) { w.app->settle(20); w.keep((std::string(folder) + "/" + name + ".png").c_str()); };
+    maker.open(Maker::Page::place);
+    const auto show = [&](PlaceData data, const char* name) {
+        maker.place.set(std::move(data));
+        w.app->draw_frame(1, 0.016f);
+        for (int look = 0; look < PlacePanel::looks; ++look) {
+            maker.place.use_look(look), maker.change();
+            const auto begin = std::chrono::steady_clock::now();
+            w.app->draw_frame(1, 0.016f);
+            std::printf("%s look %d: %.0f ms\n", name, look, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+            keep((std::string(name) + "_" + std::to_string(look)).c_str());
+        }
+        maker.place.use_look(0), maker.change();
+        w.app->draw_frame(1, 0.016f);
+        w.look(maker.place.spec.middle + Vec3{300, -500, 260}, 70, -4), keep((std::string(name) + "_street").c_str());
+        maker.keep();
+        const auto inside = [&] { // beside the lamp of a house to walk into
+            Vec3 at = maker.place.spec.middle + Vec3{900, 120, 170};
+            for (const auto& e : w.app->editor().document().content().entities) if (const std::string* c = e.find("classname"); c && *c == "light") if (const std::string* o = e.find("origin")) { std::sscanf(o->c_str(), "%lf %lf %lf", &at.x, &at.y, &at.z); break; }
+            return at;
+        };
+        w.look(maker.place.spec.middle + Vec3{0, -2600, 1500}, 90, -25), keep((std::string(name) + "_above").c_str());
+        w.look(inside(), 100, 0), keep((std::string(name) + "_house").c_str());
+        w.look(maker.place.spec.middle + Vec3{2800, -1500, 300}, 235, -8), keep((std::string(name) + "_river").c_str());
+    };
+    if (const char* answers = std::getenv("SPLINE_ANSWERS")) { // what the servers said once, so that they are not asked again
+        const std::filesystem::path from = path_from_utf8(answers);
+        maker.place.cache = home / "places";
+        const auto wait = [&] { for (int i = 0; i < 4000 && maker.place.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5)), w.app->settle(1); };
+        if (const char* name = std::getenv("SPLINE_SEARCH")) { // this one really asks
+            maker.place.text = name, maker.place.search(), wait();
+            keep("search");
+        }
+        if (!std::getenv("SPLINE_REAL_WEB")) // otherwise the window gets the place itself
+        maker.place.web = [from](const std::vector<WebRequest>& requests, const std::string&, const std::function<bool()>&) -> Status {
+            for (const WebRequest& r : requests) {
+                const auto data = read_file(r.question.empty() ? from / r.file.filename() : from / "map.json", 64u << 20);
+                if (!data) return data.error();
+                if (auto s = save_file(r.file, *data); !s) return s.error();
+            }
+            return {};
+        };
+        maker.place.get({-1.2437, 49.3056}, "Carentan"), wait();
+        w.app->draw_frame(1, 0.016f);
+        REQUIRE(maker.place.ready());
+        PlaceData data = *maker.place.data;
+        std::printf("%zu things, heights %d x %d\n", data.things.size(), data.heights.width, data.heights.height);
+        show(std::move(data), "carentan");
+    } else if (const char* files = std::getenv("SPLINE_PLACE")) { // a folder with data of a place
+        std::vector<std::filesystem::path> list;
+        for (const auto& f : std::filesystem::directory_iterator(path_from_utf8(files))) list.push_back(f.path());
+        auto data = read_place_files(list);
+        INFO((data ? "" : data.error().message));
+        REQUIRE(data);
+        show(std::move(*data), "place");
+    } else if (std::getenv("SPLINE_CITY")) maker.place.spec.width = maker.place.spec.depth = 500, maker.place.spec.most = 1000, show(city(), "city");
+    else show(town(0.3), "town");
+    std::vector<ObjectId> none;
+    editor.select(none);
+    // Somebody has to be able to spawn.
+    maker.open(Maker::Page::plan);
+    w.app->draw_frame(1, 0.016f);
+    keep("plan");
+    REQUIRE(maker.keep());
+    w.app->settle(20);
+    editor.fix_all();
+    for (const Problem& p : editor.problems()) std::printf("MAP %s %s\n", p.text.c_str(), p.hint.c_str());
+    editor.save(path_from_utf8(folder) / "realplace.map", true);
+    w.app->settle(20);
+    Play& play = w.app->workbench().play();
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+    for (const std::string& line : play.log()) std::printf("%s\n", line.c_str());
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    if (!server) return;
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "realplace", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_scriptDebug", "1", "+set", "developer", "1"});
+    std::string output;
+    const auto lived = [&] { return output.find("Received signal 11") == std::string::npos && output.find("Game Initialization completed") != std::string::npos; };
+    for (int run = 0; run < 25 && !lived(); ++run) {
+        output.clear();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+    }
+    std::printf("---- the game\n%s\n", output.c_str());
+    CHECK(lived());
+}
+
+TEST_CASE("A real place comes from the search or from files, is shown, and one undo takes it back", "[window][place]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    Maker& maker = w.app->workbench().maker();
+    const std::string before = write_map(editor.document().content());
+    std::vector<WebRequest> asked;
+    const TempDir kept;
+    maker.place.cache = kept.path();
+    const GeoPoint middle{5.5, 47.25};
+    const auto arrived = [&] {
+        for (int i = 0; i < 2000 && maker.place.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5)), w.app->settle(1);
+        return !maker.place.busy();
+    };
+    // In place of the internet.
+    maker.place.web = [&](const std::vector<WebRequest>& requests, const std::string& client, const std::function<bool()>&) -> Status {
+        CHECK(client.find("spline") == std::string::npos);
+        for (const WebRequest& r : requests) {
+            asked.push_back(r);
+            const std::string answer = !r.question.empty() ? town_json(middle) : r.url.find("search") != std::string::npos ? R"([{"display_name":"Little town, Nowhere","lat":"47.25","lon":"5.5"}])" : std::string();
+            if (!answer.empty()) if (auto s = save_file(r.file, answer); !s) return s.error();
+        }
+        return {};
+    };
+    maker.open(Maker::Page::place);
+    w.app->draw_frame(1, 0.016f);
+    CHECK_FALSE(editor.live_active()); // nothing before a place is chosen
+    maker.place.text = "Little t\xc3\xb6wn & co";
+    maker.place.search();
+    REQUIRE(arrived());
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0].url.ends_with("q=Little%20t%C3%B6wn%20%26%20co"));
+    maker.place.get(middle, "Little town");
+    REQUIRE(arrived());
+    for (int i = 0; i < 4; ++i) w.app->draw_frame(1, 0.016f);
+    REQUIRE(maker.place.ready());
+    CHECK(asked.size() > 4);
+    CHECK(editor.live_active());
+    CHECK(maker.place.data->heights.values.empty()); // they did not arrive, and it works all the same
+    const auto at = editor.document().history().position();
+    REQUIRE(maker.keep());
+    CHECK(editor.document().history().position() == at + 1);
+    CHECK(editor.document().content().entities.size() > 10);
+    editor.undo();
+    w.app->settle(2);
+    CHECK(write_map(editor.document().content()) == before);
+
+    // Files, and then Cancel.
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / ("spline-place-" + std::to_string(process_id()) + ".geojson");
+    REQUIRE(save_file(file, R"({"features":[{"properties":{"building":"yes"},"geometry":{"type":"Polygon","coordinates":[[[5.5,47.25],[5.5003,47.25],[5.5003,47.2502],[5.5,47.2502],[5.5,47.25]]]}}]})"));
+    maker.open(Maker::Page::place);
+    maker.place.open_files({file});
+    REQUIRE(arrived());
+    w.app->draw_frame(1, 0.016f);
+    CHECK(maker.place.data->things.size() == 1);
+    CHECK(editor.live_active());
+    maker.close();
+    CHECK(write_map(editor.document().content()) == before);
+    std::error_code e;
+    std::filesystem::remove(file, e);
+    // Half a web page instead of an answer: a message, and the old place stays.
+    maker.place.web = [](const std::vector<WebRequest>& requests, const std::string&, const std::function<bool()>&) -> Status { return save_file(requests[0].file, "<html>"); };
+    maker.open(Maker::Page::place);
+    maker.place.get({6, 48}, "Elsewhere");
+    REQUIRE(arrived());
+    w.app->draw_frame(1, 0.016f);
+    CHECK(maker.place.data->things.size() == 1);
+}
 TEST_CASE("The windows that do a lot in one step show it, keep it, and one undo takes it back", "[window][maker]") {
     Window w;
     Editor& editor = w.app->editor();

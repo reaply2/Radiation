@@ -35,3 +35,7 @@ The file and all other copies in this map become like it. Each keeps its own pla
 - Give your friends a prefab by sending them the file.
 - A thing with a script can be a prefab, but the script stays in the map where you wrote it.
 
+
+## Join two maps
+
+**File > Add a map to this one...** puts everything of another map file into the open one, in one step for undo. The other file does not change. So several people can build parts of a map and join them at the end.

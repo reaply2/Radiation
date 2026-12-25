@@ -2,6 +2,7 @@
 // simple textures and models of our own, never those of the game. Run it after
 // the look of the editor has changed:
 //   SPLINE_MANUAL=docs/manual spline_window_tests "[manual-pictures]"
+#include "place_data.h"
 #include "map/solid.h"
 #include "map/terrain.h"
 #include "map/links.h"
@@ -1324,6 +1325,17 @@ TEST_CASE("Pictures of the windows that do a lot in one step, for the manual", "
     }
     w.look({-120, -260, 210}, 55, -18);
     show("balls");
+
+    // A real place, which is made up here
+    fresh();
+    maker.open(Page::place);
+    maker.place.set(town(0.3));
+    w.app->settle(10);
+    w.look({-1500, -4300, 2300}, 62, -24);
+    show("real-place");
+    REQUIRE(maker.keep());
+    w.look({500, -900, 420}, 75, -8);
+    show("real-place-street");
 
     // Landscapes
     for (const auto& [name, theme, kind, wet] : {std::tuple{"land-hills", 0, LandKind::hills, false}, std::tuple{"land-coast", 0, LandKind::coast, true}}) {

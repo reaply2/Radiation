@@ -164,6 +164,7 @@ void Workbench::add_actions() {
     change("build.break", "Make it break...", "A window, a crate or a wall that explodes, also with a ragged hole while the rest of the wall stays.", ImGuiMod_Ctrl | ImGuiKey_B, [this] { maker_.open(Maker::Page::breaking); }, some);
     change("build.behaviour", "Give it a behaviour...", "Lift, door, fan, flickering light, teleporter, or an area that hurts or heals. Works without a script.", 0, [this] { maker_.open(Maker::Page::behaviour); }, some);
     change("build.landscape", "Whole landscape...", "Hills, a path, water, plants and mountains around it in one step.", 0, [this] { maker_.open(Maker::Page::landscape); }, {});
+    change("build.place", "Real place...", "A town, a street or a valley from the real world, with its hills, houses and streets in their true size. Also from files of QGIS.", 0, [this] { maker_.open(Maker::Page::place); }, {});
     change("build.fit_ground", "Fit the ground to it", "Makes the ground level below the selected building, with soft slopes around it.", 0, [this] { maker_.fit_ground_to_selection(); }, some);
     change("build.height_picture", "Save heights as a picture...", "The heights of the ground in grey, to change them in a paint program and use them again.", 0, [this] { maker_.save_height_picture(); }, {});
     change("edit.group", "Group", "Ties everything that is selected together. One click then selects all of it, and a second click one part.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
@@ -292,7 +293,7 @@ std::string Workbench::manual_page_in_hand() const {
         return node ? manual_page(manual_key(*node, *editor_.script.catalogue)) : "script-window";
     }
     if (bots_.focused()) return "bots";
-    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "rename"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Show and hide", "kinds"}};
+    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Show and hide", "kinds"}};
     if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
         const std::string name = window->RootWindow->Name;
         for (const auto& [begin, page] : windows) if (name.starts_with(begin)) return page;
@@ -377,7 +378,7 @@ void Workbench::draw_menus() {
             if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
             actions_.menu_item(t.id);
         }
-        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.landscape", "build.fit_ground", "build.height_picture", "", "script.objective", "script.plan", "script.recipes", "bots.generate"});
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.landscape", "build.place", "build.fit_ground", "build.height_picture", "", "script.objective", "script.plan", "script.recipes", "bots.generate"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
@@ -559,6 +560,8 @@ void Workbench::draw_tools() {
     tooltip("Several objectives in an order, with spawn points that move along and the whole script.");
     if (ImGui::Button("Landscape...", {room, 0})) actions_.run("build.landscape");
     tooltip("Hills, a path, water, plants and mountains around it in one step.");
+    if (ImGui::Button("Real place...", {room, 0})) actions_.run("build.place");
+    tooltip("A town, a street or a valley from the real world, with its houses and streets.");
     if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
     tooltip("All entities of the game.");
     if (ImGui::BeginPopup("##more")) {

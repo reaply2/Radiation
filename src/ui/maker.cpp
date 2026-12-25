@@ -41,18 +41,24 @@ const char* usual_name(std::string_view id) { return id == "bridge" ? "Old Bridg
 
 } // namespace
 
-Maker::Maker(Editor& editor, Viewports& views, SDL_Window* window) : editor_(editor), views_(views), window_(window) {
+Maker::Maker(Editor& editor, Viewports& views, SDL_Window* window) : place(editor, window), editor_(editor), views_(views), window_(window) {
+    place.sky = [this] { return views_.tools().terrain.sky_texture(); };
+    place.on_data = [this] {
+        if (page_ != Page::place) return;
+        if (place.spec.look.ground.empty()) place.use_look(place.look);
+        change(), look_ = true;
+    };
     plan.stages = {{"dynamite", "Main Wall", {}, {}, true}, {"documents", "Secret Documents", {}, {}, false}};
 }
 
 const char* Maker::title(Page page) {
-    constexpr const char* names[] = {"", "Make it break", "Landscape", "Plan the match", "Behaviour", "Scale", "Find and replace", "Rename everywhere", "Ready-made scripts", "What the map holds", "Show and hide"};
+    constexpr const char* names[] = {"", "Make it break", "Landscape", "Real place", "Plan the match", "Behaviour", "Scale", "Find and replace", "Rename everywhere", "Ready-made scripts", "What the map holds", "Show and hide"};
     return names[static_cast<std::size_t>(page)];
 }
 
 void Maker::open(Page page) {
     close();
-    page_ = page, fresh_ = true, changed_ = begun_ = false, note_.clear(), made_.clear(), made_land_.reset();
+    page_ = page, fresh_ = true, changed_ = begun_ = false, note_.clear(), made_.clear(), made_land_.reset(), made_place_.reset();
     from_ = editor_.selection();
     size_ = editor_.selection_bounds();
     switch (page) {
@@ -81,6 +87,10 @@ void Maker::open(Page page) {
     }
     case Page::landscape:
         if (land.ground.empty()) use_theme();
+        break;
+    case Page::place:
+        place.use_look(place.look);
+        if (place.ready()) change(); // the place of the last time
         break;
     case Page::plan: begin_plan(); break;
     case Page::rename:
@@ -113,6 +123,7 @@ void Maker::open(Page page) {
 void Maker::close() {
     if (page_ != Page::none && page_ <= Page::scale) editor_.cancel_live();
     if (page_ == Page::breaking) editor_.select(from_);
+    if (page_ == Page::place) place.cancel();
     page_ = Page::none;
 }
 
@@ -140,6 +151,21 @@ bool Maker::show() {
             made_land_ = *made, made_ = {made->objects.front()};
             return {};
         });
+        break;
+    case Page::place:
+        if (!place.ready()) return false;
+        fine = editor_.live("Real place", [&](MapEdit& e) -> Status {
+            auto made = make_place(map, e, *place.data, place.spec);
+            if (!made) return made.error();
+            made_place_ = *made, made_ = {made->objects.front()};
+            return {};
+        });
+        if (fine && std::exchange(look_, false)) {
+            const double wide = made_place_->size_x;
+            views_.look_at(place.spec.middle);
+            Camera& c = views_.camera();
+            c.yaw = 90, c.pitch = -35, c.position = place.spec.middle + Vec3{0, -wide * 0.42, wide * 0.32};
+        }
         break;
     case Page::plan: {
         editor_.cancel_live(); // the floor must be seen without the last plan
@@ -229,6 +255,11 @@ bool Maker::keep() {
         return end(made_);
     }
     if (!editor_.finish_live()) return false;
+    if (page_ == Page::place && made_place_) {
+        bases_ = made_place_->bases;
+        editor_.report(Severity::info, "The place is ready: " + place.note(*made_place_, 0) + " Plan the match on it next, or shape the ground further.");
+        return end({});
+    }
     if (page_ == Page::landscape && made_land_) {
         bases_ = made_land_->bases;
         editor_.report(Severity::info, "The landscape is ready" + std::string(made_land_->plants ? " with " + std::to_string(made_land_->plants) + " plants" : "") + ". Shape it further with the tool Ground, or plan the match on it.");
@@ -247,9 +278,9 @@ Vec3 Maker::looked_at() const {
     const Vec3 forward = camera.forward();
     const std::vector<Hit> hits = editor_.scene().pick({camera.position, forward});
     const double away = hits.empty() ? 512 : std::clamp(hits[0].distance, 64.0, 16384.0);
-    Vec3 place = camera.position + forward * away;
-    place.z = floor()(place.x, place.y, place.z);
-    return place;
+    Vec3 spot = camera.position + forward * away;
+    spot.z = floor()(spot.x, spot.y, spot.z);
+    return spot;
 }
 
 std::function<double(double, double, double)> Maker::floor() const {
@@ -313,8 +344,8 @@ void Maker::use_theme() {
             const std::string file = std::string(plant_folder) + p.file + ".md3";
             if (std::find(t.plants.begin(), t.plants.end(), p.group) == t.plants.end() || !editor_.assets->vfs->contains(file)) continue;
             using Place = LandPlant::Place;
-            const Place place = p.group == Plant::Group::rocks ? Place::rocky : p.group == Plant::Group::grass || p.group == Plant::Group::bushes ? Place::meadow : Place::forest;
-            land.plants.push_back({file, p.space, place});
+            const Place where = p.group == Plant::Group::rocks ? Place::rocky : p.group == Plant::Group::grass || p.group == Plant::Group::bushes ? Place::meadow : Place::forest;
+            land.plants.push_back({file, p.space, where});
         }
     }
 }
@@ -425,6 +456,7 @@ void Maker::draw() {
         switch (now) {
         case Page::breaking: draw_breaking(); break;
         case Page::landscape: draw_landscape(); break;
+        case Page::place: draw_place(); break;
         case Page::plan: draw_plan(); break;
         case Page::behaviour: draw_behaviour(); break;
         case Page::scale: draw_scale(); break;
@@ -516,6 +548,12 @@ void Maker::draw_breaking() {
             if (ImGui::RadioButton("Axis attack", !allies_attack)) allies_attack = false;
         }
     } else objective = false;
+}
+
+void Maker::draw_place() {
+    changed_ |= place.draw([this](const char* name, double& v, double low, double high, const char* help, const char* format, bool curved) { return slider(name, v, low, high, help, format, curved); });
+    if (!place.ready()) changed_ = false;
+    else if (made_place_ && note_.empty() && editor_.live_active()) ImGui::TextDisabled("%s", place.note(*made_place_, seconds_).c_str());
 }
 
 void Maker::draw_landscape() {
