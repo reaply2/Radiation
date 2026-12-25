@@ -65,6 +65,7 @@ struct Advice {
 };
 constexpr Advice advice[] = {
     {"Couldn't find image for shader", "Choose another texture, or put the missing picture in the game folder."},
+    {"upright side has a texture for ground", "It gets no light and looks smeared. Paint walls and cliffs with a usual texture, or build the ground with the Ground tool."},
     {"Mixed detail and structural", "Use Structural or Detail on the whole block."},
     {"duplicate plane", "Two sides of this block lie on each other. Delete it and build it again."},
     {"mirrored plane", "Two sides of this block lie on each other. Delete it and build it again."},
@@ -153,6 +154,9 @@ void CompileLog::line(std::string_view raw) {
         leaked_ = true;
     } else if (text.starts_with("WARNING: Unknown q3map_* directive")) {
         // A slip in the shader files of the game itself. A mapper can do nothing about it.
+    } else if (text.ends_with("WARNING: plane[lm->axisNum] == 0")) {
+        // Shaders with "q3map_lightmapAxis z" light everything from above (MapTriangle in light_ydnar.cpp).
+        item(Severity::warning, "An upright side has a texture for ground, such as textures/battery/terrain_1to3.");
     } else if (text.starts_with("WARNING: ")) {
         item(Severity::warning, std::string(text.substr(9)));
     } else if (text.starts_with("Entity ") && text.find(", Brush ") != std::string_view::npos) {

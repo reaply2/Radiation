@@ -122,6 +122,11 @@ TEST_CASE("The compiler's messages lead to the objects", "[build]") {
     REQUIRE(items[3].point);
     CHECK(items[3].point->y == -2.5);
 
+    CompileLog light; // thousands of these are one message
+    light.add("0WARNING: plane[lm->axisNum] == 0\n.WARNING: plane[lm->axisNum] == 0\nWARNING: plane[lm->axisNum] == 0\n");
+    REQUIRE(light.items().size() == 1);
+    CHECK_FALSE(light.items()[0].hint.empty());
+
     const MapContent map = parse(room(true));
     locate(items, map);
     CHECK(items[0].object == 0);
@@ -302,7 +307,12 @@ TEST_CASE("q3map2 compiles a room and finds a hole", "[build][q3map2]") {
     if (const char* chosen = std::getenv("SPLINE_Q3MAP2")) compiler = path_from_utf8(chosen);
     if (!fs::exists(compiler)) SKIP("There is no q3map2. tools/q3map2 builds one.");
     TempDir dir;
-    fs::create_directories(dir / "game/etmain");
+    // The picture has another name than the shader, so only the shader file leads to it.
+    fs::create_directories(dir / "game/etmain/scripts");
+    fs::create_directories(dir / "game/etmain/pictures");
+    REQUIRE(save_file(dir / "game/etmain/scripts/shaderlist.txt", "test\n", {.backups = 0}));
+    REQUIRE(save_file(dir / "game/etmain/scripts/test.shader", "textures/test/wall\n{\n\tqer_editorimage pictures/stone.tga\n\t{\n\t\tmap pictures/stone.tga\n\t}\n}\n", {.backups = 0}));
+    REQUIRE(save_file(dir / "game/etmain/pictures/stone.tga", std::string("\0\0\2\0\0\0\0\0\0\0\0\0\1\0\1\0\x18\0abc", 21), {.backups = 0}));
     CompileRequest request;
     request.name = "room";
     request.compiler = compiler;
@@ -325,6 +335,8 @@ TEST_CASE("q3map2 compiles a room and finds a hole", "[build][q3map2]") {
     CHECK(open_place(*bsp, {0, 0, 64}));
     CHECK_FALSE(open_place(*bsp, {0, 0, 1000}));
     CHECK_FALSE(open_place(*bsp, {0, 0, -8}));
+    const bool full_has_no_picture = printed.find("Couldn't find image for shader") != std::string::npos;
+    INFO(printed);
 
     result = run(request);
     REQUIRE(result);
@@ -332,11 +344,16 @@ TEST_CASE("q3map2 compiles a room and finds a hole", "[build][q3map2]") {
 
     // Only the place of the spawn point is new.
     request.map = parse(room(true, "", "64 32 40"));
-    result = run(request);
+    printed.clear();
+    result = run(request, &printed);
     REQUIRE(result);
     CHECK(result->plan.need == CompileNeed::entities);
     CHECK(result->commands.size() == 1);
     CHECK(read_file(result->bsp, 1 << 26)->find("64 32 40") != std::string::npos);
+    // It has to read the shader files before it looks for their pictures, see tools/q3map2/CMakeLists.txt.
+    CHECK_FALSE(full_has_no_picture);
+    CHECK(
+        printed.find("Couldn't find image for shader") == std::string::npos);
 
     request.map = parse(room(false));
     printed.clear();

@@ -86,12 +86,25 @@ target_compile_definitions(assimp PRIVATE ASSIMP_BUILD_NO_C4D_IMPORTER ASSIMP_BU
     RAPIDJSON_HAS_STDSTRING=1 WIN32_LEAN_AND_MEAN RAPIDJSON_NOMEMBERITERATORCLASS)
 target_link_libraries(assimp PRIVATE zlib)
 
+# One repair, in a copy: with -onlyents it looks at the shaders in the old .bsp
+# before it has read any shader file, so it finds no picture for all of them.
+file(READ ${NETRADIANT}/tools/quake3/q3map2/bsp.cpp source)
+set(loads "\tconst auto out = StringStream( source, \".bsp\" );\n\tLoadBSPFile( out );\n")
+string(FIND "${source}" "${loads}" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "OnlyEnts in bsp.cpp is not as expected. See if it still needs the repair here.")
+endif()
+string(REPLACE "${loads}" "\tLoadShaderInfo(); // moved up by SplineEditor\n${loads}" source "${source}")
+string(REPLACE "\tentities.clear();\n\n\tLoadShaderInfo();\n" "\tentities.clear();\n\n" source "${source}")
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/repaired/bsp.cpp CONTENT "${source}" @ONLY)
+list(FILTER q3map2_files EXCLUDE REGEX "q3map2/bsp\\.cpp$")
+
 string(REGEX MATCH "Q3MAP_VERSION = ([^\r\n]*)" _ "${makefile}")
-add_executable(q3map2 ${q3map2_files} shim/images.cpp shim/start.cpp)
+add_executable(q3map2 ${q3map2_files} ${CMAKE_BINARY_DIR}/repaired/bsp.cpp shim/images.cpp shim/start.cpp)
 if(WIN32)
     target_sources(q3map2 PRIVATE shim/utf8.rc) # file names with any letters
 endif()
-target_include_directories(q3map2 PRIVATE shim ${NETRADIANT}/tools/quake3/common ${NETRADIANT}/libs ${NETRADIANT}/include ${STB})
+target_include_directories(q3map2 PRIVATE shim ${NETRADIANT}/tools/quake3/q3map2 ${NETRADIANT}/tools/quake3/common ${NETRADIANT}/libs ${NETRADIANT}/include ${STB})
 target_compile_definitions(q3map2 PRIVATE "Q3MAP_VERSION=\"${CMAKE_MATCH_1}-spline\"" "RADIANT_VERSION=\"1.6.0\"" "RADIANT_MAJOR_VERSION=\"6\"" "RADIANT_MINOR_VERSION=\"0\"" "RADIANT_ABOUTMSG=\"\"" "RADIANT_EXECUTABLE=\"radiant\"")
 target_compile_options(q3map2 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
     -include ${CMAKE_CURRENT_SOURCE_DIR}/shim/first.h)
