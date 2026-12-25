@@ -20,7 +20,9 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <chrono>
 #include <numbers>
+#include <thread>
 
 namespace {
 
@@ -1422,4 +1424,20 @@ TEST_CASE("Pictures of the windows that do a lot in one step, for the manual", "
     w.panel().find("gate");
     w.rest();
     w.shot("script-find");
+}
+
+// Its map is painted by us, so nothing comes from a server.
+TEST_CASE("Pictures of the World tab for the manual", "[.][manual-pictures][world]") {
+    Book w(1500, 900);
+    WorldPanel& world = w.bench().world();
+    PlacePanel& place = w.bench().maker().place;
+    const TempDir kept;
+    place.cache = kept.path();
+    world.web = painted_web(city());
+    w.run("window.world");
+    place.spec.width = 220, place.spec.depth = 160, place.spec.turn = -11.5;
+    world.go({5.5, 47.25}, 17.2, "Little town, Nowhere");
+    w.editor().settings.world_saved = {{"The old mill", 5.5031, 47.2509, 17}};
+    for (int i = 0; i < 1000 && (i < 5 || world.loading()); ++i) w.app->settle(1), std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    w.window("world", "World");
 }

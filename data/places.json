@@ -1,7 +1,9 @@
 {
-  "about": "Where the window Real place gets its data from. {z}, {x} and {y} are the tile, {q} is what was typed.",
+  "about": "Where the World tab and the window Real place get their data from. {z}, {x} and {y} are the tile, {q} is what was typed.",
   "client": "game-map-editor/1.0",
   "search": "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q={q}",
   "map": "https://overpass-api.de/api/interpreter",
-  "heights": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+  "heights": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+  "streets": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  "satellite": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2017_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"
 }

@@ -100,11 +100,12 @@ void PlacePanel::cancel() {
     job_ = nullptr;
 }
 
-void PlacePanel::search() {
+void PlacePanel::search(bool only_find) {
     found_.clear();
     if (const auto p = read_coordinates(text)) {
-        has_place_ = true, chosen_ = *p, chosen_name_ = text;
-        get(*p, text);
+        problem_.clear(), hint_.clear();
+        if (only_find) found_ = {{text, *p}};
+        else get(*p, text);
         return;
     }
     // The server allows one question per second.
@@ -161,6 +162,17 @@ void PlacePanel::open_files(const std::vector<std::filesystem::path>& files) {
             set(std::move(*made));
         });
     });
+}
+
+double PlacePanel::most_metres() const { return std::min(std::floor(max_place_units / spec.scale), 2000.0); }
+std::string PlacePanel::problem() const {
+    if (problem_.empty()) return {};
+    std::string s = problem_ + " " + hint_;
+    s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+void PlacePanel::ask_files() {
+    ask_places_to_open(window_, editor_.jobs, editor_.path().parent_path(), [this, alive = std::weak_ptr<bool>(alive_)](std::vector<std::filesystem::path> files) { if (!alive.expired()) open_files(files); });
 }
 
 void PlacePanel::set(PlaceData d) {
@@ -246,11 +258,15 @@ bool PlacePanel::draw(const std::function<bool(const char*, double&, double, dou
         ImGui::PopID();
     }
     ImGui::BeginDisabled(busy());
-    if (ImGui::Button("Files from QGIS...", {unit * 10, 0})) ask_places_to_open(window_, editor_.jobs, editor_.path().parent_path(), [this, alive = std::weak_ptr<bool>(alive_)](std::vector<std::filesystem::path> files) { if (!alive.expired()) open_files(files); });
+    if (ImGui::Button("Files from QGIS...", {unit * 10, 0})) ask_files();
     ImGui::EndDisabled();
     tooltip("Layers that you saved in QGIS: .geojson for houses, roads and water, and .tif or .asc for heights. Choose several at once.");
-    if (has_place_ && data) {
+    if (on_world) {
         ImGui::SameLine();
+        if (ImGui::Button("World map...", {unit * 10, 0})) on_world(data ? LocalFrame(data->middle).to_degrees({spec.east, spec.north}) : GeoPoint{1000, 0});
+        tooltip("Opens the tab World, where you move freely over the Earth and choose the place on the map.");
+    }
+    if (has_place_ && data) {
         ImGui::BeginDisabled(busy());
         if (ImGui::Button("Get it again", {unit * 10, 0})) get(LocalFrame(data->middle).to_degrees({spec.east, spec.north}), chosen_name_);
         ImGui::EndDisabled();
@@ -265,15 +281,15 @@ bool PlacePanel::draw(const std::function<bool(const char*, double&, double, dou
     if (!problem_.empty()) ImGui::TextColored(colors::warning, "%c%s %s", static_cast<char>(std::toupper(static_cast<unsigned char>(problem_[0]))), problem_.c_str() + 1, hint_.c_str());
 
     ImGui::SeparatorText("Size");
-    const double most = std::floor(max_place_units / spec.scale);
-    changed |= slider("Metres", spec.width, 60, std::min(most, 2000.0), "From one side of the map to the other in the real world. 300 suits a normal match.", "%.0f m", true);
-    spec.width = std::min(spec.width, most), spec.depth = spec.width;
+    changed |= slider("Metres wide", spec.width, least_metres, most_metres(), "From one side of the map to the other in the real world. 300 suits a normal match.", "%.0f m", true);
+    changed |= slider("Metres long", spec.depth, least_metres, most_metres(), "The other side of the map, from north to south when it is not turned.", "%.0f m", true);
+    spec.width = std::min(spec.width, most_metres()), spec.depth = std::min(spec.depth, most_metres());
     double percent = spec.scale / 39.37 * 100;
     if (slider("Real size", percent, 25, 150, "100 is the true size, where a player is as large as a person. Less makes long streets shorter to walk.", "%.0f %%", false)) changed = true;
     spec.scale = percent / 100 * 39.37;
-    ImGui::TextDisabled("%.0f units from side to side", spec.width * spec.scale);
+    ImGui::TextDisabled("%.0f x %.0f units", spec.width * spec.scale, spec.depth * spec.scale);
     if (!data) return false;
-    if (has_place_ && std::hypot(spec.east, spec.north) + spec.width / 2 * 1.2 > data->radius && data->radius < max_place_radius) ImGui::TextColored(colors::warning, "The frame reaches beyond what is there. Click \"Get it again\".");
+    if (has_place_ && std::hypot(spec.east, spec.north) + std::max(spec.width, spec.depth) / 2 * 1.2 > data->radius && data->radius < max_place_radius) ImGui::TextColored(colors::warning, "The frame reaches beyond what is there. Click \"Get it again\".");
 
     changed |= draw_plan();
     if (ImGui::Checkbox("Houses along the grid", &straight)) {

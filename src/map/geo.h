@@ -23,6 +23,12 @@ bool knows_epsg(int epsg);
 GeoPoint to_degrees(GeoXY p, int epsg);
 GeoXY from_degrees(GeoPoint p, int epsg);
 
+// The square picture of the whole Earth that web maps show: 0,0 is its north-west corner, 1,1 the south-east one.
+constexpr double web_map_edge = 85.0511287798066; // degrees north and south, where it ends
+GeoXY to_world(GeoPoint p);
+GeoPoint from_world(GeoXY w);
+double metres_across(double lat); // around the Earth at this place
+
 // Metres to the east and north of a place. Right to about 10 cm within 2 km.
 class LocalFrame {
 public:
@@ -83,7 +89,7 @@ TileSpan tiles_around(GeoPoint middle, double radius, int most = 25, int finest 
 Result<Raster> heights_from_tiles(const TileSpan& span, const std::vector<std::optional<Image>>& tiles);
 
 // ---- Searching
-struct PlaceFound { std::string name; GeoPoint at; };
+struct PlaceFound { std::string name; GeoPoint at; double reach = 0; }; // metres from its middle to its edge, 0 when not known
 std::optional<GeoPoint> read_coordinates(std::string_view text); // "49.3, -1.24", or a link to a map on the web
 Result<std::vector<PlaceFound>> read_place_names(std::string_view json);
 std::string overpass_question(GeoPoint middle, double radius);

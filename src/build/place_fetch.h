@@ -17,7 +17,7 @@ struct WebRequest {
     std::string question;          // sent as the field "data" when it is not empty
     std::filesystem::path file;    // where the answer goes
 };
-struct PlaceServers { std::string client, search, map, heights; };
+struct PlaceServers { std::string client, search, map, heights, streets, satellite; }; // the last two may be empty
 Result<PlaceServers> read_place_servers(const std::filesystem::path& data_folder);
 
 // Gets all of them at once. A file that is missing afterwards did not arrive.
@@ -33,6 +33,19 @@ struct PlaceFetch {
 Result<std::vector<PlaceFound>> search_place(const PlaceFetch& fetch, const std::string& text, const std::function<bool()>& stop);
 // Heights that are not there are no error: the ground is level then, and `note` says so.
 Result<PlaceData> fetch_place(const PlaceFetch& fetch, GeoPoint middle, double radius, std::string name, const std::function<void(float, const char*)>& progress, const std::function<bool()>& stop, std::string* note = nullptr);
+
+// ---- The pictures of the World tab, 256 x 256 each
+enum class WorldLayer : std::uint8_t { streets, satellite, hills }; // hills is shade made of the heights, to lay over the others
+int finest_zoom(WorldLayer layer);
+struct WorldTile {
+    WorldLayer layer = WorldLayer::streets;
+    int zoom = 0, x = 0, y = 0;
+    bool operator==(const WorldTile&) const = default;
+};
+// Tells about each tile once, first those that are kept from before. Nothing for one that did not arrive.
+Status get_world_tiles(const PlaceFetch& fetch, const std::vector<WorldTile>& tiles, const std::function<void(const WorldTile&, std::optional<Image>)>& done, const std::function<bool()>& stop);
+Image shade_heights(const Image& heights, int zoom, int y);
+void forget_old_tiles(const std::filesystem::path& cache); // those from more than two months ago
 
 // Files that QGIS or another program for maps saved: GeoJSON, GeoTIFF and ASCII grids, all of one place.
 Result<PlaceData> read_place_files(const std::vector<std::filesystem::path>& files);

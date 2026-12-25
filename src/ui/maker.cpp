@@ -44,9 +44,10 @@ const char* usual_name(std::string_view id) { return id == "bridge" ? "Old Bridg
 Maker::Maker(Editor& editor, Viewports& views, SDL_Window* window) : place(editor, window), editor_(editor), views_(views), window_(window) {
     place.sky = [this] { return views_.tools().terrain.sky_texture(); };
     place.on_data = [this] {
-        if (page_ != Page::place) return;
+        if (page_ != Page::place) open(Page::place); // it was asked for in the World tab
         if (place.spec.look.ground.empty()) place.use_look(place.look);
         change(), look_ = true;
+        if (on_place) on_place();
     };
     plan.stages = {{"dynamite", "Main Wall", {}, {}, true}, {"documents", "Secret Documents", {}, {}, false}};
 }

@@ -1,7 +1,11 @@
 #pragma once
 // A little town that we made up, as OpenStreetMap would answer.
+#include "build/place_fetch.h"
+#include "core/file_io.h"
 #include "map/place.h"
+#include "map/polygon.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -91,6 +95,51 @@ inline PlaceData city() {
     for (int i = 0; i < 16; ++i) add(PlaceKind::road, {{-250, -244.0 + i * 32}, {250, -244.0 + i * 32}}, false, 0), add(PlaceKind::road, {{-243.0 + i * 32, -250}, {-243.0 + i * 32, 250}}, false, 0);
     d.heights = town_heights(d.middle);
     return d;
+}
+
+
+// A picture for the World tab, painted from what is above, so that nothing has to come from a server.
+inline Image painted_tile(const PlaceData& data, int zoom, int x, int y) {
+    Image out{256, 256, std::vector<std::uint8_t>(256 * 256 * 4, 255), false};
+    const auto dot = [&](int px, int py, int r, int g, int b) {
+        std::uint8_t* c = &out.rgba[static_cast<std::size_t>(py * 256 + px) * 4];
+        c[0] = static_cast<std::uint8_t>(r), c[1] = static_cast<std::uint8_t>(g), c[2] = static_cast<std::uint8_t>(b);
+    };
+    for (int py = 0; py < 256; ++py) for (int px = 0; px < 256; ++px) dot(px, py, 226, 236, 214);
+    const auto at = [&](GeoPoint p) { const GeoXY w = to_world(p); return Flat{(w.x * std::exp2(zoom) - x) * 256, (w.y * std::exp2(zoom) - y) * 256}; };
+    const double metre = 256 * std::exp2(zoom) / metres_across(data.middle.lat);
+    for (int pass = 0; pass < 3; ++pass) for (const PlaceThing& t : data.things) {
+        const bool house = t.kind == PlaceKind::building, water = t.kind == PlaceKind::water || t.kind == PlaceKind::stream, road = t.kind == PlaceKind::road;
+        if (t.lines.empty() || pass != (house ? 2 : road ? 1 : 0)) continue;
+        Ring r;
+        for (const GeoPoint p : t.lines[0]) r.push_back(at(p));
+        const double wide = std::max(t.width, 3.0) * metre / 2;
+        double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const Flat p : r) x0 = std::min(x0, p.x - wide), y0 = std::min(y0, p.y - wide), x1 = std::max(x1, p.x + wide), y1 = std::max(y1, p.y + wide);
+        for (int py = std::max(0, static_cast<int>(y0)); py < std::min(256.0, y1); ++py) for (int px = std::max(0, static_cast<int>(x0)); px < std::min(256.0, x1); ++px) {
+            const Flat p{px + 0.5, py + 0.5};
+            bool in = t.area && contains(r, p);
+            if (!t.area) for (std::size_t i = 0; i + 1 < r.size() && !in; ++i) {
+                const Flat d{r[i + 1].x - r[i].x, r[i + 1].y - r[i].y};
+                const double k = std::clamp(((p.x - r[i].x) * d.x + (p.y - r[i].y) * d.y) / std::max(d.x * d.x + d.y * d.y, 1e-9), 0.0, 1.0);
+                in = std::hypot(p.x - r[i].x - d.x * k, p.y - r[i].y - d.y * k) < wide;
+            }
+            if (in) house ? dot(px, py, 205, 180, 160) : water ? dot(px, py, 150, 200, 225) : road ? dot(px, py, 255, 255, 255) : dot(px, py, 190, 220, 170);
+        }
+    }
+    return out;
+}
+// In place of the internet.
+inline WebGet painted_web(PlaceData data) {
+    return [data = std::move(data)](const std::vector<WebRequest>& requests, const std::string&, const std::function<bool()>&) -> Status {
+        for (const WebRequest& r : requests) {
+            int z = 0, x = 0, y = 0;
+            const auto tile = r.url.find("openstreetmap.org/");
+            if (tile == std::string::npos || r.url.find("search") != std::string::npos || std::sscanf(r.url.c_str() + tile + 18, "%d/%d/%d", &z, &x, &y) != 3) continue;
+            if (auto s = save_file(r.file, encode_png(painted_tile(data, z, x, y))); !s) return s.error();
+        }
+        return {};
+    };
 }
 
 } // namespace spline

@@ -44,6 +44,10 @@ struct Settings {
     std::string preset = "Quick look";   // for compiling
     std::vector<CompilePreset> presets;  // the user's own
     LaunchOptions play;
+    struct Spot { std::string name; double lon = 0, lat = 0, zoom = 15; };
+    std::vector<Spot> world_saved;       // places in the World tab
+    Spot world_last;                     // no name before the first time
+    bool world_random = true;            // it opens at another place each time
     bool allow_tools = false;  // AI assistants may connect over MCP
     bool tools_launch = false; // and may start the game
 

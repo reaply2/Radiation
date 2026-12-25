@@ -26,7 +26,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_), maker_(editor, views_, window) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_), maker_(editor, views_, window), world_(editor, maker_.place) {
     manual_ = program_folder / "manual";
     release_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.compile = [this] { start_play(Play::Mode::compile); };
@@ -64,6 +64,14 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
     };
     maker_.draw_texture = views_.tools().draw_texture;
     maker_.name_for = [this](const Entity& e, const char* key) { return script_.new_entity_name(e, key); };
+    maker_.on_place = [this] { focus_map_ = true; };
+    maker_.place.on_world = [this](GeoPoint at) {
+        const bool first = !show_world_;
+        show_world();
+        if (at.lon < 999) world_.go(at, 16, {});
+        else if (first) world_.random_place();
+    };
+    world_.show_settings = [this] { maker_.open(Maker::Page::place), focus_map_ = true; };
     maker_.on_node = [this](NodeId id) { show_script(), script_.show_node(id); };
     script_.on_rename = [this](const std::string& name) { maker_.rename(name); };
     script_.on_recipes = [this] { maker_.open(Maker::Page::recipes); };
@@ -164,7 +172,7 @@ void Workbench::add_actions() {
     change("build.break", "Make it break...", "A window, a crate or a wall that explodes, also with a ragged hole while the rest of the wall stays.", ImGuiMod_Ctrl | ImGuiKey_B, [this] { maker_.open(Maker::Page::breaking); }, some);
     change("build.behaviour", "Give it a behaviour...", "Lift, door, fan, flickering light, teleporter, or an area that hurts or heals. Works without a script.", 0, [this] { maker_.open(Maker::Page::behaviour); }, some);
     change("build.landscape", "Whole landscape...", "Hills, a path, water, plants and mountains around it in one step.", 0, [this] { maker_.open(Maker::Page::landscape); }, {});
-    change("build.place", "Real place...", "A town, a street or a valley from the real world, with its hills, houses and streets in their true size. Also from files of QGIS.", 0, [this] { maker_.open(Maker::Page::place); }, {});
+    change("build.place", "Real place...", "Opens the map of the Earth in the tab World. Go anywhere, put the frame there, and get its hills, houses and streets in their true size. Also from files of QGIS.", 0, [this] { show_world(); }, {});
     change("build.fit_ground", "Fit the ground to it", "Makes the ground level below the selected building, with soft slopes around it.", 0, [this] { maker_.fit_ground_to_selection(); }, some);
     change("build.height_picture", "Save heights as a picture...", "The heights of the ground in grey, to change them in a paint program and use them again.", 0, [this] { maker_.save_height_picture(); }, {});
     change("edit.group", "Group", "Ties everything that is selected together. One click then selects all of it, and a second click one part.", ImGuiMod_Ctrl | ImGuiKey_G, [this] { editor_.group(); }, some);
@@ -264,6 +272,7 @@ void Workbench::add_actions() {
     actions_.add({"help.pages", "All pages of the manual", "Its first page, with the list and the search.", 0, 0, [this] { open_manual("index"); }, {}, {}});
     actions_.add({"help.manual", "Manual", "Every node and every feature with pictures and examples. Opens the page about the node or the tool that is chosen.", ImGuiKey_F1, 0, [this] { open_manual(); }, {}, {}});
     actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
+    actions_.add({"window.world", "World", "The map of the whole Earth, to choose a real place for your map.", ImGuiMod_Ctrl | ImGuiKey_F4, 0, [this] { show_world(); }, {}, {}});
     actions_.add({"script.recipes", "Ready-made scripts...", "An alarm, a lift with two buttons, an ambush and more. You only say which things they are for.", ImGuiMod_Ctrl | ImGuiKey_F6, 0, [this] { maker_.open(Maker::Page::recipes); }, {}, {}});
     actions_.add({"edit.rename", "Rename everywhere...", "Gives something another name, in the map and in the script at once.", ImGuiMod_Shift | ImGuiKey_F2, 0, [this] { maker_.open(Maker::Page::rename); }, {}, {}});
     actions_.add({"script.plan", "Plan the match...", "Several objectives in an order, where each one opens the next, with spawn points that move along and the whole script.", ImGuiMod_Shift | ImGuiKey_F6, 0, [this] { maker_.open(Maker::Page::plan); }, {}, {}});
@@ -293,6 +302,7 @@ std::string Workbench::manual_page_in_hand() const {
         return node ? manual_page(manual_key(*node, *editor_.script.catalogue)) : "script-window";
     }
     if (bots_.focused()) return "bots";
+    if (show_world_ && world_.focused()) return "world";
     static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Show and hide", "kinds"}};
     if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
         const std::string name = window->RootWindow->Name;
@@ -396,7 +406,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window")) {
-        items({"window.script", "window.bots", "", "window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
+        items({"window.script", "window.world", "window.bots", "", "window.tools", "window.inspector", "window.outliner", "window.history", "window.assets", "window.problems", "window.compile", "window.messages", "", "window.reset"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -561,7 +571,7 @@ void Workbench::draw_tools() {
     if (ImGui::Button("Landscape...", {room, 0})) actions_.run("build.landscape");
     tooltip("Hills, a path, water, plants and mountains around it in one step.");
     if (ImGui::Button("Real place...", {room, 0})) actions_.run("build.place");
-    tooltip("A town, a street or a valley from the real world, with its houses and streets.");
+    tooltip("Opens the map of the Earth. Choose any place, and get its houses, streets and hills.");
     if (ImGui::Button("More things...", {room, 0})) ImGui::OpenPopup("##more");
     tooltip("All entities of the game.");
     if (ImGui::BeginPopup("##more")) {
@@ -1254,12 +1264,18 @@ void Workbench::default_layout(ImGuiID dock) {
     for (const char* name : {"Outliner", "History"}) ImGui::DockBuilderDockWindow(name, below);
     ImGui::DockBuilderDockWindow("Map", center);
     ImGui::DockBuilderDockWindow("Script###Script", center);
+    ImGui::DockBuilderDockWindow("World###World", center);
     ImGui::DockBuilderDockWindow("Bots###Bots", right);
     ImGui::DockBuilderDockWindow("Inspector", right);
     for (const char* name : {"Assets", "Problems###Problems", "Compile", "Messages"}) ImGui::DockBuilderDockWindow(name, bottom);
     ImGui::DockBuilderFinish(dock);
     show_inspector_ = show_assets_ = show_problems_ = show_messages_ = show_compile_ = show_tools_ = show_outliner_ = show_history_ = show_script_ = show_bots_ = true;
     focus_map_ = true;
+}
+
+void Workbench::show_world() {
+    if (!std::exchange(show_world_, true)) world_.opened();
+    focus_world_ = true;
 }
 
 void Workbench::draw(double seconds, float seconds_passed) {
@@ -1327,6 +1343,16 @@ void Workbench::draw(double seconds, float seconds_passed) {
         else script_.hidden();
         ImGui::End();
     } else script_.hidden();
+    if (show_world_) {
+        // Beside the map, like the Script window.
+        if (!ImGui::FindWindowSettingsByID(ImHashStr("###World"))) {
+            if (const ImGuiWindow* map = ImGui::FindWindowByName("Map"); map && map->DockId) ImGui::SetNextWindowDockID(map->DockId, ImGuiCond_FirstUseEver);
+        }
+        if (focus_world_) ImGui::SetNextWindowFocus();
+        focus_world_ = false;
+        if (ImGui::Begin("World###World", &show_world_, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) world_.draw();
+        ImGui::End();
+    }
     learn_.update();
     if (show_learn_) {
         // Beside the Script window, where both can be seen.

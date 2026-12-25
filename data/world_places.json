@@ -1,0 +1,23 @@
+{
+  "about": "Where the World tab may begin, and what its button Random place chooses from. Degrees north and east.",
+  "places": [
+    ["Carentan, France", 49.3056, -1.2437], ["Sainte-Mère-Église, France", 49.4086, -1.3172], ["Arromanches, France", 49.3397, -0.6222], ["Saint-Malo, France", 48.6493, -2.0257],
+    ["Mont-Saint-Michel, France", 48.6361, -1.5115], ["Carcassonne, France", 43.2065, 2.3639], ["Rocamadour, France", 44.7994, 1.6176], ["Colmar, France", 48.0742, 7.3585],
+    ["Riquewihr, France", 48.1667, 7.2975], ["Bastogne, Belgium", 50.0003, 5.7153], ["Dinant, Belgium", 50.2606, 4.9122], ["Bruges, Belgium", 51.2087, 3.2247],
+    ["Arnhem, Netherlands", 51.9747, 5.9119], ["Nijmegen, Netherlands", 51.8480, 5.8640], ["Luxembourg", 49.6106, 6.1358], ["Remagen, Germany", 50.5790, 7.2300],
+    ["Rothenburg ob der Tauber, Germany", 49.3777, 10.1789], ["Heidelberg, Germany", 49.4123, 8.7100], ["Bamberg, Germany", 49.8917, 10.8870], ["Wewelsburg, Germany", 51.6069, 8.6514],
+    ["Colditz, Germany", 51.1308, 12.8072], ["Görlitz, Germany", 51.1560, 14.9910], ["Monschau, Germany", 50.5547, 6.2400], ["Cochem, Germany", 50.1423, 7.1668],
+    ["Hallstatt, Austria", 47.5622, 13.6493], ["Salzburg, Austria", 47.7985, 13.0470], ["Bern, Switzerland", 46.9480, 7.4510], ["Lucerne, Switzerland", 47.0517, 8.3075],
+    ["Český Krumlov, Czechia", 48.8110, 14.3150], ["Prague, Czechia", 50.0865, 14.4114], ["Kutná Hora, Czechia", 49.9484, 15.2682], ["Kraków, Poland", 50.0617, 19.9373],
+    ["Malbork, Poland", 54.0397, 19.0280], ["Toruń, Poland", 53.0104, 18.6046], ["Gdańsk, Poland", 54.3487, 18.6532], ["Monte Cassino, Italy", 41.4900, 13.8139],
+    ["San Gimignano, Italy", 43.4677, 11.0434], ["Matera, Italy", 40.6664, 16.6110], ["Siena, Italy", 43.3183, 11.3314], ["Civita di Bagnoregio, Italy", 42.6279, 12.1138],
+    ["Venice, Italy", 45.4380, 12.3359], ["Valletta, Malta", 35.8989, 14.5146], ["Dubrovnik, Croatia", 42.6407, 18.1100], ["Mostar, Bosnia and Herzegovina", 43.3373, 17.8150],
+    ["Kotor, Montenegro", 42.4247, 18.7712], ["Sighișoara, Romania", 46.2197, 24.7923], ["Veliko Tarnovo, Bulgaria", 43.0827, 25.6320], ["Ronda, Spain", 36.7407, -5.1660],
+    ["Toledo, Spain", 39.8581, -4.0226], ["Óbidos, Portugal", 39.3620, -9.1570], ["Edinburgh, Scotland", 55.9500, -3.1900], ["York, England", 53.9590, -1.0815],
+    ["Rye, England", 50.9502, 0.7340], ["Conwy, Wales", 53.2801, -3.8290], ["Visby, Sweden", 57.6409, 18.2960], ["Bergen, Norway", 60.3975, 5.3245],
+    ["Narvik, Norway", 68.4385, 17.4273], ["Tallinn, Estonia", 59.4370, 24.7454], ["Riga, Latvia", 56.9489, 24.1064], ["Oia, Greece", 36.4618, 25.3753],
+    ["Rhodes, Greece", 36.4443, 28.2270], ["Tobruk, Libya", 32.0836, 23.9764], ["Siwa, Egypt", 29.2032, 25.5195], ["Aït Benhaddou, Morocco", 31.0470, -7.1319],
+    ["Marrakesh, Morocco", 31.6258, -7.9891], ["Jerusalem", 31.7767, 35.2340], ["Quebec, Canada", 46.8123, -71.2050], ["Guanajuato, Mexico", 21.0170, -101.2560],
+    ["Cusco, Peru", -13.5167, -71.9787], ["Cartagena, Colombia", 10.4236, -75.5503], ["Kyoto, Japan", 35.0037, 135.7751], ["Shirakawa, Japan", 36.2578, 136.9066], ["Hoi An, Vietnam", 15.8771, 108.3280]
+  ]
+}

@@ -51,4 +51,6 @@ Nothing of it is in this repository. The window **Real place** gets it when the 
 | Data | Licence | What for |
 |---|---|---|
 | OpenStreetMap, through Nominatim and Overpass | ODbL 1.0. Maps made of it must name "OpenStreetMap contributors" | Buildings, streets, water, trees |
+| Map pictures of OpenStreetMap, `tile.openstreetmap.org` | ODbL 1.0 for the data. The credit is on the map | World tab |
+| EOxCloudless 2017 (Sentinel-2) by EOX | CC BY 4.0. The credit is on the map | World tab, satellite |
 | Terrain Tiles (Mapzen, Tilezen joerd) on Amazon | Several open licences, see `docs/attribution.md` of tilezen/joerd | Heights |

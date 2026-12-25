@@ -30,11 +30,15 @@ SettingsFiles write_settings(const Settings& s) {
     for (const CompilePreset& p : s.presets) presets.push_back({{"name", p.name}, {"bsp", p.bsp}, {"vis", p.vis}, {"light", p.light}});
     const LaunchOptions& l = s.play;
     const json play{{"screen", static_cast<int>(l.screen)}, {"width", l.width}, {"height", l.height}, {"team", l.team}, {"class", l.player_class}, {"bots", l.bots}, {"watch_script", l.watch_script}, {"arguments", l.arguments}};
+    const auto spot = [](const Settings::Spot& p) { return json{{"name", p.name}, {"lon", p.lon}, {"lat", p.lat}, {"zoom", p.zoom}}; };
+    json spots = json::array();
+    for (const Settings::Spot& p : s.world_saved) spots.push_back(spot(p));
     const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
                    {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"texture", s.texture}, {"solid_texture", s.solid_texture}, {"floor_texture", s.floor_texture},
-                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}, {"allow_tools", s.allow_tools}, {"tools_launch", s.tools_launch}};
+                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}, {"allow_tools", s.allow_tools}, {"tools_launch", s.tools_launch},
+                   {"world_saved", spots}, {"world_last", spot(s.world_last)}, {"world_random", s.world_random}};
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
 }
 
@@ -100,6 +104,17 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("preset", s.preset);
     get("allow_tools", s.allow_tools);
     get("tools_launch", s.tools_launch);
+    get("world_random", s.world_random);
+    json spots = json::array(), last = json::object();
+    get("world_saved", spots), get("world_last", last);
+    const auto spot = [](const json& j, Settings::Spot& p) {
+        try {
+            p = {j.at("name"), j.at("lon"), j.at("lat"), j.value("zoom", 15.0)};
+            return !p.name.empty() && std::abs(p.lon) <= 180 && std::abs(p.lat) <= 85 && p.zoom >= 0 && p.zoom <= 24;
+        } catch (const json::exception&) { return false; }
+    };
+    for (const json& j : spots) if (Settings::Spot p; s.world_saved.size() < 200 && spot(j, p)) s.world_saved.push_back(std::move(p));
+    if (Settings::Spot p; spot(last, p)) s.world_last = std::move(p);
     json presets = json::array(), play = json::object();
     get("presets", presets);
     get("play", play);

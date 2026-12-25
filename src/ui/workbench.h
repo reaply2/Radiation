@@ -14,6 +14,7 @@
 #include "ui/sky_panel.h"
 #include "ui/script_panel.h"
 #include "ui/viewport.h"
+#include "ui/world_panel.h"
 
 namespace spline {
 
@@ -38,6 +39,8 @@ public:
     ReleasePanel& release() { return release_; }
     SkyPanel& sky() { return sky_; }
     Maker& maker() { return maker_; }
+    WorldPanel& world() { return world_; }
+    void show_world(); // the map of the Earth
     void show_bots() { show_bots_ = focus_bots_ = true; }
     void show_script() { show_script_ = focus_script_ = true; }
     void open_manual(std::string page = {}); // or the page about what is in hand
@@ -97,6 +100,7 @@ private:
     ReleasePanel release_;
     SkyPanel sky_;
     Maker maker_;
+    WorldPanel world_;
     int objective_shapes_ = 0;  // 1 to use what is selected
     TemplateOptions objective_; // what the window for a new one shows
     bool ask_objective_ = false, ask_prefab_ = false;
@@ -114,7 +118,7 @@ private:
 
     bool quit_ = false, reset_layout_ = false;
     bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
-    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false, show_bots_ = true, focus_bots_ = false, show_learn_ = false, focus_learn_ = false;
+    bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false, show_bots_ = true, focus_bots_ = false, show_learn_ = false, focus_learn_ = false, show_world_ = false, focus_world_ = false;
     bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog
     bool ask_unsaved_ = false, ask_conflict_ = false;

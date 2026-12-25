@@ -5,9 +5,9 @@ also: Real place..., QGIS, OpenStreetMap, GeoTIFF, GeoJSON, City, Town, Real wor
 
 ![A town with its streets, houses, a river and a bridge. The window shows the place from above.](real-place.png)
 
-1. Press **Real place...** in the tools on the left.
-2. Type the name of a town or a street and press **Search**. Click the right one in the list. Coordinates such as `49.305, -1.243` and links from OpenStreetMap or Google Maps work too.
-3. After some seconds the place stands in the map. Drag in the small picture to choose what comes into your map. The blue frame is the map, and the dot on it is its north side.
+1. Press **Real place...** in the tools on the left. [The World tab](world) opens, a map of the whole Earth.
+2. Go anywhere, or search for a town. Click to put the orange frame there, and press **Build this place**.
+3. After some seconds the place stands in the map, with the window **Real place**. Drag in its small picture to move the frame a little. **World map...** goes back to the whole Earth.
 4. Move the sliders until you like it.
 5. Press **Keep it**. Everything is one step for undo.
 
@@ -17,7 +17,7 @@ also: Real place..., QGIS, OpenStreetMap, GeoTIFF, GeoJSON, City, Town, Real wor
 
 | Setting | Meaning |
 |---|---|
-| Metres | How much of the real world comes into the map. 300 is good for a normal match, 150 for a small one |
+| Metres wide, Metres long | How much of the real world comes into the map. 300 is good for a normal match, 150 for a small one. The two sides can be different |
 | Real size | 100 % is the true size, where a player is as large as a person. With 70 % the walks are shorter, but doors and rooms get smaller too |
 | Houses along the grid | Turns the place so that most walls lie on the lines of the grid. That is easier to build on, and faster in the game |
 | Turn | Turns it by hand |
@@ -65,7 +65,7 @@ Layers from OpenStreetMap, for example by the plugin QuickOSM, are understood wi
 
 ## Good to know
 
-- **Search** asks OpenStreetMap, the houses and streets come from its Overpass server, and the heights from the free Terrain Tiles on Amazon. Only the place is sent. The answers are kept for a month, so the same place comes at once the next time.
+- The search asks OpenStreetMap, the houses and streets come from its Overpass server, and the heights from the free Terrain Tiles on Amazon. Only the place is sent. The answers are kept for a month, so the same place comes at once the next time.
 - The servers are free and sometimes busy. Then try again after a minute.
 - **When you give your map to others,** write "Map data (c) OpenStreetMap contributors" in its readme or on its loading screen. The licence of the data asks for that.
 - Next, press **Plan the match...**. It begins and ends on streets that are far from each other. See [Plan the match](plan).

@@ -1,13 +1,18 @@
 // Maps of real places. All data here is made up.
+#include "build/place_fetch.h"
+#include "core/file_io.h"
+#include "core/platform.h"
 #include "map/check.h"
 #include "map/io.h"
 #include "map/place.h"
 #include "vfs/raster.h"
 
 #include "place_data.h"
+#include "temp_dir.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <bit>
 #include <chrono>
@@ -405,4 +410,79 @@ TEST_CASE("A dense town stays inside of the limits of the game", "[place][make]"
     CHECK(made.result.buildings > 700);
     CHECK(made.result.brushes < max_place_brushes + 200);
     CHECK(made.result.buildings + made.result.left_out <= 900);
+}
+
+TEST_CASE("The square picture of the Earth, and back", "[place][world]") {
+    CHECK(to_world({-180, web_map_edge}).x == 0);
+    CHECK(std::abs(to_world({0, web_map_edge}).y) < 1e-9);
+    CHECK(std::abs(to_world({0, 0}).y - 0.5) < 1e-12);
+    for (const GeoPoint p : {GeoPoint{-1.2437, 49.3056}, GeoPoint{151.2, -33.86}, GeoPoint{-179.9, 70}}) {
+        const GeoPoint q = from_world(to_world(p));
+        CHECK(std::abs(p.lon - q.lon) < 1e-9);
+        CHECK(std::abs(p.lat - q.lat) < 1e-9);
+    }
+    // The tile that OpenStreetMap has for the center of Carentan, see tiles_around.
+    const GeoXY w = to_world({-1.2437, 49.3056});
+    const TileSpan t = tiles_around({-1.2437, 49.3056}, 1);
+    CHECK(static_cast<int>(w.x * std::exp2(t.zoom)) == t.x0);
+    CHECK(static_cast<int>(w.y * std::exp2(t.zoom)) == t.y0);
+}
+
+TEST_CASE("Pictures of the World tab: kept, damaged, missing and outside of the Earth", "[place][world]") {
+    const TempDir dir;
+    PlaceFetch f;
+    f.cache = dir.path();
+    f.servers = {"test", "", "", "https://h/{z}/{x}/{y}", "https://s/{z}/{x}/{y}", ""};
+    int asked = 0;
+    f.get = [&](const std::vector<WebRequest>& requests, const std::string&, const std::function<bool()>&) -> Status {
+        for (const WebRequest& r : requests) {
+            ++asked;
+            Image image{256, 256, std::vector<std::uint8_t>(256 * 256 * 4, 128), false};
+            if (r.url.ends_with("/1")) image.width = 128; // the wrong size
+            if (r.url.ends_with("/2")) static_cast<void>(save_file(r.file, "<html>"));
+            else if (!r.url.ends_with("/3")) static_cast<void>(save_file(r.file, encode_png(image)));
+        }
+        return Error{ErrorCode::io, "some are missing.", "", ""};
+    };
+    const auto get = [&](std::vector<WorldTile> tiles, Status* status = nullptr) {
+        std::vector<bool> there;
+        const Status s = get_world_tiles(f, tiles, [&](const WorldTile&, std::optional<Image> image) { there.push_back(image.has_value()); }, {});
+        if (status) *status = s;
+        return there;
+    };
+    using L = WorldLayer;
+    Status status;
+    CHECK(get({{L::streets, 3, 0, 0}, {L::streets, 3, 0, 1}, {L::streets, 3, 0, 2}, {L::streets, 3, 0, 3}, {L::hills, 3, 0, 4}}, &status) == std::vector{true, false, false, false, true});
+    CHECK(status);
+    CHECK(asked == 5);
+    CHECK(get({{L::streets, 3, 0, 0}, {L::hills, 3, 0, 4}}) == std::vector{true, true});
+    CHECK(asked == 5); // from the disk
+    CHECK(get({{L::streets, 3, 8, 0}, {L::streets, 3, -1, 0}, {L::streets, 25, 0, 0}, {L::satellite, 3, 0, 0}}) == std::vector(4, false));
+    CHECK(asked == 5); // nothing outside of the Earth, and no server for the satellite
+    CHECK(get({{L::streets, 3, 1, 3}}, &status) == std::vector{false});
+    CHECK_FALSE(status);
+    forget_old_tiles(f.cache);
+    CHECK(get({{L::streets, 3, 0, 0}}) == std::vector{true});
+    CHECK(asked == 6);
+    // Level ground has no shade, a slope has.
+    Image flat{256, 256, std::vector<std::uint8_t>(256 * 256 * 4, 128), false};
+    CHECK(shade_heights(flat, 12, 1400).rgba[4 * 1000 + 3] == 0);
+    for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) flat.rgba[static_cast<std::size_t>(y * 256 + x) * 4 + 1] = static_cast<std::uint8_t>(x);
+    CHECK(shade_heights(flat, 12, 1400).rgba[4 * 1000 + 3] > 0);
+}
+
+TEST_CASE("The places to begin at are on the Earth", "[place][world]") {
+    const auto servers = read_place_servers(path_from_utf8(SPLINE_DATA));
+    REQUIRE(servers);
+    CHECK_FALSE(servers->streets.empty());
+    const auto text = read_file(path_from_utf8(SPLINE_DATA) / "world_places.json", 1u << 20);
+    REQUIRE(text);
+    const auto root = nlohmann::json::parse(*text);
+    std::set<std::string> names;
+    for (const auto& p : root["places"]) {
+        CHECK(names.insert(p[0]).second);
+        CHECK(std::abs(p[1].get<double>()) < 70);
+        CHECK(std::abs(p[2].get<double>()) < 180);
+    }
+    CHECK(names.size() > 50);
 }

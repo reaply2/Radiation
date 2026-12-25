@@ -3230,3 +3230,144 @@ TEST_CASE("The real game runs a planned match on a whole landscape", "[.][realma
         CHECK(output.find(std::string("GScript Action: ") + text) != std::string::npos);
     }
 }
+
+TEST_CASE("The World tab goes anywhere, and what is in its frame becomes the map", "[window][place][world]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    Workbench& bench = w.app->workbench();
+    WorldPanel& world = bench.world();
+    PlacePanel& place = bench.maker().place;
+    const std::string before = write_map(editor.document().content());
+    CHECK_FALSE(world.web); // tests never ask the real servers
+    const TempDir kept;
+    place.cache = kept.path();
+    const PlaceData little = town();
+    const auto painted = painted_web(little);
+    int pictures = 0;
+    world.web = [&](const std::vector<WebRequest>& requests, const std::string& client, const std::function<bool()>& stop) { pictures += static_cast<int>(requests.size()); return painted(requests, client, stop); };
+    place.web = [&](const std::vector<WebRequest>& requests, const std::string&, const std::function<bool()>&) -> Status {
+        for (const WebRequest& r : requests) {
+            const std::string answer = !r.question.empty() ? town_json(little.middle) : r.url.find("search") != std::string::npos ? R"([{"display_name":"Nowhere","lat":"47.25","lon":"5.5","boundingbox":["47.245","47.255","5.49","5.51"]},{"display_name":"Nowhere, far away","lat":"-33.86","lon":"151.2"}])" : std::string();
+            if (!answer.empty()) if (auto s = save_file(r.file, answer); !s) return s.error();
+        }
+        return {};
+    };
+    const auto wait = [&] {
+        for (int i = 0; i < 2000 && (place.busy() || world.loading()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5)), w.app->settle(1);
+        for (int i = 0; i < 4; ++i) w.app->draw_frame(1, 0.016f);
+    };
+    w.run("window.world");
+    w.app->draw_frame(1, 0.016f), w.app->draw_frame(1, 0.016f);
+    CHECK_FALSE(world.name().empty()); // somewhere in the world
+    CHECK(editor.settings.world_last.name == world.name());
+    const std::string first = world.name();
+    world.random_place();
+    CHECK(world.name() != first);
+
+    // Search, choose one of two.
+    place.text = "Nowhere", place.search(true);
+    wait();
+    REQUIRE(place.found().size() == 2);
+    place.forget_found();
+    world.go(little.middle, 17, "Nowhere");
+    wait();
+    CHECK(pictures > 4);
+    const ImVec2 mid = world.screen(little.middle);
+    CHECK(world.frame().lon == 5.5);
+
+    // A click brings the frame, a drag beside it moves the map, both without any edge.
+    const ImVec2 aside{mid.x - 260, mid.y + 10};
+    place.spec.width = place.spec.depth = 100;
+    w.app->draw_frame(1, 0.016f);
+    const GeoPoint start = world.middle();
+    w.drag(aside, {aside.x + 100, aside.y});
+    CHECK(world.middle().lon < start.lon);
+    CHECK(world.frame().lon == 5.5);
+    CHECK(std::abs(world.screen(little.middle).x - mid.x - 100) < 1.5f);
+    w.click(aside);
+    CHECK(world.frame().lon < 5.5);
+    CHECK(std::abs(world.screen(world.frame()).x - aside.x) < 1);
+    CHECK(world.name().empty());
+    // The frame itself, and its corner.
+    w.drag(aside, {aside.x + 40, aside.y + 30});
+    CHECK(std::abs(world.screen(world.frame()).x - aside.x - 40) < 1.5f);
+    CHECK(std::abs(world.screen(world.frame()).y - aside.y - 30) < 1.5f);
+    const LocalFrame metres(world.frame());
+    w.drag(world.screen(metres.to_degrees({50, 50})), world.screen(metres.to_degrees({75, 60})));
+    CHECK(place.spec.width == Catch::Approx(150).margin(6));
+    CHECK(place.spec.depth == Catch::Approx(120).margin(6));
+
+    const double before_it = world.zoom();
+    world.go(little.middle, 17, "Nowhere");
+    w.app->draw_frame(1, 0.016f);
+    const float unit = ImGui::GetFontSize();
+    w.click({world.canvas_end().x - unit * 1.5f, world.canvas_start().y + unit * 1.5f}); // the button +
+    CHECK(world.zoom() == before_it + 1);
+    CHECK(world.frame().lon == 5.5);
+
+    // To the other side of the Earth and over the edge of the picture.
+    world.go({179.99, -20}, 14, "Edge");
+    w.app->draw_frame(1, 0.016f);
+    const ImVec2 edge = world.screen({179.99, -20});
+    CHECK(std::abs(world.screen({-179.99, -20}).x - edge.x) < 300);
+    w.click({edge.x + 250, edge.y});
+    CHECK(world.frame().lon < -179.9);
+    for (const double lat : {-84.0, 84.0}) world.go({0, lat}, 2, "Pole"), w.app->draw_frame(1, 0.016f);
+
+    // Build it.
+    world.go(little.middle, 17, "Nowhere");
+    place.spec.width = 200, place.spec.depth = 120;
+    world.build();
+    wait();
+    REQUIRE(place.ready());
+    CHECK(editor.live_active());
+    CHECK(place.data->middle.lon == 5.5);
+    CHECK(bench.maker().page() == Maker::Page::place);
+    REQUIRE(bench.maker().keep());
+    CHECK(editor.document().content().entities.size() > 5);
+    editor.undo();
+    w.app->settle(2);
+    CHECK(write_map(editor.document().content()) == before);
+
+    // Without a connection it says so, and stays usable.
+    world.web = [](const std::vector<WebRequest>&, const std::string&, const std::function<bool()>&) -> Status { return Error{ErrorCode::io, "the server cannot be reached.", "", ""}; };
+    w.run("window.world");
+    world.go({10, 10}, 9, "Elsewhere");
+    wait();
+    world.go({10, 10}, 9.2, "Elsewhere");
+    wait();
+    // The settings keep the places.
+    editor.settings.world_saved = {{"My town", 5.5, 47.25, 17}};
+    const TempDir folder;
+    REQUIRE(save_settings(folder.path(), write_settings(editor.settings)));
+    const auto again = load_settings(folder.path());
+    REQUIRE(again);
+    REQUIRE(again->world_saved.size() == 1);
+    CHECK(again->world_saved[0].name == "My town");
+    CHECK(again->world_last.name == "Elsewhere");
+}
+
+// Asks the real servers for what is on a few screens. Only by hand, and not often.
+TEST_CASE("The World tab with the real map", "[.][realworld]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    WorldPanel& world = w.app->workbench().world();
+    PlacePanel& place = w.app->workbench().maker().place;
+    place.cache = path_from_utf8(folder) / "places";
+    int asked = 0;
+    world.web = [&](const std::vector<WebRequest>& requests, const std::string& client, const std::function<bool()>& stop) { asked += static_cast<int>(requests.size()); return web_get(requests, client, stop); };
+    w.run("window.world");
+    const auto look = [&](const char* name, GeoPoint at, double zoom, WorldLayer layer, bool hills) {
+        world.layer = layer, world.hills = hills;
+        world.go(at, zoom, name);
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < 4000 && (i < 5 || world.loading()); ++i) w.app->settle(1), std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::printf("%s: %.1f s, %d pictures so far. %s\n", name, std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count(), asked, world.problem().c_str());
+        w.keep((std::string(folder) + "/" + name + ".png").c_str());
+    };
+    look("carentan", {-1.2437, 49.3056}, 16, WorldLayer::streets, false);
+    look("europe", {8, 48}, 5, WorldLayer::streets, false);
+    look("salzburg_hills", {13.0470, 47.7985}, 13, WorldLayer::streets, true);
+    look("salzburg_satellite", {13.0470, 47.7985}, 13, WorldLayer::satellite, true);
+}

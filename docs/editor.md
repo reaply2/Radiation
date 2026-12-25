@@ -159,7 +159,7 @@ To change it later, select any part of it. The **Inspector** then has **Build so
 
 The buttons **Break...** (Ctrl+B), **Behave...** and **Scale...** above the map work on the selection. A wall gets a ragged hole that explodes, a platform becomes a lift, and more. The map shows the result while you change the settings, and **Keep it** makes one undo step. **Landscape...** in the tools makes hills, a path, water and plants at once, and **Fit the ground to it** makes the ground level below a building. Details with pictures are in the manual (F1).
 
-**Real place...** builds a town or a valley from the real world: search for it, drag the frame, and press **Keep it**. Files from QGIS work too (GeoJSON, GeoTIFF).
+**Real place...** opens the tab **World** (Ctrl+F4), a map of the whole Earth. Move freely, put the orange frame anywhere, and press **Build this place** to get its houses, streets and hills. Files from QGIS work too (GeoJSON, GeoTIFF).
 
 ### Repeat and drop
 

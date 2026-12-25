@@ -21,7 +21,7 @@ public:
     static const char* look_name(int number);
     static constexpr int looks = 3;
 
-    void search();                                                  // for `text`, in a job
+    void search(bool only_find = false);                             // for `text`, in a job. Coordinates get the place at once unless only_find
     void get(GeoPoint middle, const std::string& name);             // in a job
     void open_files(const std::vector<std::filesystem::path>& files); // in a job
     void set(PlaceData data);                                       // and begins to show it
@@ -29,6 +29,15 @@ public:
     bool busy() const { return job_ != nullptr; }
     bool ready() const { return data != nullptr; }
     std::string note(const PlaceResult& made, double seconds) const;
+
+    const std::vector<PlaceFound>& found() const { return found_; }
+    void forget_found() { found_.clear(); }
+    std::string problem() const; // empty when all is well
+    const Job* job() const { return job_.get(); }
+    void ask_files();
+    double most_metres() const;  // for one side of the map
+    static constexpr double least_metres = 60;
+    std::function<void(GeoPoint)> on_world; // shows this place in the World tab
 
     std::string text;
     PlaceSpec spec;

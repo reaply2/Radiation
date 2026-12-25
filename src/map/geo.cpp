@@ -406,6 +406,13 @@ std::optional<double> HeightField::at(GeoPoint p) const {
     return std::isfinite(z) ? std::optional(z) : std::nullopt;
 }
 
+GeoXY to_world(GeoPoint p) {
+    const double lat = std::clamp(p.lat, -web_map_edge, web_map_edge) * std::numbers::pi / 180;
+    return {(p.lon + 180) / 360, (1 - std::asinh(std::tan(lat)) / std::numbers::pi) / 2};
+}
+GeoPoint from_world(GeoXY w) { return {w.x * 360 - 180, std::atan(std::sinh(std::numbers::pi * (1 - 2 * w.y))) * 180 / std::numbers::pi}; }
+double metres_across(double lat) { return 2 * web_edge * std::cos(lat * std::numbers::pi / 180); }
+
 TileSpan tiles_around(GeoPoint middle, double radius, int most, int finest) {
     const LocalFrame frame(middle);
     const GeoPoint a = frame.to_degrees({-radius, radius}), b = frame.to_degrees({radius, -radius});
@@ -496,7 +503,18 @@ Result<std::vector<PlaceFound>> read_place_names(std::string_view json) {
         const std::string a = text_of(*lat), b = text_of(*lon);
         GeoPoint p{1e9, 1e9};
         std::from_chars(a.data(), a.data() + a.size(), p.lat), std::from_chars(b.data(), b.data() + b.size(), p.lon);
-        if (good(p) && std::abs(p.lat) <= 85) out.push_back({name->get<std::string>().substr(0, 200), p});
+        if (!good(p) || std::abs(p.lat) > 85) continue;
+        PlaceFound found{name->get<std::string>().substr(0, 200), p};
+        if (const Json* box = member(e, "boundingbox"); box && box->is_array() && box->size() == 4) { // south, north, west, east
+            double side[4]{};
+            bool fine = true;
+            for (std::size_t i = 0; i < 4; ++i) {
+                const std::string s = text_of((*box)[i]);
+                fine &= std::from_chars(s.data(), s.data() + s.size(), side[i]).ec == std::errc{} && std::isfinite(side[i]);
+            }
+            if (fine) found.reach = std::clamp(std::max(side[1] - side[0], (side[3] - side[2]) * std::cos(p.lat * std::numbers::pi / 180)) * 111200 / 2, 0.0, 1e7);
+        }
+        out.push_back(std::move(found));
     }
     return out;
 }

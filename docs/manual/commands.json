@@ -270,7 +270,7 @@
   "name": "Whole landscape..."
  },
  {
-  "help": "A town, a street or a valley from the real world, with its hills, houses and streets in their true size. Also from files of QGIS.",
+  "help": "Opens the map of the Earth in the tab World. Go anywhere, put the frame there, and get its hills, houses and streets in their true size. Also from files of QGIS.",
   "id": "build.place",
   "keys": "",
   "name": "Real place..."
@@ -874,6 +874,12 @@
   "id": "window.script",
   "keys": "F4",
   "name": "Script"
+ },
+ {
+  "help": "The map of the whole Earth, to choose a real place for your map.",
+  "id": "window.world",
+  "keys": "Ctrl+F4",
+  "name": "World"
  },
  {
   "help": "An alarm, a lift with two buttons, an ambush and more. You only say which things they are for.",

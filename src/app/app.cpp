@@ -133,6 +133,8 @@ Status App::start(const AppOptions& options) {
         make_canvas(width_, height_);
     } else {
         workbench_->open_page = [](const fs::path& page) { SDL_OpenURL(url_of_file(page).c_str()); };
+        workbench_->world().web = web_get;
+        workbench_->world().open_link = [](const char* link) { SDL_OpenURL(link); };
         // Show the window only once it has something in it.
         draw_frame(0, 0.016f);
         SDL_ShowWindow(window_);

@@ -39,6 +39,7 @@ public:
     LandSpec land;
     int theme = 0;
     PlacePanel place;
+    std::function<void()> on_place; // a real place has arrived and is shown now
     MissionSpec plan;
     BehaviourSpec behaviour;
     ReplaceSpec replace;

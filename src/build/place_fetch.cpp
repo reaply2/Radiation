@@ -67,8 +67,9 @@ Result<PlaceServers> read_place_servers(const fs::path& data_folder) {
     if (!text) return text.error();
     const auto root = nlohmann::json::parse(*text, nullptr, false);
     const auto get = [&](const char* name) { return root.is_object() && root.contains(name) && root[name].is_string() ? root[name].get<std::string>() : std::string(); };
-    PlaceServers s{get("client"), get("search"), get("map"), get("heights")};
+    PlaceServers s{get("client"), get("search"), get("map"), get("heights"), get("streets"), get("satellite")};
     for (const std::string* url : {&s.search, &s.map, &s.heights}) if (!url->starts_with("https://")) return Error{ErrorCode::corrupt, "an address in it does not begin with https.", "data/places.json", "Install the editor again to get the usual addresses back."};
+    for (std::string* url : {&s.streets, &s.satellite}) if (!url->starts_with("https://")) url->clear();
     return s;
 }
 
@@ -99,6 +100,7 @@ Status web_get(const std::vector<WebRequest>& requests, const std::string& clien
     const auto has = [&](const char* text) { return said.find(text) != std::string::npos; };
     if (*code == 6 || *code == 7) return Error{ErrorCode::io, "the server cannot be reached.", "", "Look whether the computer is connected to the internet."};
     if (*code == 28 || has("504") || has("429") || has("503")) return Error{ErrorCode::io, "the free map server is busy.", "", "Try again in a minute, or choose a smaller area."};
+    if (has("404")) return Error{ErrorCode::not_found, "the server has nothing for this part.", "", ""};
     if (has("403") || has("406")) return Error{ErrorCode::access_denied, "the server refuses this program.", "", "Its address is in data/places.json, and can be changed there. Files from QGIS always work."};
     return Error{ErrorCode::io, "the server did not send the data: " + said.substr(0, 200), "", "Try again in a minute."};
 }
@@ -162,6 +164,76 @@ Result<PlaceData> fetch_place(const PlaceFetch& fetch, GeoPoint middle, double r
     if (auto heights = heights_from_tiles(span, images)) out.heights = std::move(*heights), fill_unknown(out.heights);
     if (note) *note = out.heights.values.empty() ? "The heights did not arrive, so the ground is level. Get the place again to try once more." : missing ? "A part of the heights did not arrive. Get the place again to try once more." : "";
     return out;
+}
+
+int finest_zoom(WorldLayer layer) { return layer == WorldLayer::streets ? 19 : layer == WorldLayer::satellite ? 14 : 15; }
+
+Image shade_heights(const Image& heights, int zoom, int y) {
+    const auto at = [&](int px, int py) {
+        const std::uint8_t* c = &heights.rgba[static_cast<std::size_t>(std::clamp(py, 0, 255) * 256 + std::clamp(px, 0, 255)) * 4];
+        return c[0] * 256.0 + c[1] + c[2] / 256.0 - 32768;
+    };
+    const double metres = metres_across(from_world({0, (y + 0.5) / std::exp2(zoom)}).lat) / (256 * std::exp2(zoom)); // of one pixel
+    const double strong = 1.5 + 0.7 * std::max(0, 14 - zoom); // from far away, real slopes are too gentle to see
+    Image out{256, 256, std::vector<std::uint8_t>(256 * 256 * 4), true};
+    for (int py = 0; py < 256; ++py) for (int px = 0; px < 256; ++px) {
+        const double dx = (at(px + 1, py) - at(px - 1, py)) / (2 * metres) * strong, dy = (at(px, py + 1) - at(px, py - 1)) / (2 * metres) * strong;
+        const double light = (dx + dy + 1.2) / (std::sqrt(dx * dx + dy * dy + 1) * 1.7) - 1.2 / 1.7; // from the north-west, 0 on level ground
+        std::uint8_t* c = &out.rgba[static_cast<std::size_t>(py * 256 + px) * 4];
+        c[0] = c[1] = c[2] = light > 0 ? 255 : 0;
+        c[3] = static_cast<std::uint8_t>(std::clamp(std::abs(light) * (light > 0 ? 260 : 330), 0.0, 170.0));
+    }
+    return out;
+}
+
+Status get_world_tiles(const PlaceFetch& fetch, const std::vector<WorldTile>& tiles, const std::function<void(const WorldTile&, std::optional<Image>)>& done, const std::function<bool()>& stop) {
+    std::error_code e;
+    fs::create_directories(fetch.cache / "world", e);
+    const auto picture = [](const WorldTile& t, const fs::path& file) -> std::optional<Image> {
+        const auto data = read_file(file, 1u << 22);
+        if (!data) return {};
+        auto image = decode_image(*data);
+        if (!image || image->width != 256 || image->height != 256) return {};
+        return t.layer == WorldLayer::hills ? shade_heights(*image, t.zoom, t.y) : std::move(*image);
+    };
+    struct Wanted { WorldTile tile; fs::path file, part; };
+    std::vector<Wanted> wanted;
+    std::vector<WebRequest> requests;
+    for (const WorldTile& t : tiles) {
+        const int across = t.zoom >= 0 && t.zoom <= finest_zoom(t.layer) ? 1 << t.zoom : 0;
+        const std::string& address = t.layer == WorldLayer::streets ? fetch.servers.streets : t.layer == WorldLayer::satellite ? fetch.servers.satellite : fetch.servers.heights;
+        if (t.x < 0 || t.y < 0 || t.x >= across || t.y >= across || address.empty()) { done(t, {}); continue; }
+        const std::string z = std::to_string(t.zoom), x = std::to_string(t.x), y = std::to_string(t.y), end = z + "_" + x + "_" + y;
+        // The heights are the same files that a real place is made of.
+        const fs::path file = t.layer == WorldLayer::hills ? fetch.cache / ("heights_" + end + ".png") : fetch.cache / "world" / ((t.layer == WorldLayer::streets ? "streets_" : "satellite_") + end + ".tile");
+        if (fresh(file)) if (auto image = picture(t, file)) { done(t, std::move(image)); continue; }
+        fs::path part = file;
+        part += ".part";
+        fs::remove(part, e);
+        requests.push_back({replaced(replaced(replaced(address, "{z}", z), "{x}", x), "{y}", y), "", part});
+        wanted.push_back({t, file, part});
+    }
+    if (wanted.empty()) return {};
+    const Status got = fetch.get ? fetch.get(requests, fetch.servers.client, stop) : Status(Error{ErrorCode::io, "there is no connection to the internet.", "", ""});
+    bool any = false;
+    for (const Wanted& w : wanted) {
+        auto image = picture(w.tile, w.part);
+        if (image) any = true, fs::rename(w.part, w.file, e);
+        else fs::remove(w.part, e), image = picture(w.tile, w.file); // an old one is better than none
+        done(w.tile, std::move(image));
+    }
+    return any ? Status{} : got; // a few that are missing are normal, such as those of the sea
+}
+
+void forget_old_tiles(const fs::path& cache) {
+    std::error_code e;
+    for (fs::directory_iterator it(cache / "world", e), end; !e && it != end; it.increment(e)) {
+        const std::string name = path_to_utf8(it->path().filename());
+        if (!(name.starts_with("streets_") || name.starts_with("satellite_")) || !(name.ends_with(".tile") || name.ends_with(".tile.part"))) continue;
+        std::error_code one;
+        const auto time = fs::last_write_time(it->path(), one);
+        if (!one && fs::file_time_type::clock::now() - time > std::chrono::hours(24 * 60)) fs::remove(it->path(), one);
+    }
 }
 
 Result<PlaceData> read_place_files(const std::vector<fs::path>& files) {
