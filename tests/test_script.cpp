@@ -7,6 +7,7 @@
 #include "script/node_list.h"
 #include "script/simulate.h"
 #include "map/site.h"
+#include "script/mission.h"
 #include "script/templates.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1070,6 +1071,51 @@ bool has_step(const SimResult& r, std::string_view text) {
     return std::any_of(r.steps.begin(), r.steps.end(), [&](const SimStep& s) { return s.text.find(text) != std::string::npos; });
 }
 } // namespace
+
+TEST_CASE("A plan opens one stage after the other and ends the match", "[script][templates][mission]") {
+    const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+    for (const bool allies : {true, false}) {
+        Built b;
+        MissionSpec s;
+        s.allies_attack = allies, s.from = {0, 0, 0}, s.to = {6000, 200, 0};
+        s.stages = {{"bridge", "River Bridge", {}, {}, true}, {"dynamite", "Main Gate", {}, {}, true}, {"flag", "Old City", {}, {}, false}, {"vehicle", "Truck", {}, {}, false}, {"documents", "Secret Plans", {}, {}, false}};
+        MapEdit edit(b.map, "Plan");
+        const auto made = add_mission(s, b.map, edit, entities, b.graph);
+        REQUIRE((made || (UNSCOPED_INFO(made.error().text()), false)));
+        edit.commit();
+        for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+            const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
+            const MapNames names = MapNames::from(b.map.content());
+            for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), game, &names, {}, {}, {}})) {
+                INFO(p.message);
+                CHECK(p.severity != Severity::error);
+            }
+        }
+        const char* capture = allies ? "allied_capture" : "axis_capture";
+        const std::vector<SimEvent> all{{2000, "river_bridge_1", "built", "final"}, {4000, "river_bridge_1", "destroyed", "final"}, {5000, "river_bridge_1", "built", "final"}, {6000, "main_gate_1", "death", ""}, {7000, "old_city_1", "trigger", capture},
+                                        {8000, "truck_1_stop1", "activate", ""}, {9000, "truck_1_stop2", "activate", ""}, {60000, "truck_1_stop2", "activate", ""}, {100000, "secret_plans_1_goal", "death", ""}};
+        SimResult r = b.run(all);
+        const auto count = [&](std::string_view text) { return std::count_if(r.steps.begin(), r.steps.end(), [&](const SimStep& x) { return x.kind == SimStep::Kind::action && x.text.find(text) != std::string::npos; }); };
+        const auto when = [&](std::string_view text) { for (const SimStep& x : r.steps) if (x.kind == SimStep::Kind::action && x.text.find(text) != std::string::npos) return x.time; return -1; };
+        for (const SimStep& x : r.steps) UNSCOPED_INFO(x.time << " " << to_string(x.kind) << " " << x.text);
+        CHECK(when("setstate main_gate_1_area invisible") >= 500);
+        CHECK(when("setstate main_gate_1_area invisible") < 2000);
+        CHECK(when("setstate main_gate_1_area default") >= 2000);
+        CHECK(when("setstate main_gate_1_area default") < 4000);
+        CHECK(count("setstate main_gate_1_area default") == 1); // the second bridge opens nothing again
+        CHECK(count("alertentity river_bridge_1_forward") == 1);
+        CHECK(when("setstate old_city_1 default") >= 6000);
+        CHECK(when("setstate truck_1_stop1 default") >= 7000);
+        CHECK(when("setstate secret_plans_1_goal default") >= 9000);
+        CHECK(count("wm_endround") == 1);
+        CHECK(when("wm_endround") >= 100000);
+        CHECK_FALSE(r.stopped);
+        // Every stage is a part of the list, and only three count for winning.
+        CHECK(made->bases.size() == 5);
+        s.stages.pop_back(), s.stages.pop_back();
+        CHECK_FALSE(mission_problem(s).empty()); // a flag cannot end it
+    }
+}
 
 TEST_CASE("Ready-made objectives fit both games", "[script][templates]") {
     for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {

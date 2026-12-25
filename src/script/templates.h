@@ -37,6 +37,7 @@ struct TemplateOptions {
 struct TemplateResult {
     std::vector<ObjectId> objects;  // new things in the map, to select
     std::vector<NodeId> events;     // new events in the script
+    std::string base;               // the targetname that everything of it begins with
     std::string next;               // what is left to do for the user
 };
 // Changes the map and the graph. Both stay as they were when it fails, if the

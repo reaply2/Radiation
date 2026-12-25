@@ -12,10 +12,10 @@ target_link_libraries(spline_vfs PUBLIC spline_core
 
 add_library(spline_map STATIC
     map/asset_check.cpp map/brush_geometry.cpp map/bsp.cpp map/building.cpp map/bvh.cpp map/catalogue.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/group.cpp map/io.cpp map/links.cpp
-    map/landscape.cpp map/mesh.cpp map/parser.cpp map/prefab.cpp map/scene.cpp map/shapes.cpp map/site.cpp map/sky.cpp map/solid.cpp map/terrain.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
+    map/breakable.cpp map/landform.cpp map/landscape.cpp map/mesh.cpp map/parser.cpp map/prefab.cpp map/scene.cpp map/shapes.cpp map/site.cpp map/sky.cpp map/solid.cpp map/terrain.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(spline_script STATIC script/assist.cpp script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/ideas.cpp script/lesson.cpp script/manual.cpp script/map_helpers.cpp script/node_list.cpp script/practice.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
+add_library(spline_script STATIC script/assist.cpp script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/ideas.cpp script/lesson.cpp script/manual.cpp script/map_helpers.cpp script/mission.cpp script/node_list.cpp script/practice.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
 target_link_libraries(spline_script PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_bots STATIC bots/bot_files.cpp bots/bot_script.cpp bots/goals.cpp bots/nav_generate.cpp bots/nav_world.cpp bots/routes.cpp bots/suggest.cpp bots/way.cpp)

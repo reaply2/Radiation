@@ -154,6 +154,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
     if (base.empty()) base = "objective";
     base = unused_name(document.content(), base);
     while (std::any_of(graph.nodes.begin(), graph.nodes.end(), [&](const auto& n) { return n->kind == NodeKind::event && iequals(n->block, base); })) base += "b";
+    out.base = base;
     const int attackers = options.allies_attack ? 1 : 0, defenders = 1 - attackers; // 0 is Axis, 1 is Allies
     const char* teams[] = {"Axis", "Allies"};
     std::map<std::string, std::string> words{{"x", base}, {"name", name}, {"attack", std::to_string(attackers)}, {"defend", std::to_string(defenders)}, {"Attackers", teams[attackers]}, {"Defenders", teams[defenders]},
