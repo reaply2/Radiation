@@ -115,6 +115,8 @@ bool read_stage(Words& words, ShaderStage& stage) {
             }
         } else if (iequals(word, "rgbgen")) {
             if (argument(value)) stage.vertex_light = iequals(value, "vertex") || iequals(value, "exactvertex") || iequals(value, "lightingdiffuse") || iequals(value, "oneminusvertex");
+            std::string_view c[4];
+            if (iequals(value, "const") && argument(c[0]) && c[0] == "(" && argument(c[1]) && argument(c[2]) && argument(c[3])) for (std::size_t i = 0; i < 3; ++i) stage.color[i] = std::clamp(to_number(c[i + 1]), 0.0, 1.0);
         } else if (iequals(word, "tcgen")) {
             if (argument(value)) stage.environment = iequals(value, "environment");
         } else if (iequals(word, "tcmod")) {
@@ -142,6 +144,16 @@ const ShaderStage* ShaderDef::main_stage() const {
     const auto usable = [](const ShaderStage& s) { return !s.map.empty() && (s.map == "-" || (s.map[0] != '$' && s.map[0] != '*')) && !s.environment; };
     const auto it = std::find_if(stages.begin(), stages.end(), usable);
     return it == stages.end() ? nullptr : &*it;
+}
+
+std::array<double, 3> ShaderDef::tint() const {
+    std::array<double, 3> out{1, 1, 1};
+    for (const ShaderStage& s : stages) {
+        if (s.blend != BlendMode::filter || !iequals(s.map, "$whiteimage")) continue;
+        // Both sides of the thing are drawn over each other when neither is left out.
+        for (std::size_t i = 0; i < 3; ++i) out[i] *= two_sided ? s.color[i] * s.color[i] : s.color[i];
+    }
+    return out;
 }
 
 bool ShaderDef::self_lit() const {

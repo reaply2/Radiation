@@ -8,13 +8,14 @@
 #include "ui/bot_tools.h"
 #include "ui/editor.h"
 #include "ui/terrain_tool.h"
+#include "ui/vehicle_extra.h"
 #include "ui/vehicle_tool.h"
 
 #include <array>
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, vehicle };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, vehicle, roadblock, cargo };
 
 struct ToolInfo {
     Tool tool;
@@ -44,13 +45,14 @@ void draw_map_line(const PaneInput& pane, ImDrawList* list, Vec3 a, Vec3 b, ImU3
 
 class Tools {
 public:
-    explicit Tools(Editor& editor) : bots(editor), terrain(editor), vehicle(editor), editor_(editor) {}
+    explicit Tools(Editor& editor) : bots(editor), terrain(editor), vehicle(editor), vehicle_extra(editor), editor_(editor) {}
 
     Tool tool() const { return tool_; }
     void choose(Tool tool);
     BotTools bots;
     TerrainTool terrain;
     VehicleTool vehicle;
+    VehicleExtra vehicle_extra; // roadblocks, and gold to steal
     void change_vehicle(const Vehicle& changed); // the tool with the way of this one
     void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
     // Escape: first the running drag, then the tool, then the selection.

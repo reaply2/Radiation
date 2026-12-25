@@ -108,6 +108,37 @@ std::optional<BuildingSite> building_site(const MapDocument& document, ObjectId 
     return out;
 }
 
+// Without it nobody sees that there is something to build. As in the maps of
+// the game: crates to see, and a marker around them that stops players and
+// that bots look for (SP_misc_constructiblemarker in g_misc.c). The model of
+// the marker itself would be drawn without its skin, see CG_Mover in cg_ents.c.
+// Both have one name, and setstate changes everything with that name.
+Result<std::vector<ObjectId>> add_crates(MapDocument& document, MapEdit& edit, const Catalogue& catalogue, const std::string& base, const std::string& name, Vec3 place, const std::string& whose) {
+    const std::string id = base + "_materials";
+    if (!catalogue.find("misc_constructiblemarker") || !catalogue.find("misc_gamemodel")) return std::vector<ObjectId>{};
+    const auto put = [&](ObjectId object, std::initializer_list<std::pair<const char*, std::string>> keys) -> Status {
+        for (const auto& [key, value] : keys) if (auto s = edit.set_key(object, key, value); !s) return s;
+        return {};
+    };
+    const auto box = [&](const Aabb& b, const char* texture) {
+        ShapeSpec spec;
+        spec.box = b;
+        return add_shape(document, edit, spec, {texture, texture, texture});
+    };
+    const auto shape = box({{place.x - 32, place.y - 32, place.z}, {place.x + 32, place.y + 32, place.z + 48}}, "common/clip");
+    if (!shape) return shape.error();
+    const auto marker = make_entity(document, edit, *shape, "misc_constructiblemarker");
+    if (!marker) return marker.error();
+    if (auto s = put(*marker, {{"_group", id}, {"targetname", id}, {"scriptname", id}, {"target", base + "_area"}, {"description", name}}); !s) return s.error();
+    const auto origin = box({{place.x - 4, place.y - 4, place.z}, {place.x + 4, place.y + 4, place.z + 8}}, "common/origin");
+    if (!origin) return origin.error();
+    if (auto s = edit.move_to_entity(*origin, *marker); !s) return s.error();
+    const auto model = add_point_entity(edit, catalogue, "misc_gamemodel", place + Vec3{0, 0, 4});
+    if (!model) return model.error();
+    if (auto s = put(*model, {{"_group", id}, {"targetname", id}, {"model", "models/mapobjects/cmarker/cmarker_crates.md3"}, {"skin", "models/mapobjects/cmarker/" + whose + "_crates.skin"}}); !s) return s.error();
+    return std::vector<ObjectId>{*marker, *model};
+}
+
 Status fit_area(MapEdit& edit, const BuildingSite& site, const Extent& extent) {
     const MapDocument& document = edit.document();
     if (!site.area) return {};

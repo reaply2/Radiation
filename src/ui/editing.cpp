@@ -488,11 +488,16 @@ bool Editor::edit_both(const std::string& what, const std::function<Status(MapEd
     return script.edit(label.c_str(), [&](Graph& g) { g = std::move(graph); return Status{}; });
 }
 
+bool Editor::edit_vehicle(const std::string& what, const std::function<Status(const VehicleWork&)>& change) {
+    return edit_both(what, [&](MapEdit& e, Graph& g) { return change({*document_, e, g, *catalogue, road_floor()}); });
+}
+
 bool Editor::can_drive_on(const SceneObject& object) const {
     if (!object.primitive) return false;
     const auto at = document_->locate(object.id);
     if (!at.found()) return false;
     const std::string name = ascii_lower(document_->content().entities[at.entity].classname());
+    if (document_->content().entities[at.entity].find("_vehicle_of")) return false; // a roadblock on the way
     if (at.entity != 0 && name != "func_group" && !name.starts_with("func_")) return false; // triggers, and other vehicles
     const Brush* brush = object.primitive->brush();
     if (!brush) return true;

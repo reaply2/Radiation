@@ -17,6 +17,7 @@ public:
 
     TemplateOptions options; // of the next one
     void change(const Vehicle& vehicle); // its way is what the mouse changes now
+    bool damage = true; // of the next one, or of the one that is changed
     bool changing() const { return changing_.has_value(); }
     void leave();       // when another tool is chosen. A new way stays for the next time
 
@@ -48,12 +49,13 @@ private:
     int drag_ = -1, pane_ = -1;
     double level_ = 0;
     std::string last_name_;
+    std::pair<TemplateOptions, bool> before_change_;
 
     mutable std::optional<Route> route_;
     mutable std::string problem_;
     mutable std::vector<Vec3> planned_;
     mutable const VehicleKind* planned_for_ = nullptr;
-    mutable std::uint64_t planned_map_ = UINT64_MAX;
+    mutable std::pair<std::uint64_t, std::uint64_t> planned_map_{UINT64_MAX, UINT64_MAX};
 };
 
 } // namespace spline

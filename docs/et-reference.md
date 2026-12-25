@@ -27,6 +27,7 @@ From `gScriptEvents[]` in `src/game/g_script.c`. All 18 exist in ET: Legacy. The
 | `stopcam` | none | **no code in either source tree fires this** |
 | `message` | name | **no code in either source tree fires this** |
 
+- `destroyed` is sent to a `func_constructible` only when it has the key `desstages`. Without it, the thing gets `death` when a weapon destroys it (`G_Damage` in `g_combat.c`), and nothing at all when the action `kill` does (`func_constructible_explode` in `g_mover.c`).
 - `destroyed` is sent with `stage2`, `stage3`, `final` or an empty parameter. The `stage1` call is commented out in ET: Legacy.
 - `pain N` matches when `N` is greater than the new health and no greater than the old health.
 - The two events that never fire should still import and export, with a warning.

@@ -276,6 +276,7 @@ void own_game(const TempDir& dir) {
     dir.write(etmain + trees + "trunk_temperate.tga", planks({116, 92, 68}, 131));
     dir.write(etmain + desert + "palm_trunk.tga", stones({150, 122, 86}, {96, 78, 56}, 256, 32, 133));
     dir.write(etmain + "models/mapobjects/logs_sd/trunk_snow.tga", planks({128, 116, 104}, 135));
+    dir.write(etmain + "textures/own/red_glow.tga", planks({235, 40, 30}, 137));
     // Models: boxes in the shape of what they stand for.
     const std::string wood = "textures/wood_sd/planks_01", dark = "textures/wood_sd/planks_dark", metal = "textures/metal_sd/plate_01", rust = "textures/metal_sd/rust_01";
     const auto model = [&](const std::string& name, const std::function<void(Model&)>& build) {
@@ -315,6 +316,12 @@ void own_game(const TempDir& dir) {
     model("models/mapobjects/tanks_sd/churchhill_broken.md3", tank(true));
     model("models/mapobjects/tank_sm/churchhill_broken.md3", tank(true));
     model("models/mapobjects/cmarker/cmarker_crates.md3", [&](Model& m) { add_box(m, wood, {-24, -16, 0}, {8, 16, 24}), add_box(m, dark, {10, -12, 0}, {30, 10, 18}), add_box(m, wood, {-14, -10, 24}, {6, 10, 40}); });
+    model("models/mapobjects/blitz_sd/blitzbody_damaged.MD3", [&](Model& m) { add_box(m, rust, {0, -54, 38}, {276, 54, 74}); });
+    model("models/mapobjects/miltary_trim/dragon_teeth_wils.md3", [&](Model& m) {
+        for (int i = 0; i < 4; ++i) add_box(m, "textures/metal_sd/plate_01", {-30.0 + i * 5, -34.0 + i * 5, -10.0 + i * 14}, {30.0 - i * 5, 34.0 - i * 5, 4.0 + i * 14});
+    });
+    model("models/mapobjects/goldbox_sd/goldbox.md3", [&](Model& m) { add_box(m, "textures/lights_sd/lamp_warm", {-11, -28, 0}, {11, 29, 14}), add_box(m, dark, {-12, -29, 0}, {12, -24, 16}), add_box(m, dark, {-12, 25, 0}, {12, 30, 16}); });
+    model("models/mapobjects/goldbox_sd/goldbox_trans_red.md3", [&](Model& m) { add_box(m, "textures/own/red_glow", {-11, -28, 0}, {11, 29, 21}); });
     model("models/multiplayer/secretdocs/secretdocs.md3", [&](Model& m) { add_box(m, dark, {-10, -7, 0}, {10, 7, 4}); });
     model("models/multiplayer/flagpole/flag_waypoint.md3", [&](Model& m) { add_box(m, metal, {-2, -2, 0}, {2, 2, 128}), add_box(m, "textures/lights_sd/lamp_warm", {2, -1, 88}, {50, 1, 122}); });
     model("models/multiplayer/mg42/mg42base.md3", [&](Model& m) { add_box(m, metal, {-16, -2, 0}, {20, 2, 6}); });
@@ -950,8 +957,35 @@ TEST_CASE("Pictures of things in the map for the manual", "[.][manual-pictures][
     w.drag(w.at({360, -240, 0}), w.at({560, -400, 0}));
     w.map("vehicle-change");
     w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    // A roadblock and gold for it
+    editor.select({});
+    w.run("tool.roadblock");
+    w.mouse(w.at({140, -200, 0}));
+    w.shot("roadblock-draw");
+    w.click(w.at({140, -200, 0}));
+    w.rest();
+    w.run("tool.cargo");
+    w.mouse(w.at({-300, 500, 0}));
+    w.shot("gold-draw");
+    w.click(w.at({-300, 500, 0}));
+    w.rest();
+    editor.select({});
+    w.look({-250, -620, 260}, 50, -24);
+    w.rest();
+    w.map("roadblock");
+    w.look({-790, -330, 230}, 25, -33);
+    w.rest();
+    w.map("gold-truck");
+    editor.select({truck});
+    w.rest();
+    w.window("vehicle-settings", "Inspector");
+    editor.select({});
+    w.look({-700, -900, 900}, 52, -38);
     w.bench().show_script();
     w.rest();
+    for (const auto& n : editor.script.graph().nodes) if (n->kind == NodeKind::event && n->block == "roadblock_1" && n->name == "built") w.panel().show_node(n->id);
+    w.rest();
+    w.window("roadblock-script", "Script");
     for (const auto& n : editor.script.graph().nodes) if (n->kind == NodeKind::event && n->block == "truck_1" && !n->args.empty() && n->args[0] == "drive") w.panel().show_node(n->id);
     w.rest();
     w.window("objective-vehicle-script", "Script");

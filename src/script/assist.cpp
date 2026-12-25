@@ -527,7 +527,7 @@ Words events_for(std::string_view classname, std::string_view block) {
     const auto is = [&](const char* name) { return iequals(classname, name); };
     if (iequals(block, "game_manager")) return {"spawn", "player_spawned", "every", "after", "number_becomes", "trigger"};
     if (iequals(block, "player") || iequals(block, map_event_block)) return {"player_spawned", "player_near", "thing_used", "every", "after", "number_becomes"};
-    if (is("func_constructible")) return {"spawn", "built", "destroyed", "buildstart", "decayed", "trigger"};
+    if (is("func_constructible")) return {"spawn", "built", "death", "buildstart", "decayed", "trigger"};
     if (is("func_explosive")) return {"spawn", "death", "defused", "trigger"};
     if (is("trigger_objective_info")) return {"spawn", "dynamited", "destroyed", "death", "trigger"};
     if (is("script_mover")) return {"spawn", "trigger", "death", "pain", "rebirth", "mg42"};

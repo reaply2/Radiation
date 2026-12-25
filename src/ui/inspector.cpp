@@ -110,7 +110,7 @@ const Primitive* Inspector::primitive(ObjectId id) const {
 
 void Inspector::summarize() {
     const std::uint64_t state = editor_.document().history().state();
-    const bool same = now_.selection == editor_.selection_version && now_.document == editor_.document_version;
+    const bool same = now_.selection == editor_.selection_version && now_.document == editor_.document_version && (!now_.vehicle || now_.script == editor_.script.version);
     if (same && (now_.state == state || editor_.live_active())) return;
     now_ = {};
     now_.selection = editor_.selection_version;
@@ -121,6 +121,7 @@ void Inspector::summarize() {
     now_.entities = editor_.selected_entities();
     if (!editor_.selection().empty()) now_.site = building_site(editor_.document(), editor_.selection()[0]);
     if (!editor_.selection().empty()) now_.vehicle = find_vehicle(map, editor_.selection()[0]);
+    if (now_.vehicle) now_.settings = vehicle_settings(*now_.vehicle, editor_.script.graph()), now_.script = editor_.script.version;
     std::vector<bool> used(map.shaders.size());
     const auto use = [&](ShaderId shader) { used[shader] = true; };
     for (const FaceRef& f : editor_.faces()) {
@@ -628,7 +629,90 @@ void Inspector::draw() {
     draw_placement();
     if (const std::optional<Vehicle> v = now_.vehicle) {
         ImGui::SeparatorText("Vehicle");
-        ImGui::TextDisabled("%s, escorted by the %s", v->kind->name, v->allies ? "Allies" : "Axis");
+        ImGui::TextDisabled("Escorted by the %s", v->allies ? "Allies" : "Axis");
+        // The vehicle that this made, or the same one again. Its number changes with its kind.
+        const auto change = [&](const char* what, const std::function<Status(const VehicleWork&)>& how) {
+            if (!editor_.edit_vehicle(what + (" of " + v->base), how)) return;
+            for (const Entity& e : editor_.document().content().entities) {
+                const std::string* name = e.find("targetname");
+                if (name && e.find("_vehicle") && iequals(*name, v->base)) return editor_.select({e.id});
+            }
+        };
+        if (now_.settings) {
+            const VehicleSettings was = *now_.settings;
+            VehicleSettings s = was;
+            const float unit = ImGui::GetFontSize();
+            ImGui::SetNextItemWidth(unit * 10);
+            if (ImGui::BeginCombo("Kind##vehicle", v->kind->name)) {
+                for (const VehicleKind& k : vehicle_kinds()) if (ImGui::Selectable(k.name, &k == v->kind)) s.kind = k.id;
+                ImGui::EndCombo();
+            }
+            tooltip("Another model on the same way. Its roadblocks, its script and what you added stay.");
+            bool damage = s.health > 0;
+            if (ImGui::Checkbox("Can be damaged and repaired", &damage)) s.health = damage ? v->kind->health : 0;
+            tooltip("Explosives of the other team stop it, and it smokes. An engineer of its own team repairs it with the pliers.");
+            if (s.health > 0) {
+                ImGui::SetNextItemWidth(unit * 7);
+                ImGui::InputInt("Strength", &strength_, 0);
+                if (!ImGui::IsItemActive()) {
+                    if (ImGui::IsItemDeactivatedAfterEdit() && strength_ > 0) s.health = std::min(strength_, 100000);
+                    strength_ = s.health;
+                }
+                tooltip("How much damage it takes. Dynamite does 400, a panzerfaust 400, a grenade or a satchel 250. The truck of Gold Rush has 1050.");
+            }
+            if (s.kind != was.kind || s.health != was.health) {
+                const Vehicle whole = *v;
+                change("Change the settings", [&](const VehicleWork& w) { return change_vehicle(w, whole, s); });
+                return;
+            }
+        } else ImGui::TextColored(colors::warning, "The script has nothing that lets it drive.");
+        if (on_vehicle_add) {
+            if (ImGui::Button("Add a roadblock...")) return on_vehicle_add(*v, Tool::roadblock);
+            tooltip("Click on the way. The defenders build it there, and it stops the vehicle until the attackers blow it up with dynamite.");
+            if (!v->kind->cargo.empty()) {
+                ImGui::SameLine();
+                if (ImGui::Button(v->crates ? "Move the load..." : "Add gold to steal...")) return on_vehicle_add(*v, Tool::cargo);
+                tooltip("The attackers steal it and bring it to the truck, which does not leave without it.");
+            }
+        }
+        for (const Roadblock& b : v->blocks) {
+            ImGui::PushID(b.number);
+            if (ImGui::Button("Select")) editor_.select(b.objects);
+            ImGui::SameLine();
+            const bool gone = ImGui::Button("Remove");
+            ImGui::SameLine();
+            ImGui::Text("%s %d", b.name.c_str(), b.number);
+            ImGui::PopID();
+            if (!gone) continue;
+            const Vehicle whole = *v;
+            const int number = b.number;
+            change("Remove a roadblock", [&](const VehicleWork& w) { return unblock_vehicle(w, whole, number); });
+            return;
+        }
+        if (now_.settings && !v->blocks.empty() && !v->corners.empty()) {
+            const bool fit = ImGui::Button("Fit roadblocks to the way");
+            tooltip("Press this after you dragged a roadblock or the vehicle. Each roadblock goes to the nearest place on the way, and the vehicle stops in front of it.");
+            if (fit) {
+                const Vehicle whole = *v;
+                const VehicleSettings s = *now_.settings;
+                change("Fit roadblocks to the way", [&](const VehicleWork& w) { return change_vehicle(w, whole, s, whole.corners); });
+                return;
+            }
+        }
+        if (v->crates) {
+            ImGui::PushID("load");
+            if (ImGui::Button("Select")) editor_.select(v->crate_objects);
+            ImGui::SameLine();
+            const bool gone = ImGui::Button("Remove");
+            ImGui::SameLine();
+            ImGui::Text("%d x %s to load", v->crates, v->crate_name.c_str());
+            ImGui::PopID();
+            if (gone) {
+                const Vehicle whole = *v;
+                change("Remove the load", [&](const VehicleWork& w) { return load_vehicle(w, whole, 0, {}, ""); });
+                return;
+            }
+        }
         if (on_vehicle && ImGui::Button("Change the way...")) on_vehicle(*v);
         tooltip("Drag its points, click the line for a new one, or change its speed. The script follows.");
         ImGui::SameLine();

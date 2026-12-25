@@ -468,6 +468,18 @@
   "name": "Truck or tank"
  },
  {
+  "help": "The defenders build it on the way of a truck or a tank, and the attackers blow it up. Click on the way.",
+  "id": "tool.roadblock",
+  "keys": "",
+  "name": "Roadblock"
+ },
+ {
+  "help": "The attackers steal it and carry it to the truck, which only leaves when all of it is in. Click where it lies.",
+  "id": "tool.cargo",
+  "keys": "",
+  "name": "Gold to steal"
+ },
+ {
   "help": "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.",
   "id": "tool.terrain",
   "keys": "M",

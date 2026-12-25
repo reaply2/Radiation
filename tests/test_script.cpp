@@ -477,7 +477,7 @@ TEST_CASE("Checks know what the things in the map can do", "[script][check]") {
     const auto thing = [&](const char* classname, const char* name, const std::string& more = {}) { map += std::string("{\n\"classname\" \"") + classname + "\"\n\"targetname\" \"" + name + "\"\n\"scriptname\" \"" + name + "\"\n" + more + "}\n"; };
     thing("light", "lamp"), thing("trigger_objective_info", "goal", "\"target\" \"wall\"\n"), thing("func_explosive", "wall"), thing("target_kill", "killer");
     thing("target_relay", "relay", "\"target\" \"killer\"\n"), thing("target_relay", "good_relay", "\"target\" \"wall\"\n"), thing("target_print", "one_player", "\"spawnflags\" \"4\"\n"), thing("target_print", "all_players");
-    thing("func_constructible", "bridge"), thing("func_static", "crate"), thing("script_mover", "tank"), thing("func_brushmodel", "shape"), thing("misc_mg42", "gun"), thing("path_corner", "spot"), thing("path_corner_2", "bend");
+    thing("func_constructible", "bridge"), thing("func_constructible", "tower", "\"desstages\" \"a;b\"\n"), thing("func_static", "crate"), thing("script_mover", "tank"), thing("func_brushmodel", "shape"), thing("misc_mg42", "gun"), thing("path_corner", "spot"), thing("path_corner_2", "bend");
     thing("target_speaker", "siren"), thing("trigger_multiple", "zone"), thing("func_button", "knob"), thing("func_debris", "rubble"), thing("script_multiplayer", "game_manager");
     MapNames names = MapNames::from(parse_map(map)->map);
     names.read_speakers("speakerScript\n{\n\tspeakerDef {\n\t\tnoise \"sound/a.wav\"\n\t\ttargetname \"Alarm\" // the loud one\n\t}\n}\n");
@@ -516,6 +516,9 @@ TEST_CASE("Checks know what the things in the map can do", "[script][check]") {
     CHECK(says("wall { spawn { constructible_constructxpbonus 5\n } exploded { } }").empty());
     finds("goal { destroyed final { } }", "gets this without a stage");
     finds("goal { destroyed { } }", "does not send 'destroyed'", GameKind::et260b);
+    finds("bridge { destroyed final { } }", "only to a construction with the key desstages");
+    CHECK(says("bridge { death { } }").empty());
+    CHECK(says("tower { destroyed stage2 { } }").empty());
     finds("goal { defused { } }", "never sends 'defused' to a trigger_objective_info");
     finds("game_manager { death { } }", "Nothing can damage a script_multiplayer");
     finds("zone { activate allies { } }", "does not say which team", GameKind::et260b);
@@ -1095,7 +1098,7 @@ TEST_CASE("A plan opens one stage after the other and ends the match", "[script]
             }
         }
         const char* capture = allies ? "allied_capture" : "axis_capture";
-        std::vector<SimEvent> all{{2000, "river_bridge_1", "built", "final"}, {4000, "river_bridge_1", "destroyed", "final"}, {5000, "river_bridge_1", "built", "final"}, {6000, "main_gate_1", "death", ""}, {7000, "old_city_1", "trigger", capture},
+        std::vector<SimEvent> all{{2000, "river_bridge_1", "built", "final"}, {4000, "river_bridge_1", "death", ""}, {5000, "river_bridge_1", "built", "final"}, {6000, "main_gate_1", "death", ""}, {7000, "old_city_1", "trigger", capture},
                                         {100000, "secret_plans_1_goal", "death", ""}};
         for (int t = 3000; t < 90000; t += 1000) all.push_back({t, "truck_1_area", "activate", "allies"}); // somebody walks beside it all the time
         std::stable_sort(all.begin(), all.end(), [](const SimEvent& x, const SimEvent& y) { return x.time < y.time; });
@@ -1461,6 +1464,7 @@ TEST_CASE("Any block or model can become something that engineers build", "[scri
     const std::string text = compile_graph(b.graph, catalogue(), GameKind::etlegacy).text;
     CHECK(text.find("built final") != std::string::npos);
     CHECK(text.find("destroyed") == std::string::npos);
+    CHECK(text.find("\tdeath") == std::string::npos);
     CHECK(text.find("wm_objective_status") == std::string::npos);
 }
 
@@ -1615,5 +1619,218 @@ TEST_CASE("Every vehicle has its model, parts and script, and its way can be cha
             CHECK(find_vehicle_drive(b.graph, "truck_1")->legs == 3);
             CHECK(std::count_if(b.graph.nodes.begin(), b.graph.nodes.end(), [](const auto& n) { return n->kind == NodeKind::event && !n->args.empty() && n->args[0] == "drive2"; }) == 0);
         }
+    }
+}
+
+namespace {
+// The same lines, in any order: events may stand somewhere else.
+bool same_lines(const std::string& a, const std::string& b) {
+    const auto lines = [](const std::string& text) {
+        std::vector<std::string> out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) if (!line.empty()) out.push_back(line);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto x = lines(a), y = lines(b);
+    std::vector<std::string> more, less;
+    std::set_difference(y.begin(), y.end(), x.begin(), x.end(), std::back_inserter(more));
+    std::set_difference(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(less));
+    for (const auto& s : more) UNSCOPED_INFO("+" << s);
+    for (const auto& s : less) UNSCOPED_INFO("-" << s);
+    return x == y;
+}
+} // namespace
+
+TEST_CASE("A vehicle can be damaged and repaired, stopped by roadblocks and loaded", "[script][vehicle]") {
+    static const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+    for (const VehicleKind& kind : vehicle_kinds()) {
+        for (const bool escorted : {true, false}) {
+            INFO(kind.id << escorted);
+            Built b;
+            TemplateOptions o;
+            o.id = "vehicle", o.vehicle = kind.id, o.escorted = escorted, o.route = {{0, 0, 0}, {0, 2400, 0}, {1500, 2400, 0}};
+            REQUIRE(b.add(o));
+            const auto vehicle = [&] { return *find_vehicle(b.map.content(), named(b.map.content(), "truck_1")->id); };
+            const auto change = [&](const std::function<Status(const VehicleWork&)>& what) {
+                MapEdit edit(b.map, "Change");
+                Graph graph = b.graph;
+                const Status s = what({b.map, edit, graph, entities, {}});
+                if (!s) UNSCOPED_INFO(s.error().text());
+                if (s) edit.commit(), b.graph = std::move(graph);
+                return bool(s);
+            };
+            const auto settings = [&] { return *vehicle_settings(vehicle(), b.graph); };
+            const auto sound = [&] {
+                for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+                    const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
+                    const MapNames names = MapNames::from(b.map.content());
+                    for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), game, &names, {}, {}, {}})) {
+                        UNSCOPED_INFO(p.line << ": " << p.message << "\n" << c.text);
+                        CHECK(p.severity == Severity::info);
+                    }
+                }
+            };
+            const auto text = [&] { return compile_graph(b.graph, catalogue(), GameKind::etlegacy).text; };
+            const std::string plain = text();
+            const std::size_t objects = b.map.content().entities.size();
+
+            // Something of the user, inside an event that is written again.
+            NodeId near = 0;
+            for (const auto& n : b.graph.nodes) if (n->kind == NodeKind::event && n->block == "truck_1" && !n->args.empty() && n->args[0] == "halt") near = b.graph.next(n->id);
+            REQUIRE(near);
+            GraphNode note;
+            note.name = "wm_announce", note.args = {"My words"};
+            const NodeId rest = b.graph.next(near), mine = b.graph.add(note);
+            b.graph.disconnect(near, 0);
+            REQUIRE(b.graph.connect({near, mine, 0, 0}));
+            REQUIRE(b.graph.connect({mine, rest, 0, 0}));
+
+            VehicleSettings s = settings();
+            CHECK(s.name == "Truck");
+            CHECK(s.health == 0);
+            s.health = kind.health;
+            REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), s); }));
+            CHECK(vehicle().health == kind.health);
+            CHECK(*named(b.map.content(), "truck_1")->find("spawnflags") == "62");
+            REQUIRE(named(b.map.content(), "truck_1_repair"));
+            sound();
+            RoadblockSpec wall;
+            wall.base = "wall_1", wall.at = {60, 1300, 0};
+            REQUIRE(change([&](const VehicleWork& w) { const auto r = block_vehicle(w, vehicle(), wall); return r ? Status() : Status(r.error()); }));
+            sound();
+            {
+                const Vehicle v = vehicle();
+                REQUIRE(v.blocks.size() == 1);
+                CHECK(length(v.blocks[0].at - Vec3{0, 1300, 0}) < 2);
+                CHECK(std::abs(std::remainder(v.blocks[0].yaw - 90, 360.0)) < 2);
+                CHECK(v.blocks[0].objects.size() >= 6);
+                CHECK(*named(b.map.content(), "wall_1")->find("constructible_class") == "3");
+                const auto drive = find_vehicle_drive(b.graph, "truck_1");
+                REQUIRE(drive->blocks.size() == 1);
+                CHECK(drive->damage);
+                CHECK(drive->escorted == escorted);
+                // Its front stands before the roadblock.
+                const Entity* stop = named(b.map.content(), ("truck_1_way" + std::to_string(drive->blocks[0].leg + 1)).c_str());
+                REQUIRE(stop);
+                double front = 0;
+                for (const Aabb& box : kind.solid) front = std::max(front, box.max.x);
+                CHECK(vector_of(*stop, "origin").y + front < 1300 - 24);
+                CHECK(vector_of(*stop, "origin").y + front > 1300 - 140);
+            }
+            const auto count = [](const SimResult& r, std::string_view what) { return std::count_if(r.steps.begin(), r.steps.end(), [&](const SimStep& x) { return x.kind == SimStep::Kind::action && x.text.find(what) != std::string::npos; }); };
+            const std::size_t legs = find_vehicle_drive(b.graph, "truck_1")->legs, before = find_vehicle_drive(b.graph, "truck_1")->blocks[0].leg;
+            const auto ride = [&](std::vector<SimEvent> more, bool beside = true) {
+                if (beside) for (int t = 2000; t < 110000; t += 300) more.push_back({t, "truck_1_area", "activate", "allies"});
+                else more.push_back({2000, "truck_1_area", "activate", "allies"});
+                std::stable_sort(more.begin(), more.end(), [](const SimEvent& x, const SimEvent& y) { return x.time < y.time; });
+                return b.run(more);
+            };
+            CHECK(count(ride({}), "followspline") == static_cast<long long>(legs));
+            // Built before it comes: it waits there, and goes on after the dynamite.
+            const SimEvent built{1500, "wall_1", "built", "final"}, gone{60000, "wall_1", "death", ""};
+            SimResult r = ride({built}, escorted);
+            CHECK(count(r, "followspline") == static_cast<long long>(before));
+            CHECK(count(r, "A roadblock stops") == 1);
+            r = ride({built, gone}, escorted);
+            CHECK(count(r, "followspline") == static_cast<long long>(legs));
+            CHECK(count(r, "remove") >= 1); // past it, so nobody can build it again
+            CHECK(count(r, "brought the Truck through") == 1);
+            // Blown up and built again before it comes.
+            r = ride({built, {1700, "wall_1", "death", ""}, {1900, "wall_1", "built", "final"}}, escorted);
+            CHECK(count(r, "followspline") == static_cast<long long>(before));
+            // Damaged on its way: it stops at the next point, until somebody has repaired it.
+            r = ride({{3000, "truck_1", "death", ""}}, escorted);
+            CHECK(count(r, "followspline") < 4);
+            CHECK(count(r, "has been damaged") == 1);
+            CHECK(count(r, "My words") >= 1);
+            r = ride({{3000, "truck_1", "death", ""}, {20000, "truck_1", "rebirth", ""}}, escorted);
+            CHECK(count(r, "followspline") == static_cast<long long>(legs));
+            // Both at once: only one of the two is not enough.
+            r = ride({built, {30000, "truck_1", "death", ""}, gone}, escorted);
+            CHECK(count(r, "followspline") <= static_cast<long long>(before));
+
+            // Loads
+            const bool room = !kind.cargo.empty();
+            CHECK(change([&](const VehicleWork& w) { return load_vehicle(w, vehicle(), 2, {-900, 0, 0}, "Gold Crate"); }) == room);
+            if (room) {
+                sound();
+                const Vehicle v = vehicle();
+                CHECK(v.crates == 2);
+                CHECK(v.crate_name == "Gold Crate");
+                CHECK(count(ride({}), "followspline") == 0);
+                CHECK(count(ride({{2500, "truck_1_load", "death", ""}}), "followspline") == 0);
+                r = ride({{2500, "truck_1_load", "death", ""}, {9000, "truck_1_load", "death", ""}});
+                CHECK(count(r, "followspline") == static_cast<long long>(legs));
+                CHECK(count(r, "setstate truck_1_glow1 invisible") == 1);
+                CHECK(count(r, "setstate truck_1_gold2 default") == 1);
+                // A tank has no room for it.
+                VehicleSettings tank = settings();
+                tank.kind = "churchill";
+                CHECK_FALSE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), tank); }));
+                REQUIRE(change([&](const VehicleWork& w) { return load_vehicle(w, vehicle(), 0, {}, ""); }));
+            }
+            // Another kind on the same way, and back.
+            const std::string all = text();
+            for (const VehicleKind& other : vehicle_kinds()) {
+                if (&other == &kind) continue;
+                INFO("as " << other.id);
+                VehicleSettings to = settings();
+                to.kind = other.id;
+                REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), to); }));
+                CHECK(*named(b.map.content(), "truck_1")->find("model2") == other.model);
+                CHECK(vehicle().health == other.health);
+                CHECK(vehicle().blocks.size() == 1);
+                CHECK(text().find("My words") != std::string::npos);
+                sound();
+                CHECK(count(ride({built, gone}, escorted), "followspline") == static_cast<long long>(find_vehicle_drive(b.graph, "truck_1")->legs));
+                to.kind = kind.id;
+                REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), to); }));
+                CHECK(vehicle().health == kind.health);
+                CHECK(same_lines(all, text()));
+            }
+            // Another way: the roadblock goes along. Another name and speed.
+            VehicleSettings fast = settings();
+            fast.speed = 200, fast.name = "Old Lorry";
+            const std::vector<Vec3> way{{0, 0, 0}, {3000, 0, 0}};
+            REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), fast, way); }));
+            CHECK(std::abs(vehicle().blocks[0].at.y) < 2);
+            CHECK(settings().name == "Old Lorry");
+            CHECK(settings().speed == 200);
+            sound();
+            // A roadblock that somebody dragged along the way, and beside it.
+            const Vec3 there = vehicle().blocks[0].at;
+            REQUIRE(change([&](const VehicleWork& w) { return w.edit.translate(vehicle().blocks[0].objects, {300, 60, 0}); }));
+            REQUIRE(change([&](const VehicleWork& w) { const Vehicle v = vehicle(); return change_vehicle(w, v, settings(), v.corners); }));
+            CHECK(std::abs(vehicle().blocks[0].at.y) < 2);
+            CHECK(std::abs(vehicle().blocks[0].at.x - there.x - 300) < 40);
+            sound();
+            CHECK(count(ride({built, gone}, escorted), "followspline") == static_cast<long long>(find_vehicle_drive(b.graph, "truck_1")->legs));
+            // Without all of it, it is what it was at first.
+            fast.speed = 120, fast.name = "Truck", fast.health = 0;
+            REQUIRE(change([&](const VehicleWork& w) { return unblock_vehicle(w, vehicle(), 1); }));
+            REQUIRE(change([&](const VehicleWork& w) { return change_vehicle(w, vehicle(), fast, o.route); }));
+            CHECK(b.map.content().entities.size() == objects);
+            for (const auto& n : b.graph.nodes) if (n->name == "wm_announce" && n->args[0] == "My words") near = n->id;
+            NodeId from = 0;
+            for (const GraphWire& w : b.graph.wires) if (w.to == near) from = w.from;
+            const NodeId after = b.graph.next(near);
+            b.graph.remove(near);
+            REQUIRE(b.graph.connect({from, after, 0, 0}));
+            CHECK(same_lines(plain, text()));
+        }
+    }
+    // Places that do not work are refused.
+    Built b;
+    TemplateOptions o;
+    o.id = "vehicle", o.route = {{0, 0, 0}, {2000, 0, 0}};
+    REQUIRE(b.add(o));
+    const Vehicle v = *find_vehicle(b.map.content(), named(b.map.content(), "truck_1")->id);
+    for (const double x : {100.0, 1995.0}) {
+        MapEdit edit(b.map, "Too close");
+        Graph graph = b.graph;
+        RoadblockSpec wall;
+        wall.base = "wall_1", wall.at = {x, 0, 0};
+        CHECK(bool(block_vehicle({b.map, edit, graph, entities, {}}, v, wall)) == (x > 1000));
     }
 }

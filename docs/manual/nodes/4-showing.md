@@ -32,7 +32,7 @@ When a solid thing appears in a place where a player stands, that player dies. T
 see: remove, kill, alertentity, construct
 
 # kill
-Destroys everything with this name, in the way that this kind of thing is destroyed. A tank and a construction get their full damage, and their events **When it is destroyed or dies** and **When a construction is blown up** run. Other things just vanish without an effect.
+Destroys everything with this name, in the way that this kind of thing is destroyed. A tank gets its full damage, and its event **When it is destroyed or dies** runs. A construction breaks, but the game sends it no event when a script does this. Other things just vanish without an effect.
 
 For a wall that should explode with fire and pieces, **Use an entity** is the better node.
 

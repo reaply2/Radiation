@@ -9,7 +9,7 @@ std::vector<PracticeThing> practice_things() {
     return {
         {"gate", "a block that a script can move and turn"}, {"gate_closed", "the marker where the gate stands"}, {"gate_open", "the marker above it, where it is open"},
         {"mat", "an area on the floor. A player who walks in sets it off"}, {"crate", "a box in the way"}, {"wall", "a wall that dynamite destroys"}, {"radar", "an explosive block"}, {"generator", "another explosive block"},
-        {"bridge", "a bridge that engineers build"}, {"truck", "drives on the path truck_path1, truck_path2, truck_path3"}, {"tank", "a tank that can be damaged"}, {"flag", "a flag that teams capture"},
+        {"bridge", "a bridge that engineers build"}, {"tower", "a tower that engineers build in two stages"}, {"truck", "drives on the path truck_path1, truck_path2, truck_path3"}, {"tank", "a tank that can be damaged"}, {"flag", "a flag that teams capture"},
         {"documents", "papers that somebody can steal"}, {"siren", "a loudspeaker"}, {"gun", "a machine gun"}, {"shape", "a shape that others can take"}, {"rubble", "pieces that can fly around"}, {"lamp", "a model with moving parts"}, {"spot", "a marker in the air"}, {"game_manager", "the script of the match"},
     };
 }
@@ -90,6 +90,11 @@ Status add_practice_map(MapDocument& document, MapEdit& edit, const Catalogue& c
     if (s = solid("func_explosive", "generator", {{420, -300, 0}, {468, -252, 80}}, wall, {{"health", "100"}, {"type", "metal"}, {"mass", "100"}}); !s) return s;
     // 4: other vehicles can be damaged only with this, see SP_script_mover in g_script_actions.c.
     if (s = solid("script_mover", "tank", {{420, 60, 8}, {548, 140, 72}}, wall, {{"spawnflags", "4"}, {"health", "1200"}, {"model2", "models/mapobjects/tanks_sd/churchhill.md3"}}, true); !s) return s;
+    // Two stages to build and one to fall apart: only such a construction gets "destroyed" (func_constructible_explode in g_mover.c).
+    if (s = solid("func_brushmodel", "tower_half", {{420, -160, 0}, {484, -96, 48}}, wall); !s) return s;
+    if (s = solid("func_brushmodel", "tower_ruin", {{420, -160, 0}, {484, -96, 24}}, wall); !s) return s;
+    if (s = solid("func_constructible", "tower", {{420, -160, 0}, {484, -96, 96}}, wall, {{"spawnflags", "8"}, {"constructible_class", "3"}, {"track", "tower"}, {"constages", "tower_half;"}, {"desstages", "tower_ruin;"}}); !s) return s;
+    if (s = solid("trigger_objective_info", "tower_area", {{356, -224, 0}, {548, -32, 96}}, "common/trigger", {{"spawnflags", "2"}, {"target", "tower"}, {"track", "the Tower"}, {"shortname", "Tower"}}); !s) return s;
     if (s = point("target_speaker", "siren", {8, -236, 160}, {{"noise", "sound/world/alarm_01.wav"}, {"spawnflags", "4"}}); !s) return s;
     if (s = point("misc_mg42", "gun", {620, 100, 40}); !s) return s;
     if (s = point("path_corner", "spot", {240, -120, 96}); !s) return s;

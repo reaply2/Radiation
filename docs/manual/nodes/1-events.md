@@ -44,8 +44,8 @@ Something came to its end. For a `func_explosive`, which is a wall, a crate or a
 This is where you say what the destruction means: a message to everyone, an objective that is done, a new way for the attackers, a spawn point that moves. The wall itself needs no help. It breaks, throws its pieces and disappears without a script.
 
 - Things without health never get it. Give a wall that should break the key `health`, or make it with the ready-made objective **Blow up a wall**.
-- Something that engineers built gets **When a construction is blown up** instead.
-- **Destroy an entity** in another script also sets it off. **Show, hide or switch off** and **Remove this entity** do not.
+- Something that engineers built gets it too, when it is blown up. Whatever **When it is built** allowed must be taken back here: the way for the tank is closed, the spawn point goes back. A frequent mistake in maps is a bridge that gives a spawn point when it is built, but nobody takes it away when it falls.
+- **Destroy an entity** in another script also sets it off, but not for something that engineers built. That goes away without this event, so tell the script yourself. **Show, hide or switch off** and **Remove this entity** do not.
 - A vehicle without the tick **RESURECTABLE** leaves the map at once. A wait below this event never ends then. Tell `game_manager` to do everything that takes time, because that one never dies.
 see: destroyed, pain, kill, dynamited
 
@@ -90,9 +90,9 @@ Most maps do not need it. It is useful when **When building starts** switched so
 see: failed, buildstart, destroyed
 
 # destroyed
-A finished construction was blown up, or one stage of it. Whatever **When it is built** allowed must be taken back here: the way for the tank is closed, the objective is open again, the spawn point goes back.
+One stage of a construction was blown up, and an earlier stage is still there. Only a `func_constructible` with the key `desstages` has such stages.
 
-Take care that both events belong together. A frequent mistake in maps is a bridge that gives a spawn point when it is built, but nobody takes it away when it falls.
+- A bridge, a barrier or a command post without that key gets **When it is destroyed or dies** instead, and so does the last stage of one with it. The checks tell you when this event can never run.
 
 - A wall that nobody builds is a `func_explosive`. It gets **When it is destroyed or dies** instead.
 - In ET: Legacy the area around the thing, the `trigger_objective_info`, gets this event too, without a stage. The original game does not send that. Use the one of the construction itself, which works in both.

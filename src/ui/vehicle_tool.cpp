@@ -1,9 +1,11 @@
 #include "ui/vehicle_tool.h"
 
+#include "core/platform.h"
 #include "map/scene.h"
 #include "script/vehicle.h"
 #include "ui/theme.h"
 #include "ui/tools.h"
+#include "ui/vehicle_extra.h"
 
 #include <imgui_stdlib.h>
 
@@ -18,58 +20,45 @@ VehicleTool::VehicleTool(Editor& editor) : editor_(editor) {
 }
 
 const VehicleKind& VehicleTool::kind() const {
-    if (changing_) return *changing_->kind;
     const VehicleKind* k = find_vehicle_kind(options.vehicle);
     return k ? *k : vehicle_kinds().front();
 }
 
 void VehicleTool::change(const Vehicle& vehicle) {
+    leave();
+    before_change_ = {options, damage};
     changing_ = vehicle;
     corners_ = vehicle.corners;
     before_.clear();
     drag_ = -1;
-    if (const auto drive = find_vehicle_drive(editor_.script.graph(), vehicle.base)) options.speed = drive->speed, options.escorted = drive->escorted;
+    options.vehicle = vehicle.kind->id, damage = vehicle.health > 0;
+    if (const auto s = vehicle_settings(vehicle, editor_.script.graph())) options.speed = s->speed, options.escorted = s->escorted, options.name = s->name;
 }
 
 void VehicleTool::leave() {
     drag_ = -1;
     if (!changing_) return;
     changing_.reset();
+    std::tie(options, damage) = before_change_;
     corners_.clear();
     before_.clear();
 }
 
 const std::optional<Route>& VehicleTool::route() const {
-    if (planned_ == corners_ && planned_for_ == &kind() && planned_map_ == editor_.document_version) return route_;
-    planned_ = corners_, planned_for_ = &kind(), planned_map_ = editor_.document_version;
+    const std::pair now{editor_.document_version, editor_.document().history().state()};
+    if (planned_ == corners_ && planned_for_ == &kind() && planned_map_ == now) return route_;
+    planned_ = corners_, planned_for_ = &kind(), planned_map_ = now;
     problem_.clear();
-    auto made = plan_route(corners_, kind(), editor_.road_floor());
+    std::vector<Vec3> blocks;
+    if (changing_) for (const Roadblock& b : changing_->blocks) blocks.push_back(b.at);
+    auto made = plan_route(corners_, kind(), editor_.road_floor(), blocks, true);
     if (made) route_ = std::move(*made);
     else route_.reset(), problem_ = made.error().message + (made.error().hint.empty() ? "" : " " + made.error().hint);
     return route_;
 }
 
 std::optional<Vec3> VehicleTool::place(const PaneInput& pane) const {
-    const Ray ray = pane.view.ray(pane.x, pane.y);
-    std::optional<Vec3> at;
-    if (pane.flat()) {
-        if (std::abs(pane.view.forward.z) < 0.5) return std::nullopt; // from the side nobody can tell where on the ground it is
-        const double above = corners_.empty() ? 65536 : corners_.back().z + 256;
-        at = Vec3{ray.origin.x, ray.origin.y, level_};
-        if (const auto z = editor_.road_floor()(at->x, at->y, above)) at->z = *z;
-    } else {
-        for (const Hit& hit : editor_.visible_hits(ray)) {
-            if (!editor_.can_drive_on(editor_.scene().objects()[hit.object])) continue;
-            at = ray.origin + ray.direction * hit.distance;
-            break;
-        }
-        if (!at && std::abs(ray.direction.z) > 1e-3) {
-            const double away = (level_ - ray.origin.z) / ray.direction.z;
-            if (away > 0 && away < 32768) at = ray.origin + ray.direction * away;
-        }
-    }
-    if (at) at->x = std::round(at->x / 8) * 8, at->y = std::round(at->y / 8) * 8;
-    return at;
+    return ground_under(editor_, pane, level_, corners_.empty() ? 65536 : corners_.back().z + 256);
 }
 
 namespace {
@@ -159,26 +148,21 @@ bool VehicleTool::finish() {
     }
     if (!changing_) {
         TemplateOptions o = options;
+        o.vehicle_health = damage ? kind().health : 0;
         o.route = corners_, o.place = corners_[0];
         if (!editor_.add_objective(o)) return false;
         corners_.clear();
         before_.clear();
     } else {
         const Vehicle v = *changing_;
-        std::vector<ObjectId> objects;
-        bool script = true;
-        if (!editor_.edit_both("Change the way of " + v.base, [&](MapEdit& e, Graph& g) -> Status {
-                const auto made = change_vehicle_route(v, corners_, editor_.road_floor(), editor_.document(), e, *editor_.catalogue);
-                if (!made) return made.error();
-                objects = made->objects;
-                auto drive = find_vehicle_drive(g, v.base);
-                if (!drive) return script = false, Status();
-                drive->legs = made->legs, drive->speed = options.speed, drive->escorted = options.escorted;
-                return set_vehicle_legs(g, *v.kind, *drive);
-            })) return false;
-        editor_.select(objects);
-        if (script) editor_.report(Severity::info, "The way is changed, and the script goes with it.");
-        else editor_.report(Severity::warning, "The way is changed, but " + v.base + " has no event \"drive\" in the script, so nothing drives there.");
+        const VehicleSettings to{options.vehicle, options.name, options.speed, options.escorted, !damage ? 0 : v.health > 0 ? v.health : kind().health};
+        if (!editor_.edit_vehicle("Change the way of " + v.base, [&](const VehicleWork& w) { return change_vehicle(w, v, to, corners_); })) return false;
+        for (const Entity& e : editor_.document().content().entities) {
+            if (const std::string* name = e.find("targetname"); !name || !e.find("_vehicle") || !iequals(*name, v.base)) continue;
+            if (const auto now = find_vehicle(editor_.document().content(), e.id)) editor_.select(now->objects);
+            break;
+        }
+        editor_.report(Severity::info, "The way is changed, and the script goes with it.");
         leave();
     }
     if (on_done) on_done();
@@ -231,6 +215,10 @@ void VehicleTool::draw(const PaneInput& pane, ImDrawList* list) {
     } else {
         for (std::size_t i = 0; i + 1 < corners_.size(); ++i) draw_map_line(pane, list, corners_[i] + lift, corners_[i + 1] + lift, ImGui::GetColorU32(colors::warning), 3);
     }
+    if (r) for (const RouteBlock& b : r->blocks) { // where its roadblocks go
+        const Vec3 side = Vec3{-std::sin(b.yaw * std::numbers::pi / 180), std::cos(b.yaw * std::numbers::pi / 180), 0} * 112.0;
+        draw_map_line(pane, list, b.at + lift - side, b.at + lift + side, IM_COL32(235, 70, 60, 255), 5);
+    }
     const int under = pane.hovered && drag_ < 0 ? corner_under(pane) : pane.number == pane_ ? drag_ : -1;
     if (pane.hovered && drag_ < 0 && under < 0) {
         const bool inside = part_under(pane) >= 0;
@@ -264,7 +252,7 @@ std::string VehicleTool::hint() const {
     if (corners_.empty()) return "Click where the vehicle starts";
     if (corners_.size() == 1) return "Now click along the way that it drives";
     if (!route()) return problem_;
-    return std::string("Click further along the way, drag a point to move it, click the line for one between. Backspace removes. Enter ") + (changing_ ? "keeps the new way" : "makes the vehicle");
+    return std::string("Click further along the way, drag a point to move it, click the line for one between. Backspace removes. Enter ") + (changing_ ? "keeps the changes" : "makes the vehicle");
 }
 
 void VehicleTool::draw_options() {
@@ -273,7 +261,7 @@ void VehicleTool::draw_options() {
     const bool ok = route().has_value();
     ImGui::BeginDisabled(!ok);
     ImGui::PushStyleColor(ImGuiCol_Button, ok ? colors::accent : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-    const bool done = ImGui::Button(changing_ ? "Keep the new way" : "Make the vehicle");
+    const bool done = ImGui::Button(changing_ ? "Keep the changes" : "Make the vehicle");
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
     if (done) {
@@ -285,7 +273,7 @@ void VehicleTool::draw_options() {
         if (ImGui::Button("Start over")) remember(), corners_.clear();
         tooltip("Removes all points of the way. Ctrl+Z brings them back.");
     }
-    if (!changing_) {
+    {
         ImGui::SameLine(0, unit);
         ImGui::SetNextItemWidth(unit * 10);
         if (ImGui::BeginCombo("##vehicle", kind().name)) {
@@ -297,21 +285,24 @@ void VehicleTool::draw_options() {
             ImGui::EndCombo();
         }
         tooltip("They are models of the game, so every player has them.");
+        if (!changing_) {
+            ImGui::SameLine(0, unit);
+            ImGui::TextUnformatted("Escorted by");
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Allies", options.allies_attack)) options.allies_attack = true;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Axis", !options.allies_attack)) options.allies_attack = false;
+        }
         ImGui::SameLine(0, unit);
-        ImGui::TextUnformatted("Escorted by");
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Allies", options.allies_attack)) options.allies_attack = true;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Axis", !options.allies_attack)) options.allies_attack = false;
+        ImGui::Checkbox("Can be damaged", &damage);
+        tooltip("Explosives of the other team stop it, until an engineer of its own team has repaired it.");
     }
     ImGui::SameLine(0, unit);
     if (ImGui::Button("Speed and more...")) ImGui::OpenPopup("vehicle settings");
     if (!ImGui::BeginPopup("vehicle settings")) return;
-    if (!changing_) {
-        ImGui::SetNextItemWidth(unit * 10);
-        ImGui::InputTextWithHint("Name for players", "Truck", &options.name);
-        tooltip("They read it, such as \"The Truck is on its way!\"");
-    }
+    ImGui::SetNextItemWidth(unit * 10);
+    ImGui::InputTextWithHint("Name for players", "Truck", &options.name);
+    tooltip("They read it, such as \"The Truck is on its way!\"");
     auto speed = static_cast<float>(options.speed);
     ImGui::SetNextItemWidth(unit * 10);
     if (ImGui::SliderFloat("Speed", &speed, static_cast<float>(slowest_vehicle), static_cast<float>(fastest_vehicle), "%.0f", ImGuiSliderFlags_AlwaysClamp)) options.speed = speed;

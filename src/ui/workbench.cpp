@@ -53,6 +53,11 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         views_.tools().change_vehicle(vehicle);
         focus_map_ = true;
     };
+    inspector_.on_vehicle_add = [this](const Vehicle& vehicle, Tool tool) {
+        views_.tools().choose(tool);
+        views_.tools().vehicle_extra.mean(vehicle.base);
+        focus_map_ = true;
+    };
     inspector_.on_site = [this](const BuildingSite& site, Tools::Site step) {
         views_.tools().change_site(site, step);
         focus_map_ = true;
@@ -337,6 +342,8 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::path: return "path";
     case Tool::terrain: return "ground";
     case Tool::vehicle: return "objective-vehicle";
+    case Tool::roadblock: return "roadblock";
+    case Tool::cargo: return "gold";
     case Tool::site: return "buildable";
     case Tool::bots: return "waypoints";
     }
@@ -570,6 +577,8 @@ void Workbench::draw_tools() {
     place("place.model", "Model", "5 1 9 3 9 7 5 9 1 7 1 3 5 1,1 3 5 5 9 3,5 5 5 9", "misc_model");
     place("place.sound", "Sound", "1 4 3 4 6 1 6 9 3 6 1 6 1 4,7 3 8 5 7 7,8 2 9 5 8 8", "target_speaker");
     tool(Tool::vehicle, "Truck");
+    tool(Tool::roadblock, "Roadblock");
+    tool(Tool::cargo, "Gold");
     tool(Tool::path, "Path");
     tool(Tool::bots, "Waypoints");
     button("window.sky", "Sky", "5 3 7 5 5 7 3 5 5 3,5 0 5 2,5 8 5 10,0 5 2 5,8 5 10 5,2 2 3 3,7 7 8 8,8 2 7 3,3 7 2 8", sky_.shown);

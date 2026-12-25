@@ -38,6 +38,8 @@ constexpr ToolInfo tools[] = {
     {Tool::entity, "tool.entity", "Place entity", "Click where it should stand.", "5 1 9 5 5 9 1 5 5 1,5 3 5 7,3 5 7 5", ImGuiKey_E},
     {Tool::path, "tool.path", "Path", "Click point after point for a train or a vehicle to follow.", "1 8 3 4 6 5 9 1,0 7 2 7 2 9 0 9 0 7,8 0 10 0 10 2 8 2 8 0", 0},
     {Tool::vehicle, "tool.vehicle", "Truck or tank", "A truck or a tank that players escort. Click where it starts, then along the way that it drives.", "0 2 6 2 6 7 0 7 0 2,6 4 8 4 10 6 10 7 6 7,1 8 2 7 3 8 2 9 1 8,7 8 8 7 9 8 8 9 7 8", 0},
+    {Tool::roadblock, "tool.roadblock", "Roadblock", "The defenders build it on the way of a truck or a tank, and the attackers blow it up. Click on the way.", "0 7 3 1 3 7 0 7,3.5 7 6.5 1 6.5 7 3.5 7,7 7 10 1 10 7 7 7,0 9 10 9", 0},
+    {Tool::cargo, "tool.cargo", "Gold to steal", "The attackers steal it and carry it to the truck, which only leaves when all of it is in. Click where it lies.", "1 4 3 2 9 2 9 6 7 8 1 8 1 4,1 4 7 4 9 2,7 4 7 8", 0},
     {Tool::terrain, "tool.terrain", "Ground", "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.", "0 8 2 5 4 7 6 2 8 5 10 4,0 9 10 9", ImGuiKey_M},
     {Tool::site, "tool.site", "Buildable", "Something that engineers build with their pliers. Click the thing, then click where the crates stand.", "1 9 9 9 9 6 1 6 1 9,3 6 3 3 7 3 7 6,5 3 5 1,3 1 7 1", ImGuiKey_K},
     {Tool::bots, "tool.bots", "Waypoints", "Where bots can walk. Generate them in the Bots window, and change them here.", "1 8 4 5 6 7 9 2,0 7 2 7 2 9 0 9 0 7,3 4 5 4 5 6 3 6 3 4,8 1 10 1 10 3 8 3 8 1", ImGuiKey_N},
@@ -183,6 +185,10 @@ void Tools::choose(Tool tool) {
     if (tool == Tool::vehicle) {
         editor_.select({});
         vehicle.on_done = [this] { choose(Tool::select); };
+    }
+    if (tool == Tool::roadblock || tool == Tool::cargo) {
+        vehicle_extra.start(tool == Tool::cargo ? VehicleExtra::What::cargo : VehicleExtra::What::roadblock);
+        vehicle_extra.on_done = [this] { choose(Tool::select); };
     }
     if (tool == Tool::bots) {
         editor_.select({});
@@ -535,6 +541,7 @@ void Tools::input(const PaneInput& pane) {
         return;
     }
     if (tool_ == Tool::vehicle) return vehicle.input(pane);
+    if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.input(pane);
     find_grips();
     const ImGuiIO& io = ImGui::GetIO();
     if (pane.hovered && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -1679,6 +1686,7 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     draw_links(pane, list);
     if (tool_ == Tool::site) return draw_site(pane, list);
     if (tool_ == Tool::vehicle) return vehicle.draw(pane, list);
+    if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.draw(pane, list);
     update_solids();
     if (!editor_.live_active() && solids_version_ == editor_.selection_version) {
         for (const auto& [a, b] : solids_) draw_line(pane, list, a, b, IM_COL32(90, 230, 130, 200), 1.5f);
@@ -1812,6 +1820,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     if (tool_ == Tool::bots) return bots.hint() + camera;
     if (tool_ == Tool::terrain) return terrain.hint() + camera;
     if (tool_ == Tool::vehicle) return vehicle.hint() + camera;
+    if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.hint() + camera;
     std::string text;
     switch (tool_) {
     case Tool::select:
@@ -1891,6 +1900,8 @@ void Tools::draw_options() {
     case Tool::bots:
     case Tool::terrain: break; // draw their own
     case Tool::vehicle: vehicle.draw_options(); break;
+    case Tool::roadblock:
+    case Tool::cargo: vehicle_extra.draw_options(); break;
     case Tool::select:
     case Tool::rotate: {
         ImGui::SameLine(0, unit);
@@ -2072,7 +2083,7 @@ void Tools::draw_options() {
         tooltip("Moves a dot along every path. Each part takes the same time here. The script sets the real speed.");
         break;
     }
-    if (tool_ != Tool::select && tool_ != Tool::rotate && tool_ != Tool::points && tool_ != Tool::faces && tool_ != Tool::paint && tool_ != Tool::path && tool_ != Tool::vehicle) {
+    if (tool_ != Tool::select && tool_ != Tool::rotate && tool_ != Tool::points && tool_ != Tool::faces && tool_ != Tool::paint && tool_ != Tool::path && tool_ != Tool::vehicle && tool_ != Tool::roadblock && tool_ != Tool::cargo) {
         ImGui::SameLine(0, unit);
         ImGui::Checkbox("Make several", &several_);
         tooltip("Keeps this tool after each use. Holding Shift does the same.");

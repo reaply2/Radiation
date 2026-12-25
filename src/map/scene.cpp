@@ -175,7 +175,7 @@ const Scene::Changes& Scene::sync(const MapContent& map, const Hidden* hidden) {
             if (moved || fresh) update_bounds(object);
             changes_.updated.push_back(slot);
         }
-        if (e == 0 || (!entity.primitives.empty() && !turning) || entity_hidden) continue;
+        if (e == 0 || (!entity.primitives.empty() && !turning) || (entity.primitives.empty() && area) || entity_hidden) continue;
         bool fresh = false;
         const std::uint32_t slot = slot_for(entity.id, fresh);
         auto& known = entity_keys_[entity.id];

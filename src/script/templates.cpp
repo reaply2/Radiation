@@ -196,21 +196,10 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         body = box;
         return solid(classname, box, options.texture, keys);
     };
-    // Without it nobody sees that there is something to build. As in the maps of
-    // the game: crates to see, and a marker around them that stops players and
-    // that bots look for (SP_misc_constructiblemarker in g_misc.c). The model of
-    // the marker itself would be drawn without its skin, see CG_Mover in cg_ents.c.
-    // Both have one name, and setstate changes everything with that name.
     const auto materials = [&](Vec3 place, const char* whose) -> Status {
-        const std::string id = base + "_materials";
-        if (!catalogue.find("misc_constructiblemarker") || !catalogue.find("misc_gamemodel")) return {};
-        if (auto s = point("misc_gamemodel", place + Vec3{0, 0, 4}, {{"_group", id}, {"targetname", id}, {"model", "models/mapobjects/cmarker/cmarker_crates.md3"}, {"skin", std::string("models/mapobjects/cmarker/") + whose + "_crates.skin"}}); !s) return s;
-        if (auto s = solid("misc_constructiblemarker", {{place.x - 32, place.y - 32, place.z}, {place.x + 32, place.y + 32, place.z + 48}}, "common/clip", {{"_group", id}, {"targetname", id}, {"scriptname", id}, {"target", base + "_area"}, {"description", name}}); !s) return s;
-        const ObjectId marker = out.objects.back();
-        ShapeSpec spec;
-        spec.box = {{place.x - 4, place.y - 4, place.z}, {place.x + 4, place.y + 4, place.z + 8}};
-        const auto origin = add_shape(document, edit, spec, {"common/origin", "common/origin", "common/origin"});
-        return origin ? edit.move_to_entity(*origin, marker) : Status(origin.error());
+        const auto made = add_crates(document, edit, catalogue, base, name, place, whose);
+        if (made) out.objects.insert(out.objects.end(), made->begin(), made->end());
+        return made ? Status() : Status(made.error());
     };
     const auto around = [&](const Aabb& b, double margin) { return Aabb{{b.min.x - margin, b.min.y - margin, b.min.z}, {b.max.x + margin, b.max.y + margin, b.max.z + 32}}; };
 
@@ -361,7 +350,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         }
         const auto status = [&](const char* attack, const char* defend) { return options.listed ? std::string("\t\twm_objective_status @n@ @attack@ ") + attack + "\n\t\twm_objective_status @n@ @defend@ " + defend + "\n" : std::string(); };
         std::string text = "@x@\n{\n\tbuilt final\n\t{\n\t\tsetstate @x@_materials invisible\n\t\twm_announce \"@Attackers@ built the @name@!\"\n" + status("1", "2") + "\t}\n";
-        if (options.can_be_destroyed) text += "\n\tdestroyed final\n\t{\n\t\tsetstate @x@_materials default\n\t\twm_announce \"@Defenders@ destroyed the @name@!\"\n" + status("0", "0") + "\t}\n";
+        if (options.can_be_destroyed) text += "\n\tdeath\n\t{\n\t\tsetstate @x@_materials default\n\t\twm_announce \"@Defenders@ destroyed the @name@!\"\n" + status("0", "0") + "\t}\n";
         script(text + "}\n");
         out.next += "In the game only the crates are there at first, until somebody builds it. The area around it is where engineers can work.";
     } else if (options.id == "command_post") {
@@ -384,7 +373,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
 		wm_announce "@Own@ @name@ is ready. Charge speed is up!"
 	}
 
-	destroyed final
+	death
 	{
 		setstate @x@_materials default
 		sethqstatus @own@ 0
@@ -430,7 +419,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         out.next += "Move the spawn points around it to where there is room for players.";
     } else if (options.brushes.empty() && !options.simple) {
         VehicleSpec spec;
-        spec.kind = options.vehicle, spec.base = base, spec.allies = options.allies_attack, spec.corners = options.route, spec.floor = options.floor;
+        spec.kind = options.vehicle, spec.base = base, spec.allies = options.allies_attack, spec.corners = options.route, spec.floor = options.floor, spec.name = name, spec.health = std::clamp(options.vehicle_health, 0, 100000);
         if (spec.corners.empty()) spec.corners = {at(0, 0, 0), at(768, 0, 0)};
         const auto made = add_vehicle(spec, document, edit, catalogue);
         if (!made) return made.error();
@@ -438,7 +427,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         if (options.listed) {
             if (auto s = numbered(true); !s) return s.error();
         }
-        const auto fresh = add_vehicle_script(graph, *find_vehicle_kind(options.vehicle), {base, name, made->legs, options.speed, options.escorted});
+        const auto fresh = add_vehicle_script(graph, *find_vehicle_kind(options.vehicle), {base, name, made->legs, options.speed, options.escorted, spec.health > 0, 0, "Gold Crate", {}});
         out.events.insert(out.events.end(), fresh.begin(), fresh.end());
         script(std::string("@x@\n{\n\ttrigger arrived\n\t{\n\t\twm_announce \"@Attackers@ brought the @name@ through!\"\n") +
                (options.listed ? "\t\twm_objective_status @n@ @attack@ 1\n\t\twm_objective_status @n@ @defend@ 2\n\t\ttrigger game_manager @done@\n" : "") + "\t}\n}\n");

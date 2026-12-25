@@ -115,6 +115,14 @@ textures/test/last{
     CHECK(parse_shader_script("  // nothing\n")->shaders.empty());
 }
 
+TEST_CASE("A stage of one colour makes the picture that colour", "[assets][shader]") {
+    const auto script = parse_shader_script("a\n{\ncull none\n{\nmap $whiteimage\nblendfunc filter\nrgbGen const ( 1.0 0.5 0 )\n}\n}\nb\n{\n{\nmap $whiteimage\nblendfunc filter\nrgbGen const ( 9 -1\n}\n}\n");
+    REQUIRE(script);
+    REQUIRE(script->shaders.size() == 2);
+    CHECK(script->shaders[0].tint() == std::array<double, 3>{1, 0.25, 0}); // both sides
+    CHECK(script->shaders[1].tint() == std::array<double, 3>{1, 1, 1});
+}
+
 TEST_CASE("The right shader definition and image win", "[assets][shader]") {
     TempDir dir;
     dir.write("etmain/scripts/a.shader", "textures/x\n{\n qer_trans 0.1\n}\ntextures/x\n{\n qer_trans 0.2\n}\n");

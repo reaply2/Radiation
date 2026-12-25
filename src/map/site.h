@@ -27,6 +27,8 @@ std::optional<BuildingSite> building_site(const MapDocument& document, ObjectId 
 // Engineers build this instead. What was built so far becomes a part of the world again.
 Status build_instead(MapDocument& document, MapEdit& edit, const BuildingSite& site, std::span<const ObjectId> objects, const Extent& extent = {});
 Status move_crates(MapDocument& document, MapEdit& edit, const BuildingSite& site, Vec3 place, const Extent& extent = {}); // the middle of their bottom
+// The crates that show where something can be built, with what stops players there. Gives the marker first.
+Result<std::vector<ObjectId>> add_crates(MapDocument& document, MapEdit& edit, const Catalogue& catalogue, const std::string& base, const std::string& name, Vec3 place, const std::string& whose);
 Status fit_area(MapEdit& edit, const BuildingSite& site, const Extent& extent = {}); // around the crates and what is built
 
 } // namespace spline

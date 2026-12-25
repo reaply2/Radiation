@@ -17,9 +17,11 @@ public:
     bool class_list(bool brushes, std::string& chosen);
     std::function<void()> show_models; // in the asset browser
     std::function<void(const BuildingSite&, Tools::Site)> on_site; // the next click changes it
+    std::function<void(const Vehicle&, Tool)> on_vehicle_add; // a roadblock, or gold to steal
     std::function<void(const Vehicle&)> on_vehicle; // its way is changed with the mouse
 
 private:
+    int strength_ = 1000; // of the vehicle, while somebody types
     void draw_map();
     // Of a brush, a patch or an unknown block. Null when it is gone.
     const Primitive* primitive(ObjectId id) const;
@@ -45,7 +47,7 @@ private:
     // What the panel says about the selection. Looking at every side of a
     // large selection takes too long to do it for each picture.
     struct Summary {
-        std::uint64_t selection = UINT64_MAX, document = UINT64_MAX, state = UINT64_MAX;
+        std::uint64_t selection = UINT64_MAX, document = UINT64_MAX, state = UINT64_MAX, script = UINT64_MAX;
         std::vector<ObjectId> entities;
         std::vector<ShaderId> shaders;
         std::vector<FaceRef> faces; // the first two are enough
@@ -54,6 +56,7 @@ private:
         MapStats stats;
         std::optional<BuildingSite> site;
         std::optional<Vehicle> vehicle; // that the first one belongs to
+        std::optional<VehicleSettings> settings;
     };
     void summarize();
     Summary now_;

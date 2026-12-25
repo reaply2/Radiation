@@ -49,7 +49,8 @@ MapNames MapNames::from(const MapContent& map) {
             if (placed) out.places.emplace_back(ascii_lower(*target), origin);
         }
         if (script && !script->empty()) {
-            out.scriptnames.push_back({ascii_lower(*script), classname, entity.id});
+            const std::string* stages = entity.find("desstages");
+            out.scriptnames.push_back({ascii_lower(*script), classname, entity.id, "", stages && !stages->empty() ? 1 : 0});
             if (placed) out.places.emplace_back(ascii_lower(*script), origin);
         }
         if (classname == "team_wolf_objective") {
@@ -295,6 +296,9 @@ private:
             // Only G_ExplodeMissile of ET: Legacy sends it there, and without a stage.
             if (with_.game == GameKind::et260b) add(Severity::warning, "The original game does not send 'destroyed' to a trigger_objective_info, so this never runs.", "Use 'When it is destroyed or dies' of the wall itself.");
             else if (!handler.params.empty()) add(Severity::warning, "A trigger_objective_info gets this without a stage, so this never runs.", "Leave out the stage.", {Kind::remove_value, handler.params[0], {}, {}});
+        } else if (info.name == "destroyed" && std::all_of(things_.begin(), things_.end(), [](const auto& t) { return t.classname == "func_constructible" && t.flags == 0; })) {
+            // func_constructible_explode in g_mover.c sends it only while a stage is left, and then `death`.
+            add(Severity::warning, "The game sends 'destroyed' only to a construction with the key desstages. For this one it sends 'death', so this never runs.", "Use 'When it is destroyed or dies'.", {Kind::name, handler.event, "death", {}});
         } else if (info.name == "activate" && with_.game == GameKind::et260b && !handler.params.empty() && std::none_of(things_.begin(), things_.end(), [](const auto& t) { return t.classname == "func_invisible_user"; })) {
             // multi_trigger in g_trigger.c of the original game sends no team.
             add(Severity::warning, "The original game does not say which team walks into a trigger, so this never runs.", "Leave out the team, and use the keys of the trigger to let in only one team.", {Kind::remove_value, handler.params[0], {}, {}});

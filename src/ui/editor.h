@@ -14,6 +14,7 @@
 #include "render/materials.h"
 #include "script/lesson.h"
 #include "script/templates.h"
+#include "script/vehicle.h"
 #include "ui/bot_session.h"
 #include "ui/script_session.h"
 #include "ui/settings.h"
@@ -164,6 +165,8 @@ public:
     bool can_drive_on(const SceneObject& object) const; // ground, floors and streets, but no models and no areas
     Floor road_floor() const; // the height of such things just below a place
     // Changes the map and the script as one undo step.
+    // Of a vehicle, its roadblocks or its load: the map and the script in one step.
+    bool edit_vehicle(const std::string& what, const std::function<Status(const VehicleWork&)>& change);
     bool edit_both(const std::string& what, const std::function<Status(MapEdit&, Graph&)>& change);
 
     // ---- Changes to the selection, each one undo step

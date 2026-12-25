@@ -122,7 +122,7 @@ Result<MissionResult> add_mission(const MissionSpec& s, MapDocument& document, M
         if (id == "dynamite" || id == "bridge") t += "\t\tsetstate " + base + "_area" + state;
         if (id == "bridge") t += "\t\tsetstate " + base + "_materials" + state;
         if (id == "documents") t += "\t\tsetstate " + base + "_goal" + state;
-        if (id == "vehicle" && s.stages[i].brushes.empty()) t += open ? "\t\ttrigger " + base + " unlock\n" : "\t\taccum $" + base + "_locked set 1\n";
+        if (id == "vehicle" && s.stages[i].brushes.empty()) t += open ? "\t\ttrigger " + base + " unlock\n" : "\t\taccum $" + base + "_locked bitset 0\n";
         else if (id == "vehicle") t += "\t\tsetstate " + base + "_stop1" + state + "\t\tsetstate " + base + "_stop2" + state;
         if (id == "flag") t += "\t\tsetstate " + base + state;
         return t;

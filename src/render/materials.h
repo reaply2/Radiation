@@ -36,8 +36,8 @@ struct Surface {
     double cloud_height = 512;
     std::array<double, 3> fog_color{};
     std::vector<std::string> sky_images; // rt, lf, bk, ft, up, dn or nothing
+    std::array<double, 3> tint{1, 1, 1};
     TexMotion motion;
-
 };
 Surface resolve_surface(const Assets& assets, std::string_view name);
 

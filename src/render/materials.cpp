@@ -33,6 +33,7 @@ Surface resolve_surface(const Assets& assets, std::string_view name) {
     out.self_lit = def.self_lit();
     out.cloud_height = def.cloud_height;
     out.fog_color = def.fog_color;
+    out.tint = def.tint();
     const ShaderStage* stage = def.main_stage();
     const std::string from_stage = stage ? image(stage->map == "-" ? name : std::string_view(stage->map)) : std::string();
     if (stage) {
@@ -148,6 +149,9 @@ void Materials::load(MaterialId id) {
                 if (auto image = decode(loaded.surface.image)) {
                     // As the shader will have it that the compiler gets.
                     if (name.starts_with(pak_folder) && cut_out(*image)) loaded.surface.alpha_above = 0.5f, loaded.surface.two_sided = true;
+                    if (const auto& t = loaded.surface.tint; t != std::array<double, 3>{1, 1, 1}) {
+                        for (std::size_t i = 0; i < image->rgba.size(); ++i) if (i % 4 < 3) image->rgba[i] = static_cast<std::uint8_t>(image->rgba[i] * t[i % 4]);
+                    }
                     loaded.image = std::move(*image);
                 }
             }

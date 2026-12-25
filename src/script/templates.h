@@ -33,6 +33,7 @@ struct TemplateOptions {
     // Of vehicles. With brushes, or with this, it is a simple block with three points to follow.
     bool simple = false;
     std::string vehicle = "truck";  // see vehicle_kinds()
+    int vehicle_health = 0;      // 0 when nothing can damage it
     std::vector<Vec3> route;     // corners of its way. Without them it goes straight on
     double speed = 120;
     bool escorted = true;        // it stands still while nobody is near

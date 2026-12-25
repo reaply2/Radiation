@@ -28,6 +28,7 @@ struct ShaderStage {
     bool clamp = false;
     bool environment = false;
     bool vertex_light = false; // coloured by the light in the corners
+    std::array<double, 3> color{1, 1, 1}; // rgbGen const
     TexMotion motion;
 };
 
@@ -48,6 +49,8 @@ struct ShaderDef {
     const ShaderStage* main_stage() const;
     // The game draws it as bright as its picture, whatever light there is.
     bool self_lit() const;
+    // Stages of one colour that darken what is below them, such as the glass that makes things red.
+    std::array<double, 3> tint() const;
     // How the whole surface mixes with what is behind it. The first stage decides.
     BlendMode blend() const { return stages.empty() ? BlendMode::none : stages.front().blend; }
 };

@@ -25,12 +25,21 @@ Before you press Enter you can still change the way:
 | Backspace or Delete | Removes the point under the mouse, or the last one |
 | Ctrl+Z | Takes the last change back |
 
+## Make it harder
+
+| Button | What it adds |
+|---|---|
+| **Roadblock** | [Barriers on the way](roadblock) that the defenders build and the attackers blow up with dynamite |
+| **Gold** | [Gold that must be stolen](gold) and put on the truck before it leaves |
+
 ## Settings above the map
 
 The green square shows how near a player has to be. It travels along.
 
 - **Truck, Churchill tank or Jagdpanther tank.** They are models of the game, so every player has them.
 - **Escorted by** says whose players make it drive.
+
+- **Can be damaged** lets explosives stop it. See below.
 
 **Speed and more...** has the rest:
 
@@ -39,11 +48,28 @@ The green square shows how near a player has to be. It travels along.
 - **Only while somebody is near**: it stands still when nobody of its team is beside it. Without this, the first one who comes near starts it, and it drives all the way.
 - **Counts for winning** puts it on the list of objectives.
 
+## Damage and repair
+
+With **Can be damaged and repaired**, this happens in the match:
+
+1. Explosives of the other team take away its strength. Bullets do nothing.
+2. At zero it stops and smokes, and everybody reads "The Truck has been damaged!"
+3. An engineer of its own team repairs it with the pliers, standing beside it.
+4. It is as strong as new and drives on when somebody is near.
+
+**Strength** in the Inspector is how much it takes. Dynamite and a panzerfaust do up to 400, a grenade or a satchel up to 250. The truck has 1050, and the tanks have 1200.
+
+![Everything about the vehicle in the Inspector.](vehicle-settings.png)
+
+## A tank instead of a truck
+
+Click the vehicle and choose another **Kind** in the Inspector. Its way, its roadblocks and what you added to the script stay.
+
 ## Change the way later
 
 ![The way again, with a point that was dragged.](vehicle-change.png)
 
-Click the vehicle and press **Change the way...** in the Inspector. Press Enter when it is right. The script follows the new way.
+Click the vehicle and press **Change the way...** in the Inspector. Press Enter, or **Keep the changes**, when it is right. The script follows the new way.
 
 ![The vehicle in the Inspector.](vehicle-inspector.png)
 
@@ -71,7 +97,7 @@ Build it from blocks and select them. Then press **Objective...**, choose **Esco
 
 ## Good to know
 
-- It has no health, so it cannot be destroyed, and needs no repairs.
+- Without **Can be damaged and repaired** nothing can stop it but a roadblock.
 - Keep its way wide. The truck is about 120 units wide, and it crushes players who stand between it and a wall.
 - A point that you add between two others by hand is gone when you change the way. Use the button instead.
 - Its way should be level from left to right. A [road](ground-shapes) is.

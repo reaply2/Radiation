@@ -17,7 +17,7 @@ struct MapNames {
         std::string name, classname;
         ObjectId object = 0;
         std::string target = {}; // small letters, only for targetnames
-        int flags = 0;
+        int flags = 0; // spawnflags of targetnames. Of scriptnames 1 when it is destroyed in stages
     };
     std::vector<Named> targetnames, scriptnames, splines, spawn_areas, objectives; // sorted by name, a name may repeat
     std::vector<Named> triggers; // names that target_script_trigger entities send, with the script name in classname

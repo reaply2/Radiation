@@ -103,6 +103,8 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Hollow, Cut out, Join | | Make a selected block hollow, cut its shape out of what it touches, or make one brush of several |
 | Objective... | F6 | Ready-made objectives, see below |
 | Truck | | A truck or a tank that players escort. Click where it starts, then along the way that it drives, and press Enter |
+| Roadblock | | Click on the way of a truck or a tank. The defenders build barriers there, and the attackers blow them up with dynamite |
+| Gold | | Click where gold lies that the attackers steal and bring to the truck |
 | Path | | Click point after point. Trains and vehicles follow it |
 | More things... | E | All other entities, with a search |
 
@@ -210,9 +212,9 @@ NetRadiant and the game see ordinary brushes and entities.
 | Build a bridge | Engineers build it, and the others can blow it up. Until it is built, the game shows only crates beside it |
 | Command post | Either team can build it. Until then the game shows crates in its place |
 | Capture a flag | Who touches it gets the spawn points around it |
-| Escort a vehicle | A truck or a tank of the game drives while an attacker is near, and stands still when nobody is. Draw its way with the button **Truck**. It has no health and needs no repairs |
+| Escort a vehicle | A truck or a tank of the game drives while an attacker is near, and stands still when nobody is. Draw its way with the button **Truck**. It can be damaged and repaired |
 
-**Truck** draws a way: click along the ground, drag a point to move it, click the line for a point between, and press Backspace to remove one. Corners become round, and the way follows hills and bridges. Select the vehicle later and press **Change the way...** in the Inspector. The script then follows the new way, and nodes that you put between two parts of it stay there.
+**Truck** draws a way: click along the ground, drag a point to move it, click the line for a point between, and press Backspace to remove one. Corners become round, and the way follows hills and bridges. Select the vehicle later and press **Change the way...** in the Inspector. The script then follows the new way, and nodes that you put between two parts of it stay there. The Inspector also changes its kind and its strength, and lists its roadblocks and its load. After you dragged a roadblock, press **Fit roadblocks to the way**.
 
 The others get a new block, which you can change afterwards. When you have shapes of your own selected, the window asks whether to use those instead. They then go away when the objective is destroyed. The ground cannot be used, because the whole ground would go away.
 

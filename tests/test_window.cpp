@@ -2096,6 +2096,79 @@ TEST_CASE("A truck gets its way with a few clicks, and another one later", "[win
     CHECK(w.tools().vehicle.corners().size() == 1);
 }
 
+TEST_CASE("A roadblock and gold come with one click each, and the truck becomes a tank", "[window][vehicle]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    REQUIRE(editor.edit("Floor", [&](MapEdit& e) -> Status {
+        ShapeSpec spec;
+        spec.box = {{-1500, -1500, -16}, {1500, 1500, 0}};
+        const auto made = add_shape(editor.document(), e, spec, {"common/caulk", "common/caulk", "common/caulk"});
+        return made ? Status() : Status(made.error());
+    }));
+    editor.select({});
+    w.look({0, -200, 2200}, 90, -89);
+    const auto find = [&]() -> std::optional<Vehicle> {
+        for (const Entity& e : editor.document().content().entities) if (e.find("_vehicle")) return find_vehicle(editor.document().content(), e.id);
+        return std::nullopt;
+    };
+    // Without a vehicle the tools say what is missing, and change nothing.
+    const std::size_t before = editor.document().content().entities.size();
+    w.run("tool.roadblock");
+    w.click(w.at({0, 0, 0}));
+    CHECK(editor.document().content().entities.size() == before);
+    CHECK(w.tools().vehicle_extra.hint().find("first") != std::string::npos);
+    w.run("tool.vehicle");
+    for (const Vec3 p : {Vec3{-900, -400, 0}, Vec3{700, -400, 0}, Vec3{700, 700, 0}}) w.click(w.at(p));
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    REQUIRE(find());
+    CHECK(find()->health == 1050); // can be damaged, unless somebody says no
+    w.run("tool.roadblock");
+    w.mouse(w.at({200, -360, 0}));
+    w.keep("out/roadblock_tool.png");
+    w.click(w.at({200, -360, 0}));
+    script_settle(w);
+    REQUIRE(find()->blocks.size() == 1);
+    CHECK(length(find()->blocks[0].at - Vec3{200, -400, 0}) < 16);
+    CHECK(w.tools().tool() == Tool::roadblock);
+    w.click(w.at({-880, -400, 0})); // too close to the start
+    CHECK(find()->blocks.size() == 1);
+    w.run("tool.cargo");
+    w.mouse(w.at({-600, 500, 0}));
+    w.keep("out/gold_tool.png");
+    w.click(w.at({-600, 500, 0}));
+    script_settle(w);
+    CHECK(w.tools().tool() == Tool::select);
+    REQUIRE(find()->crates == 2);
+    CHECK(find_vehicle_drive(editor.script.graph(), find()->base)->crates == 2);
+    editor.select({find()->body});
+    script_settle(w);
+    w.keep("out/vehicle_panel.png");
+    // One step back for each.
+    editor.undo();
+    CHECK(find()->crates == 0);
+    CHECK(find()->blocks.size() == 1);
+    // As a tank, through the tool: the way, the roadblock and the script stay.
+    w.tools().change_vehicle(*find());
+    w.tools().vehicle.options.vehicle = "churchill";
+    script_settle(w);
+    w.keep("out/vehicle_as_tank.png");
+    w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+    script_settle(w);
+    REQUIRE(find());
+    CHECK(std::string(find()->kind->id) == "churchill");
+    CHECK(find()->health == 1200);
+    CHECK(find()->blocks.size() == 1);
+    CHECK(w.tools().vehicle.options.vehicle == "truck"); // of the next one
+    for (const auto& p : editor.script.checked().problems) {
+        UNSCOPED_INFO(p.message);
+        CHECK(p.severity != Severity::error);
+    }
+    editor.undo();
+    CHECK(std::string(find()->kind->id) == "truck");
+}
+
 TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
     const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
     if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
@@ -2118,9 +2191,35 @@ TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
     const char* kind = std::getenv("SPLINE_VEHICLE");
     TemplateOptions o;
     o.id = "vehicle", o.name = "Truck", o.vehicle = kind ? kind : "truck", o.route = {{300, 300, 0}, {1500, 300, 0}, {1500, 1500, 0}};
+    const bool full = std::getenv("SPLINE_FULL"); // damaged and repaired, a roadblock, and gold in the truck
+    if (full) o.vehicle_health = find_vehicle_kind(o.vehicle)->health;
     REQUIRE(editor.add_objective(o));
+    if (full) {
+        const auto vehicle = [&] {
+            for (const Entity& e : editor.document().content().entities) if (e.find("_vehicle")) return *find_vehicle(editor.document().content(), e.id);
+            return Vehicle{};
+        };
+        RoadblockSpec wall;
+        wall.base = "roadblock_1", wall.at = {1500, 1100, 0};
+        REQUIRE(editor.edit_vehicle("Roadblock", [&](const VehicleWork& x) { const auto r = block_vehicle(x, vehicle(), wall); return r ? Status() : Status(r.error()); }));
+        if (o.vehicle == "truck") REQUIRE(editor.edit_vehicle("Gold", [&](const VehicleWork& x) { return load_vehicle(x, vehicle(), 2, {600, 700, 0}, "Gold Crate"); }));
+    }
     // Stands in for a player: near for a while, then away, then near again.
-    REQUIRE(editor.script.edit("Try it", [](Graph& g) {
+    if (full) REQUIRE(editor.script.edit("Try it", [&](Graph& g) {
+        std::string t = "helper\n{\n\tspawn\n\t{\n\t\twait 2000\n";
+        for (int i = 0; i < 28; ++i) {
+            if (i == 1) t += "\t\tconstruct roadblock_1\n";
+            if (i == 1 && o.vehicle == "truck") t += "\t\ttrigger truck_1 load\n";
+            if (i == 2 && o.vehicle == "truck") t += "\t\ttrigger truck_1 load\n";
+            if (i == 5) t += "\t\tkill truck_1\n";
+            if (i == 9) t += "\t\tconstruct truck_1_repair\n";
+            if (i == 20) t += "\t\talertentity bang\n";
+            t += "\t\ttrigger truck_1 near\n\t\twait 1000\n";
+        }
+        add_script_text(g, t + "\t}\n}\n");
+        return Status{};
+    }));
+    else REQUIRE(editor.script.edit("Try it", [](Graph& g) {
         std::string t = "helper\n{\n\tspawn\n\t{\n\t\twait 2000\n";
         for (int i = 0; i < 26; ++i) t += i == 6 ? "\t\twait 6000\n\t\tsetglobalfog 1 1000\n" : "\t\ttrigger truck_1_area near_now\n\t\twait 1000\n";
         add_script_text(g, t + "\t}\n}\ntruck_1_area\n{\n\ttrigger near_now\n\t{\n\t\ttrigger truck_1 near\n\t}\n}\n");
@@ -2134,6 +2233,16 @@ TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
     }));
     script_settle(w);
     for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s %s\n", p.message.c_str(), p.hint.c_str());
+    // Only dynamite of a player breaks a roadblock. Here an explosion of the map does, so any explosive may.
+    // With "kill" the game would send no event, see G_Damage in g_combat.c.
+    if (full) REQUIRE(editor.edit("Bang", [&](MapEdit& e) -> Status {
+        const auto id = e.add_entity("target_effect");
+        if (!id) return id.error();
+        for (const auto& [key, value] : {std::pair{"origin", "1500 1100 80"}, {"targetname", "bang"}, {"spawnflags", "2"}, {"dmg", "400"}}) if (auto s = e.set_key(*id, key, value); !s) return s;
+        for (const Entity& x : editor.document().content().entities) if (const std::string* t = x.find("targetname"); t && *t == "roadblock_1") return e.set_key(x.id, "constructible_weaponclass", "1");
+        return {};
+    }));
+    script_settle(w);
     w.app->settle(20);
     w.look({60, -100, 330}, 45, -32);
     w.app->settle(10);
@@ -2142,6 +2251,17 @@ TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
     w.look({330, 20, 130}, 70, -12);
     w.app->settle(10);
     w.keep((std::string(folder) + "/truck2.png").c_str());
+    if (full) {
+        w.look({130, 180, 190}, 38, -30);
+        w.app->settle(10);
+        w.keep((std::string(folder) + "/truck3.png").c_str());
+        w.look({1230, 780, 190}, 48, -20);
+        w.app->settle(10);
+        w.keep((std::string(folder) + "/truck4.png").c_str());
+        w.look({330, 480, 170}, 40, -25);
+        w.app->settle(10);
+        w.keep((std::string(folder) + "/truck5.png").c_str());
+    }
     w.app->workbench().actions().run("play.compile");
     for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
     INFO(play.verdict());
@@ -2157,7 +2277,7 @@ TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
     const auto lived = [&] { return output.find("Received signal 11") == std::string::npos && output.find("Game Initialization completed") != std::string::npos; };
     for (int run = 0; run < 25; ++run) {
         output.clear();
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(48);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(full ? 45 : 48);
         static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
         if (lived()) break;
     }
@@ -2165,6 +2285,10 @@ TEST_CASE("The real game drives the vehicles", "[.][realtruck]") {
     CHECK(lived());
     CHECK(output.find("GScript Action: attachtotag truck_1") != std::string::npos);
     CHECK(output.find("truck_1_way3") != std::string::npos);
+    if (full) for (const char* said : {"The Truck has been damaged!", "Axis built the Roadblock!", "A roadblock stops the Truck!", "Allies destroyed the Roadblock!"}) {
+        INFO(said);
+        CHECK(output.find(said) != std::string::npos);
+    }
     CHECK(output.find("brought the Truck through") != std::string::npos);
 }
 
