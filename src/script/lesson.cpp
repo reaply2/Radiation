@@ -456,6 +456,23 @@ NodeId add_graph(Graph& to, const Graph& part) {
     return first;
 }
 
+std::string step_words(const SimStep& s, const Graph& graph, const CompiledGraph& compiled, const ScriptCatalogue& catalogue) {
+    const NodeId id = compiled.node_at(s.place);
+    const GraphNode* node = id ? graph.find(id) : nullptr;
+    switch (s.kind) {
+    case SimStep::Kind::event: return node && node->kind == NodeKind::event ? node_title(*node, catalogue) + (map_event(node->name) ? "" : ": " + node->block) + (node->args.empty() || map_event(node->name) ? "" : " (" + node->args[0] + ")") : "";
+    case SimStep::Kind::action: {
+        if (!node || node->kind == NodeKind::event) return {};
+        const std::string detail = node_summary(*node, catalogue);
+        return "    " + node_title(*node, catalogue) + (detail.empty() ? "" : ":  " + detail);
+    }
+    case SimStep::Kind::note:
+    case SimStep::Kind::error: return "    " + s.text;
+    case SimStep::Kind::discarded: return node && node->kind == NodeKind::action && graph.next(id) ? "    The rest of what ran before is skipped." : "";
+    default: return {};
+    }
+}
+
 bool lesson_worked(const Lesson& lesson, const SimResult& result) {
     std::size_t next = 0;
     for (const SimStep& s : result.steps) {

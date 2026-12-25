@@ -1,5 +1,7 @@
 # The editor
 
+> The manual for people who use the editor is in the editor itself: **Help > Manual**, or F1. It has a page with pictures for every feature and every script node. Its texts are in [manual](manual), see [ADR 15](adr/0015-manual.md). This file is the short version.
+
 Start `SplineEditor.exe` (Windows) or `SplineEditor` (Linux) from `build/<preset>/bin`. You can also give it a map: `SplineEditor my.map`, or drop a `.map` file on the window.
 
 ## First start

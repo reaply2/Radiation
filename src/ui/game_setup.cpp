@@ -74,7 +74,7 @@ void GameSetup::look() {
     looking_ = true;
     editor_.jobs.submit("Look for games", [this, profiles = profiles_, request = ++request_, again = !looked_, &jobs = editor_.jobs](Job&) {
         auto found = std::make_shared<std::vector<FoundGame>>();
-        if (again) *found = find_installed_games();
+        if (again) *found = find();
         std::vector<std::string> status;
         std::vector<std::vector<std::string>> mods;
         for (const GameProfile& p : profiles) {

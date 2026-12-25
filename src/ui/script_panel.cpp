@@ -1332,6 +1332,9 @@ void ScriptPanel::draw_canvas_menu() {
     if (selected_.size() == 1 && on_lesson) {
         if (const GraphNode* n = script.graph().find(*selected_.begin()); n && on_lesson(*n, true) && ImGui::MenuItem("Learn this node")) on_lesson(*n, false);
     }
+    if (selected_.size() == 1 && on_manual) {
+        if (const GraphNode* n = script.graph().find(*selected_.begin()); n && ImGui::MenuItem("Read about it in the manual", "F1")) on_manual(*n);
+    }
     if (ImGui::MenuItem("Add note")) {
         script.edit("Add note", [&](Graph& g) {
             GraphNode n;
@@ -1674,6 +1677,11 @@ void ScriptPanel::draw_node_settings(const GraphNode& n) {
     if (on_lesson && on_lesson(node, true)) {
         if (ImGui::Button("Learn this node")) on_lesson(node, false);
         tooltip("A short guided lesson about it, on a practice map.");
+        ImGui::SameLine();
+    }
+    if (on_manual) {
+        if (ImGui::Button("Manual")) on_manual(node);
+        tooltip("Its page in the manual, with all settings, an example and what to look out for. F1 opens it as well.");
     } else ImGui::NewLine();
     ImGui::Spacing();
     if (node.kind == NodeKind::event && !map_event(node.name)) {
@@ -2379,24 +2387,9 @@ std::optional<SimEvent> ScriptPanel::event_of(const GraphNode& n) const {
     return e;
 }
 
-std::string ScriptPanel::plain_step(const SimStep& s) const {
-    if (!tested_) return {};
-    const NodeId id = tested_->compiled.node_at(s.place);
-    const GraphNode* node = id ? tested_->graph.find(id) : nullptr;
-    const ScriptCatalogue& catalogue = *editor_.script.catalogue;
-    switch (s.kind) {
-    case SimStep::Kind::event: return node && node->kind == NodeKind::event ? node_title(*node, catalogue) + (map_event(node->name) ? "" : ": " + node->block) + (node->args.empty() || map_event(node->name) ? "" : " (" + node->args[0] + ")") : "";
-    case SimStep::Kind::action: {
-        if (!node || node->kind == NodeKind::event) return {};
-        const std::string detail = node_summary(*node, catalogue);
-        return "    " + node_title(*node, catalogue) + (detail.empty() ? "" : ":  " + detail);
-    }
-    case SimStep::Kind::note:
-    case SimStep::Kind::error: return "    " + s.text;
-    case SimStep::Kind::discarded: return node && node->kind == NodeKind::action && tested_->graph.next(id) ? "    The rest of what ran before is skipped." : "";
-    default: return {};
-    }
-}
+const GraphNode* ScriptPanel::selected_node() const { return selected_.size() == 1 ? editor_.script.graph().find(*selected_.begin()) : nullptr; }
+
+std::string ScriptPanel::plain_step(const SimStep& s) const { return tested_ ? step_words(s, tested_->graph, tested_->compiled, *editor_.script.catalogue) : std::string(); }
 
 std::vector<std::string> ScriptPanel::plain_result() const {
     std::vector<std::string> out;

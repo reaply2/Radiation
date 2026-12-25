@@ -27,6 +27,19 @@ std::filesystem::path path_from_utf8(std::string_view text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 
+std::string url_of_file(const std::filesystem::path& file) {
+    std::string out = "file://";
+    const std::string path = path_to_utf8(file);
+    if (!path.starts_with("//")) out += path.starts_with("/") ? "" : "/"; // //server/folder has its host already
+    else out.resize(5);
+    for (const char c : path) {
+        const auto u = static_cast<unsigned char>(c);
+        if ((u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || std::string_view("/:-_.~").find(c) != std::string_view::npos) out += c;
+        else out += '%', out += "0123456789ABCDEF"[u >> 4], out += "0123456789ABCDEF"[u & 15];
+    }
+    return out;
+}
+
 std::string path_to_utf8(const std::filesystem::path& path) {
     const std::u8string text = path.generic_u8string();
     return {reinterpret_cast<const char*>(text.data()), text.size()};

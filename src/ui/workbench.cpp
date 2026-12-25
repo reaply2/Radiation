@@ -3,6 +3,7 @@
 #include "core/build_info.h"
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "script/manual.h"
 #include "ui/theme.h"
 
 #include <SDL3/SDL.h>
@@ -26,6 +27,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
     : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_) {
+    manual_ = program_folder / "manual";
     release_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.find_skies = [this] {
@@ -81,6 +83,7 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         if (lesson && !only_ask) show_learn(), learn_.start(*lesson);
         return lesson != nullptr;
     };
+    script_.on_manual = [this](const GraphNode& node) { open_manual(manual_page(manual_key(node, *editor_.script.catalogue))); };
     learn_.when_saved = [this](std::function<void()> then) { when_saved(std::move(then)); };
     learn_.on_script = [this] { show_script(); };
     learn_.on_play = [this] { actions_.run("play.play"); };
@@ -239,6 +242,8 @@ void Workbench::add_actions() {
     actions_.add({"bots.generate", "Generate waypoints", "Looks where players can go in this map. Waypoints that you made stay.", 0, 0, [this] { show_bots(); editor_.bots.generate({}); }, [this] { return !editor_.bots.generating(); }, {}});
     actions_.add({"help.first_map", "Your first map", "A list of steps from an empty map to playing it with bots. It notices what you have done.", 0, 0, [this] { guide_.open = !guide_.open; }, {}, [this] { return guide_.open; }});
     actions_.add({"help.learn", "Learn scripting", "Guided lessons for every script node, on a small practice map. They show you where to click.", 0, 0, [this] { learn_.list(), show_learn(); }, {}, {}});
+    actions_.add({"help.pages", "All pages of the manual", "Its first page, with the list and the search.", 0, 0, [this] { open_manual("index"); }, {}, {}});
+    actions_.add({"help.manual", "Manual", "Every node and every feature with pictures and examples. Opens the page about the node or the tool that is chosen.", ImGuiKey_F1, 0, [this] { open_manual(); }, {}, {}});
     actions_.add({"window.script", "Script", "What happens in the map: events, doors, objectives, winning.", ImGuiKey_F4, 0, [this] { show_script(); }, {}, {}});
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
@@ -255,6 +260,52 @@ void Workbench::add_actions() {
     panel("window.messages", "Messages", &show_messages_);
     actions_.add({"window.reset", "Reset layout", "Puts all panels back where they were at the first start.", 0, 0, [this] { reset_layout_ = true; }, {}, {}});
     actions_.add({"help.about", "About SplineEditor", "", 0, 0, [this] { show_about_ = true; }, {}, {}});
+}
+
+std::string Workbench::manual_page_in_hand() const {
+    if (script_.focused()) {
+        const GraphNode* node = script_.selected_node();
+        return node ? manual_page(manual_key(*node, *editor_.script.catalogue)) : "script-window";
+    }
+    if (bots_.focused()) return "bots";
+    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}};
+    if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
+        const std::string name = window->RootWindow->Name;
+        for (const auto& [begin, page] : windows) if (name.starts_with(begin)) return page;
+    }
+    const Tools& tools = const_cast<Viewports&>(views_).tools();
+    switch (tools.tool()) {
+    case Tool::select: return "select";
+    case Tool::rotate: return "rotate";
+    case Tool::faces: return "faces";
+    case Tool::points: return "corners";
+    case Tool::cut: return "cut";
+    case Tool::paint: return "texture";
+    case Tool::opening: return "door";
+    case Tool::room: return "room";
+    case Tool::block: return "block";
+    case Tool::ramp:
+    case Tool::stairs: return "stairs";
+    case Tool::cylinder:
+    case Tool::cone:
+    case Tool::arch:
+    case Tool::curve: return "round-shapes";
+    case Tool::entity: return "things";
+    case Tool::path: return "path";
+    case Tool::terrain: return "ground";
+    case Tool::site: return "buildable";
+    case Tool::bots: return "waypoints";
+    }
+    return "index";
+}
+
+void Workbench::open_manual(std::string page) {
+    if (page.empty()) page = manual_page_in_hand();
+    std::error_code ec;
+    fs::path file = manual_ / path_from_utf8(page + ".html");
+    if (!fs::exists(file, ec)) file = manual_ / "index.html";
+    if (!fs::exists(file, ec)) return editor_.report({ErrorCode::not_found, "The manual is missing.", path_to_utf8(manual_), "Install SplineEditor again, or build the target spline_manual_pages."});
+    if (open_page) open_page(file);
 }
 
 void Workbench::when_saved(std::function<void()> then) {
@@ -323,7 +374,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
-        items({"help.first_map", "help.learn", "", "help.about"});
+        items({"help.manual", "help.pages", "", "help.first_map", "help.learn", "", "help.about"});
         ImGui::EndMenu();
     }
     const std::string title = editor_.title() + (editor_.modified() ? " *" : "");
@@ -917,7 +968,7 @@ void Workbench::draw_play_options() {
     changed |= ImGui::Combo("##class", &s.play.player_class, "Soldier\0Medic\0Engineer\0Field ops\0Covert ops\0");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    label("Bots", "Omni-bot plays along. It needs waypoints for the map, which the editor will make later.");
+    label("Bots", "Omni-bot plays along. It needs waypoints for the map. When there are none, Play makes temporary ones.");
     ImGui::SetNextItemWidth(unit * 9);
     ImGui::SliderInt("##bots", &s.play.bots, 0, 20);
     changed |= ImGui::IsItemDeactivatedAfterEdit();

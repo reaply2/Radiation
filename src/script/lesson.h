@@ -74,6 +74,9 @@ Result<Graph> lesson_end(const Lesson& lesson, const ScriptCatalogue& catalogue)
 std::vector<SimEvent> lesson_events(const Lesson& lesson, const LessonState& state);
 // Puts a whole graph below another one, with its numbers and functions. Gives its first event.
 NodeId add_graph(Graph& to, const Graph& part);
+// One step of a test run in plain words, with four spaces in front of what an
+// event does. Empty when nobody needs to know.
+std::string step_words(const SimStep& step, const Graph& graph, const CompiledGraph& compiled, const ScriptCatalogue& catalogue);
 // Did it show what it should?
 bool lesson_worked(const Lesson& lesson, const SimResult& result);
 

@@ -15,7 +15,7 @@ add_library(spline_map STATIC
     map/landscape.cpp map/mesh.cpp map/parser.cpp map/prefab.cpp map/scene.cpp map/shapes.cpp map/site.cpp map/sky.cpp map/solid.cpp map/terrain.cpp map/texture.cpp map/tokenizer.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(spline_script STATIC script/assist.cpp script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/ideas.cpp script/lesson.cpp script/map_helpers.cpp script/node_list.cpp script/practice.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
+add_library(spline_script STATIC script/assist.cpp script/catalogue.cpp script/check.cpp script/graph.cpp script/graph_compile.cpp script/graph_file.cpp script/ideas.cpp script/lesson.cpp script/manual.cpp script/map_helpers.cpp script/node_list.cpp script/practice.cpp script/templates.cpp script/script.cpp script/script_file.cpp script/simulate.cpp script/trace.cpp)
 target_link_libraries(spline_script PUBLIC spline_map PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_bots STATIC bots/bot_files.cpp bots/bot_script.cpp bots/goals.cpp bots/nav_generate.cpp bots/nav_world.cpp bots/routes.cpp bots/suggest.cpp bots/way.cpp)
@@ -64,5 +64,9 @@ endif()
 # Makes data/catalogue from the game sources. Run by hand when they change.
 add_executable(spline_catalogue ${PROJECT_SOURCE_DIR}/tools/make_catalogue.cpp)
 target_link_libraries(spline_catalogue PRIVATE spline_core nlohmann_json::nlohmann_json)
+# The manual, beside the programs. docs/manual has its texts and pictures.
+add_executable(spline_manual ${PROJECT_SOURCE_DIR}/tools/make_manual.cpp)
+target_link_libraries(spline_manual PRIVATE spline_script)
+add_custom_target(spline_manual_pages ALL COMMAND spline_manual ${PROJECT_SOURCE_DIR}/docs/manual ${PROJECT_SOURCE_DIR}/data/catalogue ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/manual VERBATIM)
 add_executable(spline_script_source ${PROJECT_SOURCE_DIR}/tools/read_script_source.cpp)
 target_link_libraries(spline_script_source PRIVATE spline_core nlohmann_json::nlohmann_json)

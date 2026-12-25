@@ -46,6 +46,8 @@ cmake --build --preset linux-release --target package_all   # the installer, in 
 ./build/linux-debug/bin/spline-mcp --attach        # works in the open editor, see docs/mcp.md
 # The names of script events and actions, from copies of the game sources. A test compares them with script.json:
 ./build/linux-debug/bin/spline_script_source <Enemy-Territory>/src/game <etlegacy>/src/game data/catalogue/script_source.json --check
+# The pictures of the manual, after the look of the editor has changed (docs/adr/0015-manual.md):
+SPLINE_MANUAL=<full path of docs/manual> ./build/windows-release/bin/spline_window_tests "[manual-pictures]"
 # The map compiler, from a copy of the netradiant-custom source:
 cmake -S tools/q3map2 -B build/q3map2 -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<source> -DSTB=<folder with stb_image.h> && cmake --build build/q3map2
 ```

@@ -21,6 +21,7 @@ public:
     GameSetup(Editor& editor, SDL_Window* window) : editor_(editor), window_(window) {}
     void open();
     bool is_open() const { return open_; }
+    std::function<std::vector<FoundGame>()> find = find_installed_games; // pictures for the manual show nobody's folders
     void draw();
 
 private:

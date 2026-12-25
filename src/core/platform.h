@@ -9,6 +9,7 @@ namespace spline {
 
 // Paths are UTF-8 at every boundary (JSON, logs, map files) and native inside.
 std::filesystem::path path_from_utf8(std::string_view text);
+std::string url_of_file(const std::filesystem::path& file); // file:///C:/My%20maps/a.html
 std::string path_to_utf8(const std::filesystem::path& path); // forward slashes
 
 // ASCII only, which is how the game compares names.

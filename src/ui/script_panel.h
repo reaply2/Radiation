@@ -64,6 +64,8 @@ public:
     std::optional<SimEvent> event_of(const GraphNode& node) const; // to let it happen in a test run
     std::function<void()> on_learn;                       // the list of lessons
     std::function<bool(const GraphNode&, bool)> on_lesson; // about this node. Only asks when the second one is true
+    std::function<void(const GraphNode&)> on_manual;       // opens its page
+    const GraphNode* selected_node() const; // null when not exactly one is
     std::function<void()> on_objective;
 
     // For tests: where these are on the screen.

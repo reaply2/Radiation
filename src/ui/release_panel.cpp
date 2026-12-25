@@ -253,7 +253,7 @@ void ReleasePanel::draw() {
         else ImGui::TextDisabled("Quality: %s", quality.c_str());
         if (result_) {
             ImGui::TextWrapped("%s, %zu files, %.1f MB", path_to_utf8(made_).c_str(), result_->files.size(), static_cast<double>(result_->size) / 1048576);
-            if (ImGui::Button("Open its folder")) SDL_OpenURL(("file:///" + path_to_utf8(made_.parent_path())).c_str());
+            if (ImGui::Button("Open its folder")) SDL_OpenURL(url_of_file(made_.parent_path()).c_str());
             ImGui::PushTextWrapPos(0);
             if (result_->missing.empty()) ImGui::TextColored(colors::good, "Nothing is missing.");
             else ImGui::TextColored(colors::warning, "Missing:");

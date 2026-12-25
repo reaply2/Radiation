@@ -1,0 +1,830 @@
+[
+ {
+  "help": "Starts an empty map.",
+  "id": "file.new",
+  "keys": "Ctrl+N",
+  "name": "New map"
+ },
+ {
+  "help": "",
+  "id": "file.open",
+  "keys": "Ctrl+O",
+  "name": "Open map..."
+ },
+ {
+  "help": "Older versions stay in the .spline-backup folder beside the map.",
+  "id": "file.save",
+  "keys": "Ctrl+S",
+  "name": "Save map"
+ },
+ {
+  "help": "",
+  "id": "file.save_as",
+  "keys": "Ctrl+Shift+S",
+  "name": "Save map as..."
+ },
+ {
+  "help": "Where the textures, models and sounds come from.",
+  "id": "file.games",
+  "keys": "",
+  "name": "Game folders..."
+ },
+ {
+  "help": "Reads all game folders again. Changes there are also noticed without this.",
+  "id": "file.reload_assets",
+  "keys": "F5",
+  "name": "Reload game files"
+ },
+ {
+  "help": "",
+  "id": "file.quit",
+  "keys": "Ctrl+Q",
+  "name": "Quit"
+ },
+ {
+  "help": "",
+  "id": "edit.undo",
+  "keys": "Ctrl+Z",
+  "name": "Undo"
+ },
+ {
+  "help": "",
+  "id": "edit.redo",
+  "keys": "Ctrl+Y",
+  "name": "Redo"
+ },
+ {
+  "help": "Stops the running drag, then the tool, then the selection.",
+  "id": "edit.deselect",
+  "keys": "Escape",
+  "name": "Cancel or deselect"
+ },
+ {
+  "help": "",
+  "id": "edit.confirm",
+  "keys": "Enter",
+  "name": "Finish the cut or path"
+ },
+ {
+  "help": "",
+  "id": "edit.cut",
+  "keys": "Ctrl+X",
+  "name": "Cut"
+ },
+ {
+  "help": "As map text, which NetRadiant can paste too.",
+  "id": "edit.copy",
+  "keys": "Ctrl+C",
+  "name": "Copy"
+ },
+ {
+  "help": "At the mouse after a right click, or else in the same place.",
+  "id": "edit.paste",
+  "keys": "Ctrl+V",
+  "name": "Paste"
+ },
+ {
+  "help": "Shift+drag in the map does the same.",
+  "id": "edit.duplicate",
+  "keys": "Ctrl+D",
+  "name": "Duplicate"
+ },
+ {
+  "help": "",
+  "id": "edit.delete",
+  "keys": "Delete",
+  "name": "Delete"
+ },
+ {
+  "help": "",
+  "id": "edit.select_all",
+  "keys": "Ctrl+A",
+  "name": "Select all"
+ },
+ {
+  "help": "",
+  "id": "edit.invert",
+  "keys": "Ctrl+I",
+  "name": "Invert selection"
+ },
+ {
+  "help": "",
+  "id": "edit.same_texture",
+  "keys": "",
+  "name": "Select everything with the same texture"
+ },
+ {
+  "help": "One step of the grid, as seen from above and from where you look.",
+  "id": "edit.left",
+  "keys": "LeftArrow",
+  "name": "Move left"
+ },
+ {
+  "help": "One step of the grid, as seen from above and from where you look.",
+  "id": "edit.right",
+  "keys": "RightArrow",
+  "name": "Move right"
+ },
+ {
+  "help": "One step of the grid, as seen from above and from where you look.",
+  "id": "edit.up",
+  "keys": "UpArrow",
+  "name": "Move away"
+ },
+ {
+  "help": "One step of the grid, as seen from above and from where you look.",
+  "id": "edit.down",
+  "keys": "DownArrow",
+  "name": "Move closer"
+ },
+ {
+  "help": "One step of the grid, as seen from above and from where you look.",
+  "id": "edit.raise",
+  "keys": "PageUp",
+  "name": "Move up"
+ },
+ {
+  "help": "One step of the grid, as seen from above and from where you look.",
+  "id": "edit.lower",
+  "keys": "PageDown",
+  "name": "Move down"
+ },
+ {
+  "help": "A quarter turn, seen from above.",
+  "id": "edit.turn_left",
+  "keys": "",
+  "name": "Turn left"
+ },
+ {
+  "help": "A quarter turn, seen from above.",
+  "id": "edit.turn_right",
+  "keys": "",
+  "name": "Turn right"
+ },
+ {
+  "help": "",
+  "id": "edit.mirror_x",
+  "keys": "",
+  "name": "Mirror X"
+ },
+ {
+  "help": "",
+  "id": "edit.mirror_y",
+  "keys": "",
+  "name": "Mirror Y"
+ },
+ {
+  "help": "",
+  "id": "edit.mirror_z",
+  "keys": "",
+  "name": "Mirror Z"
+ },
+ {
+  "help": "Moves all corners to the nearest grid points.",
+  "id": "edit.snap",
+  "keys": "",
+  "name": "Put on grid"
+ },
+ {
+  "help": "Turns a solid brush into a room with walls.",
+  "id": "edit.hollow",
+  "keys": "",
+  "name": "Hollow"
+ },
+ {
+  "help": "Removes the shape of the selected brushes from everything that they touch.",
+  "id": "edit.carve",
+  "keys": "",
+  "name": "Cut out"
+ },
+ {
+  "help": "Makes one brush of several, if the result has no dents.",
+  "id": "edit.join",
+  "keys": "",
+  "name": "Join"
+ },
+ {
+  "help": "Everything selected falls down until it stands on something.",
+  "id": "edit.drop",
+  "keys": "End",
+  "name": "Drop to the ground"
+ },
+ {
+  "help": "Many copies in a row, as stairs, or in a circle, such as fence posts or columns.",
+  "id": "edit.repeat",
+  "keys": "Ctrl+Shift+D",
+  "name": "Repeat..."
+ },
+ {
+  "help": "Ties everything that is selected together. One click then selects all of it, and a second click one part.",
+  "id": "edit.group",
+  "keys": "Ctrl+G",
+  "name": "Group"
+ },
+ {
+  "help": "Takes the group apart. Everything in it stays where it is.",
+  "id": "edit.ungroup",
+  "keys": "Ctrl+Shift+G",
+  "name": "Ungroup"
+ },
+ {
+  "help": "For small things that do not close a room.",
+  "id": "edit.detail",
+  "keys": "",
+  "name": "Make detail"
+ },
+ {
+  "help": "For the walls that close the map.",
+  "id": "edit.structural",
+  "keys": "",
+  "name": "Make structural"
+ },
+ {
+  "help": "The first of two selected entities will trigger the second.",
+  "id": "edit.connect",
+  "keys": "Ctrl+K",
+  "name": "Connect"
+ },
+ {
+  "help": "Once on every selected side.",
+  "id": "edit.fit",
+  "keys": "",
+  "name": "Fit texture"
+ },
+ {
+  "help": "",
+  "id": "edit.apply_texture",
+  "keys": "",
+  "name": "Use current texture on selection"
+ },
+ {
+  "help": "Only in the editor. The game still has it.",
+  "id": "edit.hide",
+  "keys": "Ctrl+H",
+  "name": "Hide"
+ },
+ {
+  "help": "",
+  "id": "edit.hide_others",
+  "keys": "Ctrl+Shift+H",
+  "name": "Hide everything else"
+ },
+ {
+  "help": "",
+  "id": "edit.show_all",
+  "keys": "Shift+H",
+  "name": "Show everything"
+ },
+ {
+  "help": "A closed room with light and a spawn point for each team.",
+  "id": "build.ready_room",
+  "keys": "",
+  "name": "Ready room"
+ },
+ {
+  "help": "Click a thing, then drag it, its arrows or its dots.",
+  "id": "tool.select",
+  "keys": "Q",
+  "name": "Select and move"
+ },
+ {
+  "help": "Drag a ring to turn the selection.",
+  "id": "tool.rotate",
+  "keys": "R",
+  "name": "Rotate"
+ },
+ {
+  "help": "Click single sides of blocks to texture them or to push them.",
+  "id": "tool.faces",
+  "keys": "J",
+  "name": "Select faces"
+ },
+ {
+  "help": "Drag on the ground. The walls, floor and ceiling come with it.",
+  "id": "tool.room",
+  "keys": "O",
+  "name": "Room"
+ },
+ {
+  "help": "Drag on the ground for its base.",
+  "id": "tool.block",
+  "keys": "B",
+  "name": "Block"
+ },
+ {
+  "help": "Drag in the direction that goes up.",
+  "id": "tool.ramp",
+  "keys": "",
+  "name": "Ramp"
+ },
+ {
+  "help": "Drag in the direction that goes up.",
+  "id": "tool.stairs",
+  "keys": "",
+  "name": "Stairs"
+ },
+ {
+  "help": "Drag on the ground for its base.",
+  "id": "tool.cylinder",
+  "keys": "",
+  "name": "Cylinder"
+ },
+ {
+  "help": "Drag on the ground for its base.",
+  "id": "tool.cone",
+  "keys": "",
+  "name": "Cone"
+ },
+ {
+  "help": "Drag along the wall that it stands in.",
+  "id": "tool.arch",
+  "keys": "",
+  "name": "Arch"
+ },
+ {
+  "help": "Pipes, rounded corners and smooth sheets.",
+  "id": "tool.curve",
+  "keys": "",
+  "name": "Curve"
+ },
+ {
+  "help": "Click a wall for a door, or drag an opening of any size.",
+  "id": "tool.opening",
+  "keys": "H",
+  "name": "Door or window"
+ },
+ {
+  "help": "Draw a line across a brush.",
+  "id": "tool.cut",
+  "keys": "C",
+  "name": "Cut in two"
+ },
+ {
+  "help": "Drag single corners, edges or sides of the selection.",
+  "id": "tool.points",
+  "keys": "P",
+  "name": "Corners and edges"
+ },
+ {
+  "help": "Click a side to give it the current texture.",
+  "id": "tool.paint",
+  "keys": "U",
+  "name": "Paint textures"
+ },
+ {
+  "help": "Click where it should stand.",
+  "id": "tool.entity",
+  "keys": "E",
+  "name": "Place entity"
+ },
+ {
+  "help": "Click point after point for a train or a vehicle to follow.",
+  "id": "tool.path",
+  "keys": "",
+  "name": "Path"
+ },
+ {
+  "help": "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.",
+  "id": "tool.terrain",
+  "keys": "M",
+  "name": "Ground"
+ },
+ {
+  "help": "Something that engineers build with their pliers. Click the thing, then click where the crates stand.",
+  "id": "tool.site",
+  "keys": "K",
+  "name": "Buildable"
+ },
+ {
+  "help": "Where bots can walk. Generate them in the Bots window, and change them here.",
+  "id": "tool.bots",
+  "keys": "N",
+  "name": "Waypoints"
+ },
+ {
+  "help": "Compiles what changed, and starts the game in your map.",
+  "id": "play.play",
+  "keys": "F9",
+  "name": "Play"
+ },
+ {
+  "help": "The same, but you start where the camera is. Your map stays as it is.",
+  "id": "play.here",
+  "keys": "Ctrl+F9",
+  "name": "Play here"
+ },
+ {
+  "help": "Makes the map for the game without starting it.",
+  "id": "play.compile",
+  "keys": "Shift+F9",
+  "name": "Compile only"
+ },
+ {
+  "help": "Also what did not change.",
+  "id": "play.rebuild",
+  "keys": "",
+  "name": "Compile everything again"
+ },
+ {
+  "help": "",
+  "id": "play.cancel",
+  "keys": "",
+  "name": "Stop compiling"
+ },
+ {
+  "help": "",
+  "id": "play.stop_game",
+  "keys": "",
+  "name": "Stop the game"
+ },
+ {
+  "help": "The red line leads from a thing in the map through the hole to the outside.",
+  "id": "play.leak",
+  "keys": "",
+  "name": "Show the leak line"
+ },
+ {
+  "help": "Moves the camera one step along the red line, towards the hole.",
+  "id": "play.leak_next",
+  "keys": "L",
+  "name": "Follow the leak line"
+ },
+ {
+  "help": "",
+  "id": "play.leak_back",
+  "keys": "Shift+L",
+  "name": "Go back on the leak line"
+ },
+ {
+  "help": "The openings through which the game looks from one part of the compiled map into the next. Many small ones slow the compiler and the game down.",
+  "id": "play.portals",
+  "keys": "",
+  "name": "Show portals"
+ },
+ {
+  "help": "Hides all that the game would leave out, seen from where the camera is.",
+  "id": "play.visible",
+  "keys": "",
+  "name": "Only what the game draws from here"
+ },
+ {
+  "help": "Where Allied players start.",
+  "id": "place.allies",
+  "keys": "",
+  "name": "Allied spawn"
+ },
+ {
+  "help": "Where Axis players start.",
+  "id": "place.axis",
+  "keys": "",
+  "name": "Axis spawn"
+ },
+ {
+  "help": "",
+  "id": "place.light",
+  "keys": "",
+  "name": "Light"
+ },
+ {
+  "help": "Furniture, trees, vehicles and more, from Assets.",
+  "id": "place.model",
+  "keys": "",
+  "name": "Model"
+ },
+ {
+  "help": "",
+  "id": "place.sound",
+  "keys": "",
+  "name": "Sound"
+ },
+ {
+  "help": "",
+  "id": "edit.preferences",
+  "keys": "Ctrl+Comma",
+  "name": "Preferences..."
+ },
+ {
+  "help": "",
+  "id": "edit.shortcuts",
+  "keys": "",
+  "name": "Keyboard shortcuts..."
+ },
+ {
+  "help": "Finds every command by its name.",
+  "id": "edit.palette",
+  "keys": "Ctrl+P",
+  "name": "Command palette..."
+ },
+ {
+  "help": "Keeps the selection in a file, to place it many times. When you change one copy, you can update all.",
+  "id": "prefab.make",
+  "keys": "",
+  "name": "Make prefab..."
+ },
+ {
+  "help": "The file and all other copies become like the selected one.",
+  "id": "prefab.update",
+  "keys": "",
+  "name": "Update prefab"
+ },
+ {
+  "help": "The selected copy becomes ordinary things, and does not follow the file any more.",
+  "id": "prefab.unlink",
+  "keys": "",
+  "name": "Unlink prefab"
+ },
+ {
+  "help": "Brings in what changed in the files of the prefabs.",
+  "id": "prefab.refresh",
+  "keys": "",
+  "name": "Refresh prefabs"
+ },
+ {
+  "help": "The light that comes from the sky: how bright, which colour, and where the sun stands.",
+  "id": "window.sky",
+  "keys": "",
+  "name": "Sky and sun..."
+ },
+ {
+  "help": "One pk3 for players: texts, pictures, and only the files that the map needs.",
+  "id": "file.release",
+  "keys": "",
+  "name": "Release..."
+ },
+ {
+  "help": "As the game shows the surfaces, with an even light.",
+  "id": "view.textured",
+  "keys": "1",
+  "name": "Textured"
+ },
+ {
+  "help": "Textures with the light of the 32 nearest light entities. Compiled lighting will differ.",
+  "id": "view.lit",
+  "keys": "2",
+  "name": "Lit preview"
+ },
+ {
+  "help": "Edges only.",
+  "id": "view.wireframe",
+  "keys": "3",
+  "name": "Wireframe"
+ },
+ {
+  "help": "One colour for each texture.",
+  "id": "view.flat",
+  "keys": "4",
+  "name": "Flat colours"
+ },
+ {
+  "help": "Brighter where more surfaces lie behind each other.",
+  "id": "view.overdraw",
+  "keys": "5",
+  "name": "Overdraw"
+ },
+ {
+  "help": "The real light of the compiled map, without textures. Changes show after the next compile.",
+  "id": "view.lightmap",
+  "keys": "6",
+  "name": "Compiled light"
+ },
+ {
+  "help": "Textures with the light of the compiled map, and only what a player sees. Changes show after the next compile.",
+  "id": "view.game",
+  "keys": "7",
+  "name": "As in the game"
+ },
+ {
+  "help": "3D, top, front and side together.",
+  "id": "view.four",
+  "keys": "V",
+  "name": "Four views"
+ },
+ {
+  "help": "",
+  "id": "view.grid",
+  "keys": "G",
+  "name": "Grid"
+ },
+ {
+  "help": "",
+  "id": "view.edges",
+  "keys": "",
+  "name": "Edges on surfaces"
+ },
+ {
+  "help": "Caulk, clip and other surfaces that the game does not draw.",
+  "id": "view.tools",
+  "keys": "T",
+  "name": "Tool surfaces"
+ },
+ {
+  "help": "Caulk shows only as lines, so that you see into rooms from outside.",
+  "id": "view.inside",
+  "keys": "I",
+  "name": "Look into rooms"
+ },
+ {
+  "help": "",
+  "id": "view.entities",
+  "keys": "",
+  "name": "Models and entity boxes"
+ },
+ {
+  "help": "Shows textures that scroll or turn. The window then draws all the time.",
+  "id": "view.animate",
+  "keys": "",
+  "name": "Moving textures"
+ },
+ {
+  "help": "Without a selection it shows the whole map.",
+  "id": "view.frame",
+  "keys": "F",
+  "name": "Look at selection"
+ },
+ {
+  "help": "",
+  "id": "view.frame_all",
+  "keys": "Home",
+  "name": "Look at whole map"
+ },
+ {
+  "help": "",
+  "id": "view.grid_smaller",
+  "keys": "LeftBracket",
+  "name": "Smaller grid"
+ },
+ {
+  "help": "",
+  "id": "view.grid_larger",
+  "keys": "RightBracket",
+  "name": "Larger grid"
+ },
+ {
+  "help": "",
+  "id": "view.grid_1",
+  "keys": "",
+  "name": "Grid 1"
+ },
+ {
+  "help": "",
+  "id": "view.grid_2",
+  "keys": "",
+  "name": "Grid 2"
+ },
+ {
+  "help": "",
+  "id": "view.grid_4",
+  "keys": "",
+  "name": "Grid 4"
+ },
+ {
+  "help": "",
+  "id": "view.grid_8",
+  "keys": "",
+  "name": "Grid 8"
+ },
+ {
+  "help": "",
+  "id": "view.grid_16",
+  "keys": "",
+  "name": "Grid 16"
+ },
+ {
+  "help": "",
+  "id": "view.grid_32",
+  "keys": "",
+  "name": "Grid 32"
+ },
+ {
+  "help": "",
+  "id": "view.grid_64",
+  "keys": "",
+  "name": "Grid 64"
+ },
+ {
+  "help": "",
+  "id": "view.grid_128",
+  "keys": "",
+  "name": "Grid 128"
+ },
+ {
+  "help": "",
+  "id": "view.grid_256",
+  "keys": "",
+  "name": "Grid 256"
+ },
+ {
+  "help": "",
+  "id": "window.tools",
+  "keys": "",
+  "name": "Tools"
+ },
+ {
+  "help": "",
+  "id": "window.outliner",
+  "keys": "",
+  "name": "Outliner"
+ },
+ {
+  "help": "",
+  "id": "window.history",
+  "keys": "",
+  "name": "History"
+ },
+ {
+  "help": "",
+  "id": "window.inspector",
+  "keys": "",
+  "name": "Inspector"
+ },
+ {
+  "help": "",
+  "id": "window.assets",
+  "keys": "",
+  "name": "Assets"
+ },
+ {
+  "help": "",
+  "id": "window.problems",
+  "keys": "",
+  "name": "Problems"
+ },
+ {
+  "help": "",
+  "id": "window.compile",
+  "keys": "",
+  "name": "Compile"
+ },
+ {
+  "help": "Where bots walk, what they want, and what they do when something happens.",
+  "id": "window.bots",
+  "keys": "Shift+F4",
+  "name": "Bots"
+ },
+ {
+  "help": "Looks where players can go in this map. Waypoints that you made stay.",
+  "id": "bots.generate",
+  "keys": "",
+  "name": "Generate waypoints"
+ },
+ {
+  "help": "A list of steps from an empty map to playing it with bots. It notices what you have done.",
+  "id": "help.first_map",
+  "keys": "",
+  "name": "Your first map"
+ },
+ {
+  "help": "Guided lessons for every script node, on a small practice map. They show you where to click.",
+  "id": "help.learn",
+  "keys": "",
+  "name": "Learn scripting"
+ },
+ {
+  "help": "Its first page, with the list and the search.",
+  "id": "help.pages",
+  "keys": "",
+  "name": "All pages of the manual"
+ },
+ {
+  "help": "Every node and every feature with pictures and examples. Opens the page about the node or the tool that is chosen.",
+  "id": "help.manual",
+  "keys": "F1",
+  "name": "Manual"
+ },
+ {
+  "help": "What happens in the map: events, doors, objectives, winning.",
+  "id": "window.script",
+  "keys": "F4",
+  "name": "Script"
+ },
+ {
+  "help": "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.",
+  "id": "script.objective",
+  "keys": "F6",
+  "name": "Add objective..."
+ },
+ {
+  "help": "Decides what happens when somebody uses, builds or destroys it.",
+  "id": "script.add",
+  "keys": "",
+  "name": "Add script"
+ },
+ {
+  "help": "",
+  "id": "window.messages",
+  "keys": "",
+  "name": "Messages"
+ },
+ {
+  "help": "Puts all panels back where they were at the first start.",
+  "id": "window.reset",
+  "keys": "",
+  "name": "Reset layout"
+ },
+ {
+  "help": "",
+  "id": "help.about",
+  "keys": "",
+  "name": "About SplineEditor"
+ }
+]

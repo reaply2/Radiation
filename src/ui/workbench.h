@@ -38,6 +38,8 @@ public:
     SkyPanel& sky() { return sky_; }
     void show_bots() { show_bots_ = focus_bots_ = true; }
     void show_script() { show_script_ = focus_script_ = true; }
+    void open_manual(std::string page = {}); // or the page about what is in hand
+    std::function<void(const std::filesystem::path&)> open_page; // in the browser. Empty in a hidden run
     std::string tools_note; // about the connection for AI assistants, shown in the preferences
     bool tools_good = false;
     void start_play(Play::Mode mode, bool from_scratch = false); // saves first
@@ -71,6 +73,9 @@ private:
     void when_saved(std::function<void()> then); // offers to save first
     void save_as(std::function<void()> then = {});
 
+    std::string manual_page_in_hand() const;
+
+    std::filesystem::path manual_;
     Editor& editor_;
     SDL_Window* window_;
     const GpuInfo& gpu_;
