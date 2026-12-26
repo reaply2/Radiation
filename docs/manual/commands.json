@@ -492,6 +492,24 @@
   "name": "Gold to steal"
  },
  {
+  "help": "Spawn points for a whole team, on free floor and with their area. Click in the middle of the base.",
+  "id": "tool.base",
+  "keys": "",
+  "name": "Team base"
+ },
+ {
+  "help": "Cabinets that give players health and ammunition. Click a wall, or the floor beside one.",
+  "id": "tool.supplies",
+  "keys": "",
+  "name": "Health and ammo"
+ },
+ {
+  "help": "A fence, a wall or a railing along a line. Click corner after corner. The posts stand on the ground.",
+  "id": "tool.fence",
+  "keys": "",
+  "name": "Fence"
+ },
+ {
   "help": "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.",
   "id": "tool.terrain",
   "keys": "M",
@@ -958,6 +976,12 @@
   "id": "view.numbers",
   "keys": "",
   "name": "What the map holds..."
+ },
+ {
+  "help": "How long each team needs to each objective, and which spawn points the enemy can see.",
+  "id": "view.balance",
+  "keys": "",
+  "name": "Balance check..."
  },
  {
   "help": "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.",

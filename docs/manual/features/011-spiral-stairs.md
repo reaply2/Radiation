@@ -22,6 +22,7 @@ The editor works out how many steps it needs.
 | Pole | Without it the middle stays open |
 | Left, Right | Which way it turns on the way up |
 | Steps fit the size | New steps when you scale it later. See below |
+| Railing | Posts and a handrail on the outside, which turn along with the steps |
 
 ## Make it larger
 

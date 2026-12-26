@@ -37,6 +37,8 @@ struct CompileRequest {
     std::filesystem::path compiler, work_folder;
     CompilePreset preset;
     bool from_scratch = false; // do not skip anything
+    bool small_detail = true;  // small blocks inside of the map count as detail. add_blends does it, in this copy
+    std::vector<std::string> news; // for the beginning of the log, about what was done to the copy
 };
 
 // What has to run after a change.

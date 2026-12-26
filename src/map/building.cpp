@@ -1,5 +1,6 @@
 #include "map/solid.h"
 #include "map/building.h"
+#include "map/fence.h"
 #include "map/stairs.h"
 
 #include "core/platform.h"
@@ -341,10 +342,21 @@ Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> id
     std::vector<ObjectId> steps, others;
     for (const ObjectId id : ids) {
         const auto found = find_stairs(document, std::span(&id, 1));
-        (!found.empty() && (found[0].marked || found[0].as_made) ? steps : others).push_back(id);
+        if (!find_fences(document, std::span(&id, 1)).empty()) steps.push_back(id);
+        else (!found.empty() && (found[0].marked || found[0].as_made) ? steps : others).push_back(id);
     }
     const std::vector<ObjectId> primitives = primitives_of(document.content(), document, others);
-    const Aabb box = bounds_of(document, ids);
+    Aabb box = bounds_of(document, ids);
+    if (ids.size() == 1 && steps.size() == 1) {
+        // The dot is above the railing, but it is the stairs that become higher, and a fence stands on the ground.
+        const auto stairs = find_stairs(document, ids);
+        if (!stairs.empty() && stairs[0].stairs.railing && stairs[0].stairs.fit && stairs[0].as_made) box = stairs[0].stairs.box;
+        auto fences = find_fences(document, ids);
+        if (axis == 2 && upper && !fences.empty() && fences[0].fence.fit && fences[0].as_made) {
+            fences[0].fence.height = std::clamp(fences[0].fence.height + offset, 8.0, 1024.0);
+            return change_fence(document, edit, ids[0], fences[0].fence);
+        }
+    }
     const double size = box.empty() ? 0 : box.max[axis] - box.min[axis];
     const double wanted = size + (upper ? offset : -offset);
     if (size <= 0 || wanted < 0.125) return nothing("this would leave nothing.", "Make it at least 1 unit large.");

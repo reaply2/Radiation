@@ -97,6 +97,9 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Door | H | Click a wall, or drag an opening |
 | Invisible | Shift+B | Drag on the ground. Check marks say whether it stops players, bullets or grenades |
 | Stairs, Ramp | | Drag in the direction that goes up |
+| Fence | | Click corner after corner. Enter makes it, Backspace takes the last point back |
+| Team base | | Click in the middle of the base |
+| Health and ammo | | Click a wall, or the floor beside one |
 | Cylinder, Cone, Arch, Curve | | Drag on the ground. Curve makes pipes, corners and smooth sheets |
 | Paint | U | Click a side. Alt+click takes the texture from a side |
 | Corners | P | Drag corners, edges or sides. On a curve, its points |

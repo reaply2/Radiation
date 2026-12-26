@@ -299,13 +299,24 @@ TEST_CASE("Every button on the left can be reached with the mouse", "[window][bu
     ImGuiWindow* panel = ImGui::FindWindowByName("Tools");
     REQUIRE(panel);
     if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/tools.png").c_str());
-    for (float y = panel->InnerRect.Min.y + 10; y < panel->InnerRect.Max.y - 40; y += 24) {
-        for (float x = panel->InnerRect.Min.x + 25; x < panel->InnerRect.Max.x - 10; x += 50) {
-            w.click({x, y});
-            found.insert(w.tools().tool());
-            if (w.tools().tool() == Tool::entity) placed.insert(w.tools().entity());
+    const auto click_all = [&] {
+        for (float y = panel->InnerRect.Min.y + 10; y < panel->InnerRect.Max.y - 40; y += 24) {
+            for (float x = panel->InnerRect.Min.x + 25; x < panel->InnerRect.Max.x - 10; x += 50) {
+                w.click({x, y});
+                found.insert(w.tools().tool());
+                if (w.tools().tool() == Tool::entity) placed.insert(w.tools().entity());
+            }
         }
+    };
+    click_all();
+    // What is below comes up with the wheel of the mouse.
+    w.mouse({panel->InnerRect.Min.x + 25, panel->InnerRect.Min.y + 100});
+    for (int i = 0; i < 4; ++i) {
+        ImGui::GetIO().AddMouseWheelEvent(0, -1);
+        for (int k = 0; k < 3; ++k) w.app->draw_frame(1, 0.016f);
     }
+    CHECK(panel->Scroll.y > 0);
+    click_all();
     CHECK(found.size() == all_tools().size());
     CHECK(placed.contains("team_CTF_redspawn"));
     CHECK(placed.contains("light"));
@@ -3521,7 +3532,7 @@ TEST_CASE("F1 opens the page of what is in hand, and the manual lists every comm
     };
     for (const auto& [tool, expected] : {std::pair("tool.select", "select"), std::pair("tool.rotate", "rotate"), std::pair("tool.faces", "faces"), std::pair("tool.points", "corners"), std::pair("tool.cut", "cut"), std::pair("tool.paint", "texture"),
                                          std::pair("tool.opening", "door"), std::pair("tool.room", "room"), std::pair("tool.block", "block"), std::pair("tool.ramp", "stairs"), std::pair("tool.stairs", "stairs"), std::pair("tool.spiral", "spiral-stairs"), std::pair("tool.cone", "round-shapes"),
-                                         std::pair("tool.curve", "round-shapes"), std::pair("tool.path", "path"), std::pair("tool.terrain", "ground"), std::pair("tool.site", "buildable"), std::pair("place.light", "things")}) {
+                                         std::pair("tool.curve", "round-shapes"), std::pair("tool.path", "path"), std::pair("tool.terrain", "ground"), std::pair("tool.site", "buildable"), std::pair("tool.base", "team-base"), std::pair("tool.supplies", "cabinets"), std::pair("tool.fence", "fence"), std::pair("place.light", "things")}) {
         ImGui::SetWindowFocus("Map");
         w.run(tool);
         w.app->settle(5);
@@ -4360,4 +4371,254 @@ TEST_CASE("Spirals can be compiled", "[.][realstairs]") {
     w.run("view.game");
     w.app->settle(5);
     w.keep((std::string(folder) + "/spirals.png").c_str());
+}
+
+TEST_CASE("Bases, cabinets and fences take few clicks", "[window][build][quick]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    const char* folder = std::getenv("SPLINE_KEEP_PICTURES");
+    const auto keep = [&](const char* name) { if (folder) w.app->settle(0.2), w.keep((std::string(folder) + "/" + name + ".png").c_str()); };
+    const auto count = [&](std::string_view kind) {
+        const auto& all = editor.document().content().entities;
+        return std::count_if(all.begin(), all.end(), [&](const Entity& e) { return e.classname() == kind; });
+    };
+    REQUIRE(editor.edit("Rooms", [&](MapEdit& e) -> Status {
+        ShapeSpec s;
+        s.kind = ShapeKind::room, s.wall = 16;
+        s.box = {{-600, -400, 0}, {600, 400, 192}};
+        const auto made = add_shape(editor.document(), e, s, {"test/wall", "", ""});
+        return made ? Status() : Status(made.error());
+    }));
+    w.app->settle(0.2);
+    Tools& tools = w.app->workbench().views().tools();
+    w.look({-300, -390, 180}, 90, -35);
+    w.run("tool.base");
+    CHECK(tools.tool() == Tool::base);
+    const bool first_axis = tools.quick.base.axis;
+    w.click(w.at({-300, -60, 0}));
+    for (int i = 0; i < 50 && tools.quick.busy(); ++i) w.app->settle(0.1);
+    CHECK(count("team_CTF_redspawn") + count("team_CTF_bluespawn") == 16);
+    CHECK(count("team_WOLF_objective") == 1);
+    CHECK(tools.tool() == Tool::select);
+    CHECK(editor.selection().size() == 17);
+    keep("base");
+    editor.undo(); // one step
+    CHECK(count("team_WOLF_objective") == 0);
+    editor.redo();
+    CHECK(tools.quick.base.axis != first_axis);
+    w.look({300, -390, 180}, 90, -35);
+    w.run("tool.base");
+    w.click(w.at({300, -60, 0}));
+    for (int i = 0; i < 50 && tools.quick.busy(); ++i) w.app->settle(0.1);
+    CHECK(count("team_CTF_redspawn") == 16);
+    CHECK(count("team_CTF_bluespawn") == 16);
+
+    // A click on the wall in front.
+    w.look({0, 100, 100}, 90, -10);
+    w.run("tool.supplies");
+    keep("supplies-tool");
+    w.click(w.at({0, 400, 60}));
+    REQUIRE(count("misc_cabinet_health") == 1);
+    CHECK(count("trigger_heal") == 1);
+    CHECK(count("trigger_ammo") == 1);
+    for (const Entity& e : editor.document().content().entities) {
+        if (e.classname() != "misc_cabinet_health") continue;
+        CHECK(*e.find("angle") == "270");
+        CHECK(e.find("origin")->find(" 392 0") != std::string::npos);
+    }
+    keep("supplies");
+
+    // Three corners, one taken back, and Enter.
+    w.look({0, -390, 250}, 90, -40);
+    w.run("tool.fence");
+    w.click(w.at({-160, 0, 0})), w.click(w.at({160, 0, 0})), w.click(w.at({200, 120, 0}));
+    CHECK(tools.quick.fence.corners.size() == 3);
+    w.run("edit.undo");
+    CHECK(tools.quick.fence.corners.size() == 2);
+    w.click(w.at({160, 160, 0}));
+    keep("fence-tool");
+    CHECK(tools.waiting());
+    REQUIRE(tools.confirm());
+    REQUIRE(editor.selection().size() == 1);
+    auto found = find_fences(editor.document(), editor.selection());
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].fence.corners.size() == 3);
+    CHECK(found[0].as_made);
+    keep("fence");
+    const auto posts = found[0].line.posts.size();
+    REQUIRE(editor.edit("Scale", [&](MapEdit& e) { return resize(editor.document(), e, editor.selection(), 0, true, 200, true); }));
+    CHECK(find_fences(editor.document(), editor.selection())[0].line.posts.size() > posts);
+    // Escape drops the line first, and then the tool.
+    w.run("tool.fence");
+    w.click(w.at({-160, 0, 0}));
+    tools.cancel();
+    CHECK(tools.tool() == Tool::fence);
+    tools.cancel();
+    CHECK(tools.tool() == Tool::select);
+
+    // The balance of all that.
+    w.run("view.balance");
+    Maker& maker = w.app->workbench().maker();
+    for (int i = 0; i < 100 && maker.checking(); ++i) w.app->settle(0.1);
+    REQUIRE(maker.balance());
+    REQUIRE(*maker.balance());
+    CHECK((*maker.balance())->seen.size() == 2);
+    keep("balance");
+    maker.close();
+
+    // Stairs with a railing, by the switch.
+    editor.settings.stairs_railing = true;
+    w.look({64, -300, 200}, 90, -30);
+    w.run("tool.stairs");
+    w.drag(w.at({0, -100, 0}), w.at({128, -40, 0}));
+    auto stairs = find_stairs(editor.document(), editor.selection());
+    REQUIRE(stairs.size() == 1);
+    CHECK(stairs[0].stairs.railing);
+    keep("railing");
+    tools.set_stairs_railing(false);
+    CHECK_FALSE(find_stairs(editor.document(), editor.selection())[0].stairs.railing);
+    editor.undo();
+    CHECK(find_stairs(editor.document(), editor.selection())[0].stairs.railing);
+}
+
+TEST_CASE("The real game loads bases, cabinets, fences and small detail", "[.][realquick]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "home";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.edit("Halls", [&](MapEdit& e) -> Status {
+        const auto shape = [&](ShapeKind kind, Aabb box, const char* texture) -> Status {
+            ShapeSpec s;
+            s.kind = kind, s.box = box;
+            const auto made = add_shape(editor.document(), e, s, {texture, "egypt_floor_sd/floor_c06", ""});
+            return made ? Status() : Status(made.error());
+        };
+        if (auto s = shape(ShapeKind::room, {{-1400, -500, 0}, {1400, 500, 320}}, "egypt_walls_sd/stucco03"); !s) return s;
+        const ObjectId world = editor.document().content().entities[0].id;
+        const ShaderId wood = e.shader("egypt_walls_sd/stucco02");
+        const auto box = [&](Vec3 low, Vec3 high) { return e.add_primitive(world, make_box(low, high, wood)); };
+        for (int i = 0; i < 24; ++i) {
+            const double x = -1100 + (i % 12) * 200, y = i < 12 ? -400 : 400;
+            if (const auto id = box({x, y - 16, 0}, {x + 32, y + 16, 320}); !id) return id.error(); // pillars
+        }
+        for (const auto& id : {box({-500, -500, 0}, {-484, 300, 320}), box({484, -300, 0}, {500, 500, 320}), box({-200, 200, 0}, {-136, 264, 64})}) if (!id) return id.error();
+        for (const double x : {-900.0, -200.0, 300.0, 900.0}) {
+            const auto light = e.add_entity("light");
+            if (!light) return light.error();
+            char text[64];
+            std::snprintf(text, sizeof text, "%g 0 280", x);
+            if (auto s = e.set_key(*light, "origin", text); !s) return s;
+            if (auto s = e.set_key(*light, "light", "600"); !s) return s;
+        }
+        for (const bool axis : {true, false}) {
+            BaseSpec base;
+            base.axis = axis, base.place = {axis ? -1000.0 : 1000.0, 0, 0};
+            const auto plan = plan_base(NavWorld::build(editor.document().content(), surface_by_name), editor.document().content(), base);
+            if (!plan) return plan.error();
+            if (const auto made = add_base(editor.document(), e, *editor.catalogue, base, *plan); !made) return made.error();
+            CabinetSpec c;
+            c.floor = {axis ? -1392.0 : 1392.0, 0, 0}, c.yaw = axis ? 0 : 180;
+            if (const auto made = add_cabinets(editor.document(), e, *editor.catalogue, c); !made) return made.error();
+        }
+        for (const FenceKind kind : {FenceKind::fence, FenceKind::wall, FenceKind::railing}) {
+            Fence f = usual_fence(kind);
+            const double y = -300 + static_cast<int>(kind) * 100;
+            f.corners = {{-300, y, 0}, {-60, y, 0}, {-60, y + 60, 0}};
+            if (const auto made = add_fence(editor.document(), e, f, "egypt_walls_sd/stucco02"); !made) return made.error();
+        }
+        for (const bool spiral : {false, true}) {
+            Stairs s;
+            s.spiral = spiral, s.railing = true;
+            s.box = spiral ? Aabb{{200, -200, 0}, {392, -8, 160}} : Aabb{{40, 150, 0}, {296, 260, 160}};
+            if (const auto made = add_stairs(editor.document(), e, s, "egypt_walls_sd/stucco03"); !made) return made.error();
+        }
+        const auto manager = e.add_entity("script_multiplayer");
+        if (!manager) return manager.error();
+        if (auto s = e.set_key(*manager, "scriptname", "game_manager"); !s) return s;
+        return e.set_key(*manager, "origin", "0 0 64");
+    }));
+    for (const bool small : {false, true}) {
+        editor.settings.small_detail = small;
+        w.app->workbench().actions().run("play.compile");
+        for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+        INFO(play.verdict());
+        REQUIRE(play.good());
+        for (const std::string& line : play.log()) if (line.find("numportals") != std::string::npos || line.find("portalclusters") != std::string::npos || line.find("count as detail") != std::string::npos || line.find("seconds elapsed") != std::string::npos) std::printf("%d %s\n", small, line.c_str());
+        for (const std::string& warning : play.warnings()) std::printf("%d %s\n", small, warning.c_str());
+    }
+    editor.select({});
+    w.run("view.game");
+    for (const auto& [name, at, yaw, pitch] : {std::tuple("middle", Vec3{330, -480, 220}, 130.0, -22.0), std::tuple("cabinets", Vec3{-1120, 10, 90}, 180.0, -12.0), std::tuple("fences", Vec3{-20, -440, 130}, 120.0, -25.0)}) {
+        w.look(at, yaw, pitch);
+        w.app->settle(5);
+        w.keep((std::string(folder) + "/" + name + ".png").c_str());
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(home / "legacy", ec);
+    REQUIRE(save_file(home / "legacy" / "count.lua", R"(local frames = 0
+function et_RunFrame(time)
+  frames = frames + 1
+  if frames ~= 60 then return end
+  local n = {}
+  for i = 64, 1021 do
+    if et.gentity_get(i, "inuse") then
+      local c = et.gentity_get(i, "classname") or "?"
+      n[c] = (n[c] or 0) + 1
+      if c == "trigger_heal" or c == "trigger_ammo" then et.G_Print(string.format("AREA %s health %s\n", c, tostring(et.gentity_get(i, "health")))) end
+    end
+  end
+  for c, k in pairs(n) do et.G_Print(string.format("THING %s %d\n", c, k)) end
+  et.G_Print("COUNT DONE\n")
+end
+)", {.backups = 0}));
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "lua_modules", "count.lua", "+set", "logfile", "2"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    // The first start in a new folder only writes its settings and ends.
+    while (output.find("COUNT DONE") == std::string::npos && std::chrono::steady_clock::now() < end) {
+        output.clear();
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end || output.find("COUNT DONE") != std::string::npos; }));
+    }
+    INFO(output);
+    CHECK(output.find("COUNT DONE") != std::string::npos);
+    CHECK(output.find("THING team_CTF_redspawn 16") != std::string::npos);
+    CHECK(output.find("THING team_CTF_bluespawn 16") != std::string::npos);
+    CHECK(output.find("THING trigger_heal 2") != std::string::npos);
+    CHECK(output.find("THING trigger_ammo 2") != std::string::npos);
+    for (std::size_t at = output.find("AREA "); at != std::string::npos; at = output.find("AREA ", at + 1)) std::printf("%s\n", output.substr(at, output.find('\n', at) - at).c_str());
+    for (std::size_t at = output.find("THING "); at != std::string::npos; at = output.find("THING ", at + 1)) std::printf("%s\n", output.substr(at, output.find('\n', at) - at).c_str());
+}
+
+TEST_CASE("Small detail leaves whole maps closed", "[.][realclosed]") {
+    const char *game = std::getenv("SPLINE_GAME"), *list = std::getenv("SPLINE_MAPS"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !list || !folder) SKIP("SPLINE_GAME, SPLINE_MAPS and SPLINE_KEEP_PICTURES are not set.");
+    std::stringstream in(list);
+    for (std::string file; std::getline(in, file, ';');) {
+        Window w(game);
+        Editor& editor = w.app->editor();
+        editor.settings.profiles[0].home_path = path_from_utf8(folder) / "home";
+        editor.open(path_from_utf8(file));
+        REQUIRE(w.app->settle(120));
+        Play& play = w.app->workbench().play();
+        for (const bool small : {false, true}) {
+            editor.settings.small_detail = small;
+            w.app->workbench().actions().run("play.compile");
+            for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+            std::printf("%s small %d: %s\n", file.c_str(), small, play.verdict().c_str());
+            for (const std::string& line : play.log()) if (line.find("numportals") != std::string::npos || line.find("portalclusters") != std::string::npos || line.find("leaked") != std::string::npos || line.find("LEAK") != std::string::npos || line.find("count as detail") != std::string::npos) std::printf("  %s\n", line.c_str());
+            for (const std::string& warning : play.warnings()) std::printf("  %s\n", warning.c_str());
+        }
+    }
 }

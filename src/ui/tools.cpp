@@ -41,6 +41,9 @@ constexpr ToolInfo tools[] = {
     {Tool::vehicle, "tool.vehicle", "Truck or tank", "A truck or a tank that players escort. Click where it starts, then along the way that it drives.", "0 2 6 2 6 7 0 7 0 2,6 4 8 4 10 6 10 7 6 7,1 8 2 7 3 8 2 9 1 8,7 8 8 7 9 8 8 9 7 8", 0},
     {Tool::roadblock, "tool.roadblock", "Roadblock", "The defenders build it on the way of a truck or a tank, and the attackers blow it up. Click on the way.", "0 7 3 1 3 7 0 7,3.5 7 6.5 1 6.5 7 3.5 7,7 7 10 1 10 7 7 7,0 9 10 9", 0},
     {Tool::cargo, "tool.cargo", "Gold to steal", "The attackers steal it and carry it to the truck, which only leaves when all of it is in. Click where it lies.", "1 4 3 2 9 2 9 6 7 8 1 8 1 4,1 4 7 4 9 2,7 4 7 8", 0},
+    {Tool::base, "tool.base", "Team base", "Spawn points for a whole team, on free floor and with their area. Click in the middle of the base.", "5 0 9 3 9 9 1 9 1 3 5 0,3.5 9 3.5 6 6.5 6 6.5 9,5 2 5 4,4 3 6 3", 0},
+    {Tool::supplies, "tool.supplies", "Health and ammo", "Cabinets that give players health and ammunition. Click a wall, or the floor beside one.", "1 1 9 1 9 9 1 9 1 1,5 1 5 9,3 3 3 7,1.8 5 4.2 5,6.3 7 6.3 4 7 3 7.7 4 7.7 7 6.3 7", 0},
+    {Tool::fence, "tool.fence", "Fence", "A fence, a wall or a railing along a line. Click corner after corner. The posts stand on the ground.", "1 2 1 9,5 2 5 9,9 2 9 9,0 4 10 4,0 7 10 7", 0},
     {Tool::terrain, "tool.terrain", "Ground", "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.", "0 8 2 5 4 7 6 2 8 5 10 4,0 9 10 9", ImGuiKey_M},
     {Tool::site, "tool.site", "Buildable", "Something that engineers build with their pliers. Click the thing, then click where the crates stand.", "1 9 9 9 9 6 1 6 1 9,3 6 3 3 7 3 7 6,5 3 5 1,3 1 7 1", ImGuiKey_K},
     {Tool::blocker, "tool.blocker", "Invisible block", "Nobody sees it in the game, and it stops players, bullets or grenades. Choose which above the map.", "1 3 1 1 3 1,7 1 9 1 9 3,9 7 9 9 7 9,3 9 1 9 1 7,5 2 5.8 2.8 5 3.6 4.2 2.8 5 2,5 3.6 5 6,3.4 4.4 6.6 4.4,3.8 8 5 6 6.2 8", ImGuiMod_Shift | ImGuiKey_B},
@@ -195,6 +198,7 @@ void Tools::choose(Tool tool) {
     if (tool_ == Tool::bots && bots.dragging()) bots.cancel();
     if (tool_ == Tool::terrain && terrain.dragging()) terrain.cancel();
     if (tool_ == Tool::vehicle) vehicle.leave();
+    if (tool_ == Tool::fence) quick.leave();
     if (drag_ != Drag::none) editor_.cancel_live();
     drag_ = Drag::none;
     pressed_ = false;
@@ -207,6 +211,12 @@ void Tools::choose(Tool tool) {
     if (tool == Tool::vehicle) {
         editor_.select({});
         vehicle.on_done = [this] { choose(Tool::select); };
+    }
+    if (tool == Tool::base || tool == Tool::supplies || tool == Tool::fence) {
+        quick.view_yaw = view_yaw;
+        quick.start(tool == Tool::base ? QuickTools::What::base : tool == Tool::supplies ? QuickTools::What::supplies : QuickTools::What::fence);
+        // A base is ready a moment after the click, when another tool may be in the hand.
+        quick.on_done = [this, tool] { if (tool_ == tool) done_with_tool(); };
     }
     if (tool == Tool::roadblock || tool == Tool::cargo) {
         vehicle_extra.start(tool == Tool::cargo ? VehicleExtra::What::cargo : VehicleExtra::What::roadblock);
@@ -283,6 +293,7 @@ void Tools::cancel() {
     if (tool_ == Tool::bots && bots.cancel()) return;
     if (tool_ == Tool::terrain && terrain.cancel()) return;
     if (tool_ == Tool::vehicle && vehicle.dragging()) return vehicle.stop_drag();
+    if (tool_ == Tool::fence && quick.cancel()) return;
     if (drag_ != Drag::none) {
         stop_drag();
     } else if (line_ready_) {
@@ -307,6 +318,7 @@ bool Tools::confirm() {
     }
     if (tool_ == Tool::terrain && terrain.waiting()) return terrain.place();
     if (tool_ == Tool::vehicle) return vehicle.finish();
+    if (tool_ == Tool::fence) return quick.finish();
     return false;
 }
 
@@ -594,6 +606,10 @@ void Tools::input(const PaneInput& pane) {
         return;
     }
     if (tool_ == Tool::vehicle) return vehicle.input(pane);
+    if (tool_ == Tool::base || tool_ == Tool::supplies || tool_ == Tool::fence) {
+        quick.view_yaw = view_yaw;
+        return quick.input(pane);
+    }
     if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.input(pane);
     find_grips();
     const ImGuiIO& io = ImGui::GetIO();
@@ -840,7 +856,7 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
         if (tool_ == Tool::stairs || tool_ == Tool::spiral) {
             Stairs stairs;
             stairs.spiral = tool_ == Tool::spiral;
-            stairs.box = box, stairs.heading = heading, stairs.step = s.step, stairs.fit = s.stairs_fit;
+            stairs.box = box, stairs.heading = heading, stairs.step = s.step, stairs.fit = s.stairs_fit, stairs.railing = s.stairs_railing;
             stairs.degrees = s.spiral_degrees, stairs.middle = s.spiral_middle, stairs.pole = s.spiral_pole, stairs.right = s.spiral_right;
             const auto id = add_stairs(editor_.document(), e, stairs, main);
             if (!id) return id.error();
@@ -880,6 +896,20 @@ void Tools::set_stairs_fit(bool fit) {
             if (fit) f.stairs = fitted(f);
             f.stairs.fit = fit;
             if (auto s = change_stairs(editor_.document(), e, f.entity, f.stairs, make_new); !s) return s;
+        }
+        return {};
+    });
+}
+
+void Tools::set_stairs_railing(bool railing) {
+    const std::vector<FoundStairs> all = stairs();
+    editor_.edit(railing ? "Add a railing" : "Remove the railing", [&](MapEdit& e) -> Status {
+        for (FoundStairs f : all) {
+            // It is made together with the steps, so stairs that were changed by hand stay as they are.
+            if (!f.as_made) return Error{ErrorCode::invalid_argument, "somebody changed these steps by hand.", "", "Press \"Make the steps new\" in the Inspector first."};
+            if (f.stairs.railing == railing) continue;
+            f.stairs.railing = railing;
+            if (auto s = change_stairs(editor_.document(), e, f.entity, f.stairs); !s) return s;
         }
         return {};
     });
@@ -1776,6 +1806,10 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     draw_links(pane, list);
     if (tool_ == Tool::site) return draw_site(pane, list);
     if (tool_ == Tool::vehicle) return vehicle.draw(pane, list);
+    if (tool_ == Tool::base || tool_ == Tool::supplies || tool_ == Tool::fence) {
+        quick.view_yaw = view_yaw;
+        return quick.draw(pane, list);
+    }
     if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.draw(pane, list);
     update_solids();
     if (!editor_.live_active() && solids_version_ == editor_.selection_version) {
@@ -1910,6 +1944,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     if (tool_ == Tool::bots) return bots.hint() + camera;
     if (tool_ == Tool::terrain) return terrain.hint() + camera;
     if (tool_ == Tool::vehicle) return vehicle.hint() + camera;
+    if (tool_ == Tool::base || tool_ == Tool::supplies || tool_ == Tool::fence) return quick.hint() + camera;
     if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.hint() + camera;
     std::string text;
     switch (tool_) {
@@ -1994,6 +2029,12 @@ void Tools::draw_options() {
     case Tool::vehicle: vehicle.draw_options(); break;
     case Tool::roadblock:
     case Tool::cargo: vehicle_extra.draw_options(); break;
+    case Tool::base:
+    case Tool::supplies: quick.draw_options(); break;
+    case Tool::fence:
+        quick.draw_options();
+        texture("Texture", s.texture);
+        break;
     case Tool::select:
     case Tool::rotate: {
         ImGui::SameLine(0, unit);
@@ -2003,6 +2044,10 @@ void Tools::draw_options() {
             bool fit = std::all_of(all.begin(), all.end(), [](const FoundStairs& f) { return f.stairs.fit; });
             if (ImGui::Checkbox("Steps fit the size", &fit)) set_stairs_fit(fit);
             tooltip("When these stairs become higher or lower, new steps are made, as many as they need. Without it the steps are stretched. The height of a step is in the Inspector.");
+            ImGui::SameLine();
+            bool railing = std::all_of(all.begin(), all.end(), [](const FoundStairs& f) { return f.stairs.railing; });
+            if (ImGui::Checkbox("Railing", &railing)) set_stairs_railing(railing);
+            tooltip("Posts and a handrail that go along with the steps: on both sides, or on the outside of a spiral.");
             ImGui::SameLine(0, unit);
         }
         ImGui::BeginDisabled(editor_.selection().empty());
@@ -2149,6 +2194,9 @@ void Tools::draw_options() {
             ImGui::SameLine(0, unit);
             save |= ImGui::Checkbox("Steps fit the size", &s.stairs_fit);
             tooltip("When you scale these stairs later, new steps are made, as many as the new height needs. Without it the steps are stretched.");
+            ImGui::SameLine();
+            save |= ImGui::Checkbox("Railing", &s.stairs_railing);
+            tooltip("Posts and a handrail that go along with the steps: on both sides, or on the outside of a spiral.");
         }
         if (tool_ == Tool::arch) number("Thickness", s.wall, 1, 256, "Of the arch");
         if (tool_ == Tool::ball) {

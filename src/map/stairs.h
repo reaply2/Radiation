@@ -19,6 +19,7 @@ struct Stairs {
     Heading heading = Heading::east; // up. A spiral begins on the side where one comes from
     double step = 16;              // the highest that one step may be
     bool fit = true;               // makes new steps when the size changes
+    bool railing = false;          // posts and a handrail: on both sides, or on the outside of a spiral
     // Only for spirals.
     double degrees = 360, middle = 32, thickness = 16; // from the first step to the last, width of the pole or hole, of a step
     bool pole = true, right = false, solid = false;    // turns right on the way up. Solid: filled down to the ground
@@ -44,6 +45,8 @@ struct FoundStairs {
 // With `fit` on, and as many steps as the size needs now. A spiral turns on with
 // each new step, by as much as its other steps do, and loses the turn of those that go.
 Stairs fitted(const FoundStairs& found);
+// Gives a new brush the textures of an old one, side by side.
+void wear_look(Brush& fresh, const Brush& old);
 // These whole objects, as far as they are stairs.
 std::vector<FoundStairs> find_stairs(const MapDocument& document, std::span<const ObjectId> ids);
 // New steps in place of the old ones, with their textures. Without `fit` only the key changes.

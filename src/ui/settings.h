@@ -46,6 +46,9 @@ struct Settings {
     double wall = 16, step = 16, room_height = 192, block_height = 128;
     double blocker_height = 128; // of invisible blocks
     bool stairs_fit = true;      // new stairs make new steps when they are scaled
+    bool stairs_railing = false; // and get posts and a handrail
+    bool fence_ground = true, fence_fit = true;
+    bool small_detail = true;    // small blocks count as detail when a map is compiled
     double spiral_degrees = 360, spiral_middle = 32;
     bool spiral_pole = true, spiral_right = false;
     bool block_players = true, block_bullets = false, block_grenades = false;

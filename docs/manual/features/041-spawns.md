@@ -5,6 +5,8 @@ also: Allies, Axis, Allied spawn, Axis spawn, Spawn
 
 ![Placing a spawn point for the Axis.](spawn-place.png)
 
+> For all spawn points of a team in one click, use [Team base](team-base).
+
 1. Press **Allies** or **Axis**.
 2. Look in the direction in which the players should look.
 3. Click on the floor. Hold Shift to place several.
@@ -40,5 +42,5 @@ For an area that changes its owner, take the objective **Capture a flag**, which
 
 - A spawn point needs room: 36 by 36 and 72 high, not in a wall and not in the floor.
 - **STARTACTIVE** on a spawn point must be ticked for those that work from the beginning. The editor does this for you.
-- Spawn points should not be seen from the enemy's side. Nobody likes to be shot on arrival.
+- Spawn points should not be seen from the enemy's side. Nobody likes to be shot on arrival. [Balance check](balance) finds those that are.
 

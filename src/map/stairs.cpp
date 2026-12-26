@@ -2,6 +2,7 @@
 
 #include "core/platform.h"
 #include "map/building.h"
+#include "map/fence.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,15 @@ namespace spline {
 namespace {
 
 constexpr int most_steps = 256;
+constexpr double rail_height = 40;
+
+// How many brushes a railing has, and how many steps so many brushes are.
+int rail_parts(const Stairs& s, int steps) { return s.railing ? (s.spiral ? 1 : 2) * (2 * steps - 1) : 0; }
+bool has_pole(const Stairs& s) { return s.spiral && s.pole && s.middle > 0; }
+int steps_in(const Stairs& s, int parts) {
+    const int sides = s.railing ? (s.spiral ? 1 : 2) : 0;
+    return (parts - (has_pole(s) ? 1 : 0) + sides) / (1 + 2 * sides);
+}
 constexpr const char* headings[] = {"east", "north", "west", "south"};
 
 double eighth(double v) { return std::round(v * 8) / 8; }
@@ -21,6 +31,30 @@ Heading turned(Heading h, int quarters) { return static_cast<Heading>((static_ca
 
 // One solid as its corners. Of a box only two.
 using Piece = std::vector<Vec3>;
+
+// Posts on the steps, and a handrail from one to the next. `edge` gives where a post stands.
+template <class Edge>
+void add_railing(std::vector<Piece>& out, int steps, const Edge& edge) {
+    std::vector<std::array<Vec3, 2>> posts; // on the outer and on the inner side of the rail
+    for (int i = 0; i < steps; ++i) posts.push_back(edge(i));
+    const auto along = [&](int i) {
+        const Vec3 a = posts[static_cast<std::size_t>(std::max(i - 1, 0))][0], b = posts[static_cast<std::size_t>(std::min(i + 1, steps - 1))][0], d{b.x - a.x, b.y - a.y, 0};
+        const Vec3 across = posts[static_cast<std::size_t>(i)][1] - posts[static_cast<std::size_t>(i)][0];
+        return length(d) > 0.01 ? normalized(d) : normalized(Vec3{-across.y, across.x, 0});
+    };
+    const auto corner = [&](Vec3 p, double z) { return Vec3{eighth(p.x), eighth(p.y), eighth(p.z + z)}; };
+    for (int i = 0; i < steps; ++i) {
+        const Vec3 half = along(i) * 1.5;
+        Piece p;
+        for (const double z : {0.0, rail_height - 2}) for (const Vec3& at : posts[static_cast<std::size_t>(i)]) p.push_back(corner(at - half, z)), p.push_back(corner(at + half, z));
+        out.push_back(std::move(p));
+    }
+    for (int i = 0; i + 1 < steps; ++i) {
+        Piece p;
+        for (const int k : {i, i + 1}) for (const Vec3& at : posts[static_cast<std::size_t>(k)]) p.push_back(corner(at, rail_height - 4)), p.push_back(corner(at, rail_height));
+        out.push_back(std::move(p));
+    }
+}
 
 std::vector<Piece> pieces_of(const Stairs& s, int steps) {
     std::vector<Piece> out;
@@ -40,6 +74,20 @@ std::vector<Piece> pieces_of(const Stairs& s, int steps) {
             if (back) std::swap(a[axis], b[axis]);
             b.z = height(i + 1);
             out.push_back({a, b});
+        }
+        // First the one on the right on the way up, also after a turn. In a mirror it is the other one.
+        const bool low_first = (s.heading == Heading::east || s.heading == Heading::south) != s.right;
+        for (const bool left : {low_first, !low_first}) {
+            if (!s.railing) break;
+            const int across = 1 - axis;
+            add_railing(out, steps, [&](int i) {
+                std::array<Vec3, 2> p;
+                for (std::size_t k = 0; k < 2; ++k) {
+                    p[k][axis] = (place(i) + place(i + 1)) / 2, p[k].z = height(i + 1);
+                    p[k][across] = left ? low[across] + (k ? 4 : 1) : s.box.max[across] - (k ? 4 : 1);
+                }
+                return p;
+            });
         }
         return out;
     }
@@ -63,6 +111,12 @@ std::vector<Piece> pieces_of(const Stairs& s, int steps) {
         Piece p;
         for (const double z : {low.z, s.box.max.z}) for (int i = 0; i < 12; ++i) p.push_back(at((i + 0.5) * std::numbers::pi / 6, hole, z));
         out.push_back(std::move(p));
+    }
+    if (s.railing) {
+        add_railing(out, steps, [&](int i) {
+            const double angle = first + all * (i + 0.5) / steps, inside = std::cos(all / steps / 2); // the edge of a step is straight
+            return std::array<Vec3, 2>{at(angle, inside - 1 / narrow, height(i + 1)), at(angle, inside - 4 / narrow, height(i + 1))};
+        });
     }
     return out;
 }
@@ -91,10 +145,11 @@ std::string number(double v) {
 }
 
 std::string write(const Stairs& s) {
-    std::string out = std::string(s.spiral ? "spiral" : "straight") + " up " + headings[static_cast<int>(s.heading)] + " step " + number(s.step) + " fit " + (s.fit ? "1" : "0");
-    if (!s.spiral) return out;
+    std::string out = std::string(s.spiral ? "spiral" : "straight") + " up " + headings[static_cast<int>(s.heading)] + " step " + number(s.step) + " fit " + (s.fit ? "1" : "0") + (s.railing ? " railing 1" : "");
     const Vec3 size = s.box.size();
-    return out + " degrees " + number(s.degrees) + " middle " + number(s.middle) + " thick " + number(s.thickness) + " pole " + (s.pole ? "1" : "0") + " right " + (s.right ? "1" : "0") + " solid " + (s.solid ? "1" : "0") + " size " + number(size.x) + " " + number(size.y) + " " + number(size.z);
+    const std::string sizes = " size " + number(size.x) + " " + number(size.y) + " " + number(size.z);
+    if (!s.spiral) return s.railing ? out + sizes : out;
+    return out + " degrees " + number(s.degrees) + " middle " + number(s.middle) + " thick " + number(s.thickness) + " pole " + (s.pole ? "1" : "0") + " right " + (s.right ? "1" : "0") + " solid " + (s.solid ? "1" : "0") + sizes;
 }
 
 // Anything can be written there by hand. What makes no sense gets its usual value.
@@ -123,6 +178,7 @@ std::optional<Stairs> read(const std::string& text) {
             for (int i = 0; i < 4; ++i) if (word == headings[i]) s.heading = static_cast<Heading>(i);
         } else if (word == "step") real(s.step, 1, 64);
         else if (word == "fit") flag(s.fit);
+        else if (word == "railing") flag(s.railing);
         else if (word == "degrees") real(s.degrees, 1, Stairs::most_degrees);
         else if (word == "middle") real(s.middle, 0, 4096);
         else if (word == "thick") real(s.thickness, 1, 1024);
@@ -147,12 +203,12 @@ std::optional<Match> match(const Stairs& recipe, const std::vector<Aabb>& parts)
     std::optional<Match> best;
     for (int turn = 0; turn < 4; ++turn) {
         for (const bool mirrored : {false, true}) {
-            if (mirrored && !recipe.spiral) continue;
+            if (mirrored && !recipe.spiral && !recipe.railing) continue;
             Stairs s = recipe;
             s.heading = turned(recipe.heading, turn), s.right = recipe.right != mirrored;
             if (turn % 2 == 1) std::swap(s.box.max.x, s.box.max.y);
-            const int steps = static_cast<int>(parts.size()) - (s.spiral && s.pole && s.middle > 0 ? 1 : 0);
-            if (!s.spiral) s.box = now;
+            const int steps = steps_in(s, static_cast<int>(parts.size()));
+            if (!s.spiral && !s.railing) s.box = now; // with a railing the size in the key counts
             const std::vector<Piece> pieces = pieces_of(s, std::clamp(steps, 1, most_steps));
             Aabb made;
             for (const Piece& p : pieces) for (const Vec3& q : p) made.add(q);
@@ -190,7 +246,7 @@ const Entity* entity_at(const MapDocument& document, ObjectId id) {
 }
 
 // The look of an old step for a new one: for each side that of the old side which faces the same way.
-void dress(Brush& fresh, const Brush& old) {
+void put_on(Brush& fresh, const Brush& old) {
     for (Face& face : fresh.faces) {
         const Vec3 normal = face.plane().normal;
         const Face* best = nullptr;
@@ -215,15 +271,25 @@ void dress(Brush& fresh, const Brush& old) {
 Status rebuild(MapDocument& document, MapEdit& edit, ObjectId entity, const Stairs& stairs, const std::vector<Brush>& look) {
     const Entity* e = entity_at(document, entity);
     if (!e || e->primitives.empty() || look.empty()) return Error{ErrorCode::not_found, "these stairs are gone.", "", ""};
-    const bool pole = stairs.spiral && stairs.pole && stairs.middle > 0;
+    const std::string* key = e->find(stairs_key);
+    const Stairs before = key ? read(*key).value_or(Stairs{}) : Stairs{};
+    const bool pole = has_pole(stairs);
     std::vector<Brush> made = make_stairs(stairs, look[0].faces[0].shader, look[0].format);
     if (made.size() < (pole ? 2u : 1u)) return Error{ErrorCode::invalid_argument, "these stairs have no room for a step.", "", "Make them larger."};
     std::vector<std::variant<Brush, Patch, RawBlock>> data;
-    const std::size_t steps = made.size() - (pole ? 1 : 0);
+    // First the steps, then the pole, then the railing. What was not there before looks like a step.
+    const auto parts = [](const Stairs& s, std::size_t all) {
+        const std::size_t steps = std::clamp<std::size_t>(static_cast<std::size_t>(std::max(steps_in(s, static_cast<int>(all)), 1)), 1, all);
+        return std::array<std::size_t, 2>{steps, std::min(steps + (has_pole(s) ? 1 : 0), all)};
+    };
+    const auto now = parts(stairs, made.size()), was = parts(before, look.size());
     for (std::size_t i = 0; i < made.size(); ++i) {
-        // The last one is a pole, or was one.
-        const std::size_t from = i >= steps ? look.size() - 1 : std::min((2 * i + 1) * look.size() / (2 * steps), look.size() - 1);
-        dress(made[i], look[from]);
+        std::size_t from = i < now[0] ? (2 * i + 1) * was[0] / (2 * now[0]) : 0;
+        if (i >= now[0] && i < now[1] && was[1] > was[0]) from = was[0];
+        if (i >= now[1] && look.size() > was[1]) from = was[1];
+        put_on(made[i], look[std::min(from, look.size() - 1)]);
+        if (i >= now[1]) for (Face& f : made[i].faces) f.flags[0] |= contents_detail;
+        else if (from == 0 && i > 0) for (Face& f : made[i].faces) f.flags[0] = look[0].faces[0].flags[0];
         data.push_back(std::move(made[i]));
     }
     std::vector<ObjectId> old;
@@ -296,11 +362,13 @@ Result<ObjectId> add_stairs(MapDocument& document, MapEdit& edit, const Stairs& 
     return entity;
 }
 
+void wear_look(Brush& fresh, const Brush& old) { put_on(fresh, old); }
+
 std::vector<FoundStairs> find_stairs(const MapDocument& document, std::span<const ObjectId> ids) {
     std::vector<FoundStairs> out;
     for (const ObjectId id : ids) {
         const Entity* e = entity_at(document, id);
-        if (!e || e->primitives.empty() || e->primitives.size() > most_steps + 1) continue;
+        if (!e || e->primitives.empty() || e->primitives.size() > most_steps * 5) continue;
         const std::string* key = e->find(stairs_key);
         if (!key && (!iequals(e->classname(), "func_group") || e->primitives.size() < 2)) continue;
         std::vector<Aabb> parts;
@@ -316,7 +384,7 @@ std::vector<FoundStairs> find_stairs(const MapDocument& document, std::span<cons
         if (!recipe) continue;
         const auto found = match(*recipe, parts);
         if (!found || (!key && !found->exact)) continue;
-        FoundStairs f{id, found->stairs, static_cast<int>(parts.size()) - (recipe->spiral && recipe->pole && recipe->middle > 0 ? 1 : 0), found->exact, key != nullptr};
+        FoundStairs f{id, found->stairs, steps_in(*recipe, static_cast<int>(parts.size())), found->exact, key != nullptr};
         if (!key) f.stairs.fit = false, f.stairs.step = std::clamp(std::ceil(f.stairs.box.size().z / static_cast<double>(parts.size()) * 8 - 1e-6) / 8, 1.0, 64.0);
         out.push_back(std::move(f));
     }
@@ -337,7 +405,14 @@ Status scale(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids
     for (FoundStairs& f : find_stairs(document, ids)) {
         if (f.marked && f.as_made && f.stairs.fit) all.push_back({f, brushes_in(document, f.entity)});
     }
+    std::vector<FoundFence> fences = find_fences(document, ids);
+    std::erase_if(fences, [](const FoundFence& f) { return !f.as_made || !f.fence.fit; });
     if (auto s = edit.transform(ids, change, lock); !s) return s;
+    for (FoundFence& f : fences) {
+        for (Vec3& c : f.fence.corners) c = change.apply(c);
+        f.fence.height = std::clamp(f.fence.height * std::abs(change.apply({0, 0, 1}).z - change.apply({0, 0, 0}).z), 8.0, 1024.0);
+        if (auto s = change_fence(document, edit, f.entity, f.fence); !s) return s;
+    }
     for (Before& b : all) {
         Stairs s = b.found.stairs;
         Aabb box;

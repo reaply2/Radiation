@@ -142,8 +142,9 @@ void Workbench::add_actions() {
 
     actions_.add({"edit.undo", "Undo", "", ImGuiMod_Ctrl | ImGuiKey_Z, 0, [this] {
         if (views_.tools().tool() == Tool::vehicle && views_.tools().vehicle.step_back()) return; // a point of the way that is not made yet
+        if (views_.tools().tool() == Tool::fence && views_.tools().quick.step_back()) return;
         editor_.undo();
-    }, [this] { return editor_.document().history().can_undo() || views_.tools().tool() == Tool::vehicle; }, {}});
+    }, [this] { return editor_.document().history().can_undo() || views_.tools().tool() == Tool::vehicle || views_.tools().waiting(); }, {}});
     actions_.add({"edit.redo", "Redo", "", ImGuiMod_Ctrl | ImGuiKey_Y, 0, [this] { editor_.redo(); }, [this] { return editor_.document().history().can_redo(); }, {}});
     const auto some = [this] { return !editor_.selection().empty(); };
     const auto brushes = [this] { return editor_.has_brushes(); };
@@ -294,6 +295,7 @@ void Workbench::add_actions() {
     actions_.add({"file.import", "Add a map to this one...", "Puts everything of another map file into the open one.", 0, 0, [this] { ask_map_to_open(window_, editor_.jobs, editor_.path().parent_path(), [this](fs::path path) { editor_.import_map(path); }); }, {}, {}});
     actions_.add({"view.kinds", "Show and hide...", "Hides all lights, areas, models or other kinds of things while you work.", 0, 0, [this] { maker_.open(Maker::Page::kinds); }, {}, {}});
     actions_.add({"view.numbers", "What the map holds...", "How many blocks, things and textures there are, and how many the game allows.", 0, 0, [this] { maker_.open(Maker::Page::numbers); }, {}, {}});
+    actions_.add({"view.balance", "Balance check...", "How long each team needs to each objective, and which spawn points the enemy can see.", 0, 0, [this] { maker_.open(Maker::Page::balance); }, {}, {}});
     actions_.add({"script.objective", "Add objective...", "Ready-made: blow up a wall, steal documents, build a bridge, capture a flag and more, with the script that belongs to it.", ImGuiKey_F6, 0, [this] { ask_objective_ = true; }, {}, {}});
     actions_.add({"script.add", "Add script", "Decides what happens when somebody uses, builds or destroys it.", 0, 0, [this] { script_.add_script(editor_.selection()[0]); }, [this] { return !editor_.selection().empty(); }, {}});
     // While the Script window has the focus, these work on its nodes.
@@ -318,7 +320,7 @@ std::string Workbench::manual_page_in_hand() const {
     }
     if (bots_.focused()) return "bots";
     if (show_world_ && world_.focused()) return "world";
-    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Show and hide", "kinds"}};
+    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Balance check", "balance"}, {"Show and hide", "kinds"}};
     if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
         const std::string name = window->RootWindow->Name;
         for (const auto& [begin, page] : windows) if (name.starts_with(begin)) return page;
@@ -349,6 +351,9 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::vehicle: return "objective-vehicle";
     case Tool::roadblock: return "roadblock";
     case Tool::cargo: return "gold";
+    case Tool::base: return "team-base";
+    case Tool::supplies: return "cabinets";
+    case Tool::fence: return "fence";
     case Tool::site: return "buildable";
     case Tool::bots: return "waypoints";
     }
@@ -568,6 +573,7 @@ void Workbench::draw_tools() {
     tool(Tool::terrain, "Ground");
     tool(Tool::site, "Buildable");
     tool(Tool::blocker, "Invisible");
+    tool(Tool::fence, "Fence");
     heading("Change");
     tool(Tool::paint, "Paint");
     tool(Tool::points, "Corners");
@@ -578,6 +584,8 @@ void Workbench::draw_tools() {
     button("edit.repeat", "Repeat", "0 6 2 6 2 9 0 9 0 6,4 5 6 5 6 8 4 8 4 5,8 4 10 4 10 7 8 7 8 4", false);
     button("edit.drop", "Drop", "3 0 7 0 7 4 3 4 3 0,5 4 5 8,3.5 6.5 5 8 6.5 6.5,1 9.5 9 9.5", false);
     heading("Place");
+    tool(Tool::base, "Team base");
+    tool(Tool::supplies, "Supplies");
     place("place.allies", "Allies", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,2 9 3 5 7 5 8 9 2 9", "team_CTF_bluespawn");
     place("place.axis", "Axis", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,3 9 2 5 8 5 7 9 3 9", "team_CTF_redspawn");
     place("place.light", "Light", "5 2 7 4 6 6 4 6 3 4 5 2,4 7 6 7,4 8 6 8,5 0 5 1,1 4 2 4,8 4 9 4", "light");
@@ -593,6 +601,8 @@ void Workbench::draw_tools() {
     tooltip("Blow up a wall, steal documents, build a bridge, capture a flag and more. The script comes with it.");
     if (ImGui::Button("Plan the match...", {room, 0})) actions_.run("script.plan");
     tooltip("Several objectives in an order, with spawn points that move along and the whole script.");
+    if (ImGui::Button("Balance check...", {room, 0})) actions_.run("view.balance");
+    tooltip("How long each team needs to each objective, and which spawn points the enemy can see.");
     if (ImGui::Button("Landscape...", {room, 0})) actions_.run("build.landscape");
     tooltip("Hills, a path, water, plants and mountains around it in one step.");
     if (ImGui::Button("Real place...", {room, 0})) actions_.run("build.place");
@@ -1036,6 +1046,9 @@ void Workbench::draw_play_options() {
             }
         }
     }
+    label("Small blocks", "Crates, pillars, beams and the like hide nothing. As detail they do not divide the map into more parts.");
+    changed |= ImGui::Checkbox("Count as detail##small", &s.small_detail);
+    tooltip("Makes compiling and the game faster. Only blocks inside of the map, never one that closes it. Your map file stays as it is.");
     label("Start as", "ET: Legacy joins a team by itself. In the original game you choose there.");
     ImGui::BeginDisabled(editor_.game() != GameKind::etlegacy);
     ImGui::SetNextItemWidth(unit * 9);

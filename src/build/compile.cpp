@@ -10,6 +10,7 @@
 #include "map/sky.h"
 #include "map/sky_flight.h"
 #include "map/blocker.h"
+#include "map/small_detail.h"
 #include "map/solid.h"
 #include "vfs/plants.h"
 
@@ -267,6 +268,7 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
     add_bullet_walls(r.map, r.profile.kind, &model_notes);
     if (models && vfs && shaders) add_solids(r.map, *vfs, *shaders, &model_notes);
     BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
+    if (r.small_detail) make_small_detail(r.map, &r.news);
     files.notes.insert(files.notes.end(), model_notes.begin(), model_notes.end());
     // Our own plants are in no folder where the compiler could find them.
     for (const Entity& e : r.map.entities) {
@@ -320,6 +322,7 @@ Result<CompileResult> compile_map(const CompileRequest& r, Job& job, const std::
     fs::create_directories(maps, ec);
     if (ec) return Error{ErrorCode::io, "the work folder cannot be made: " + ec.message(), path_to_utf8(maps), "Check that the disk is not full."};
 
+    if (output) for (const std::string& line : r.news) output(line + "\n");
     job.report(0, "Looking at what changed");
     CompileResult result;
     result.bsp = file(".bsp");

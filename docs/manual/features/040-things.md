@@ -9,7 +9,7 @@ A block is only a shape. A **thing**, which mappers call an entity, does somethi
 
 ![More things... shows all kinds with a search.](things-list.png)
 
-- The common ones have a button under **Place**: Allies, Axis, Light, Model, Sound.
+- The common ones have a button under **Place**: Allies, Axis, Light, Model, Sound. **Team base** and **Supplies** make several that belong together, see [Team base](team-base) and [Cabinets](cabinets).
 - For all others press **More things...**, and write what you look for, such as `cabinet` or `mg42`.
 - Then click where it should stand. Hold Shift to place several.
 

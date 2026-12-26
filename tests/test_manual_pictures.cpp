@@ -626,6 +626,13 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     const auto keep_stairs = editor.selection();
     REQUIRE(editor.edit("Higher", [&](MapEdit& e) { return resize(editor.document(), e, keep_stairs, 2, true, 64, true); }));
     w.map("stairs-higher");
+    REQUIRE(editor.edit("Railing", [&](MapEdit& e) -> Status {
+        auto found = find_stairs(editor.document(), keep_stairs);
+        if (found.empty()) return Error{ErrorCode::not_found, "no stairs", "", ""};
+        found[0].stairs.railing = true;
+        return change_stairs(editor.document(), e, found[0].entity, found[0].stairs);
+    }));
+    w.map("stairs-railing");
     editor.new_map();
     w.app->settle(5);
     w.block("Floor", {{-512, -512, -16}, {1024, 512, 0}}, "egypt_floor_sd/floor_c06");
@@ -638,6 +645,62 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     REQUIRE(editor.edit("Higher", [&](MapEdit& e) { return resize(editor.document(), e, spiral, 2, true, 160, true); }));
     w.look({400, 330, 300}, 215, -20);
     w.map("spiral-higher");
+    // A fence over a ramp
+    editor.new_map();
+    w.app->settle(5);
+    w.block("Floor", {{-512, -512, -16}, {1024, 512, 0}}, "egypt_floor_sd/floor_c06");
+    {
+        ShapeSpec ramp;
+        ramp.kind = ShapeKind::ramp, ramp.box = {{100, -200, 0}, {420, 260, 96}}, ramp.heading = Heading::east;
+        w.shape("Ramp", ramp, {"egypt_floor_sd/floor_c06", "", ""});
+    }
+    editor.select({});
+    editor.settings.texture = "egypt_walls_sd/roughbrick01";
+    w.look({160, -430, 260}, 90, -30);
+    w.run("tool.fence");
+    w.click(w.at({-80, -120, 0})), w.click(w.at({404, -120, 92})), w.mouse(w.at({404, 120, 92}));
+    w.map("fence-draw");
+    w.click(w.at({404, 120, 92}));
+    REQUIRE(w.bench().views().tools().confirm());
+    editor.select({});
+    w.map("fence");
+    // A base and cabinets in a room, and its balance
+    editor.new_map();
+    w.app->settle(5);
+    {
+        ShapeSpec room;
+        room.kind = ShapeKind::room, room.wall = 16, room.box = {{-1000, -400, 0}, {1000, 400, 256}};
+        w.shape("Room", room, {"egypt_walls_sd/stucco03", "egypt_floor_sd/floor_c06", "egypt_walls_sd/stucco02"});
+    }
+    w.block("Wall", {{-300, -400, 0}, {-284, 200, 256}}, "egypt_walls_sd/roughbrick01");
+    w.block("Wall", {{284, -200, 0}, {300, 400, 256}}, "egypt_walls_sd/roughbrick01");
+    editor.select({});
+    auto& quick = w.bench().views().tools().quick;
+    for (const bool axis : {true, false}) {
+        w.look({axis ? 750.0 : -750.0, -390, 230}, 90, -32);
+        w.run("tool.base");
+        quick.base.axis = axis;
+        w.click(w.at({axis ? 750.0 : -750.0, -20, 0}));
+        for (int i = 0; i < 100 && quick.busy(); ++i) w.app->settle(0.1);
+        editor.select({});
+        if (!axis) w.map("team-base");
+    }
+    w.look({-450, -190, 100}, -90, -14);
+    w.run("tool.supplies");
+    w.mouse(w.at({-450, -400, 50}));
+    w.map("cabinets");
+    w.run("tool.select");
+    REQUIRE(editor.edit("Gold", [&](MapEdit& e) -> Status {
+        const auto id = add_point_entity(e, *editor.catalogue, "team_CTF_redflag", {-500, 300, 24}, 0);
+        if (!id) return id.error();
+        return e.set_key(*id, "targetname", "gold_bars");
+    }));
+    editor.select({});
+    w.look({0, -390, 250}, 90, -25);
+    w.run("view.balance");
+    for (int i = 0; i < 200 && w.bench().maker().checking(); ++i) w.app->settle(0.1);
+    w.map("balance");
+    w.bench().maker().close();
     editor.new_map();
     w.app->settle(5);
     w.block("Floor", {{-512, -512, -16}, {1024, 512, 0}}, "egypt_floor_sd/floor_c06");

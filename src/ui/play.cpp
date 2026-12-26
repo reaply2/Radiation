@@ -67,6 +67,7 @@ CompileRequest Play::request() const {
     r.name = map_name(editor_.path());
     r.compiler = compiler();
     r.preset = preset();
+    r.small_detail = editor_.settings.small_detail;
     // Two maps with one name in different folders must not share their files.
     const std::string where = path_to_utf8(editor_.path().parent_path());
     char mark[17];

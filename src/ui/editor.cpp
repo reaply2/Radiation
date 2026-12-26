@@ -4,6 +4,7 @@
 #include "core/platform.h"
 #include "core/profile.h"
 #include "map/solid.h"
+#include "map/fence.h"
 #include "map/stairs.h"
 #include "vfs/asset_groups.h"
 #include "map/check.h"
@@ -653,6 +654,8 @@ std::optional<ObjectId> Editor::pick(const Ray& ray, bool deeper, bool smallest)
         if (all != id) {
             const auto stairs = find_stairs(*document_, std::span(&all, 1));
             if (!stairs.empty() && stairs[0].marked && stairs[0].as_made && stairs[0].stairs.fit) continue;
+            const auto fences = find_fences(*document_, std::span(&all, 1));
+            if (!fences.empty() && fences[0].as_made && fences[0].fence.fit) continue;
         }
         add(id);
     }

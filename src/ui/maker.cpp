@@ -2,6 +2,7 @@
 
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "map/solid.h"
 #include "map/landscape.h"
 #include "ui/game_setup.h"
 #include "ui/theme.h"
@@ -53,7 +54,7 @@ Maker::Maker(Editor& editor, Viewports& views, SDL_Window* window) : place(edito
 }
 
 const char* Maker::title(Page page) {
-    constexpr const char* names[] = {"", "Make it break", "Landscape", "Real place", "Plan the match", "Behaviour", "Scale", "Find and replace", "Rename everywhere", "Ready-made scripts", "What the map holds", "Show and hide"};
+    constexpr const char* names[] = {"", "Make it break", "Landscape", "Real place", "Plan the match", "Behaviour", "Scale", "Find and replace", "Rename everywhere", "Ready-made scripts", "What the map holds", "Show and hide", "Balance check"};
     return names[static_cast<std::size_t>(page)];
 }
 
@@ -94,6 +95,7 @@ void Maker::open(Page page) {
         if (place.ready()) change(); // the place of the last time
         break;
     case Page::plan: begin_plan(); break;
+    case Page::balance: check_balance_now(); break;
     case Page::rename:
         old_name.clear(), new_name.clear();
         for (const ObjectId id : from_) {
@@ -466,6 +468,7 @@ void Maker::draw() {
         case Page::recipes: draw_recipes(); break;
         case Page::numbers: draw_numbers(); break;
         case Page::kinds: draw_kinds(); break;
+        case Page::balance: draw_balance(); break;
         case Page::none: break;
         }
         // Something else in the map changed or ended the preview.
@@ -960,6 +963,70 @@ void Maker::draw_numbers() {
         tooltip(n.help.c_str());
     }
     ImGui::TextDisabled("The limits are those of the original game.");
+}
+
+void Maker::check_balance_now() {
+    if (balance_job_) return;
+    balance_state_ = {editor_.document_version, editor_.document().history().state()};
+    balance_job_ = editor_.jobs.submit("Balance check", [this, map = editor_.document().content(), ways = editor_.bots.data().nav, files = editor_.assets, state = balance_state_, &back = editor_.jobs](Job& job) mutable {
+        if (files) add_solids(map, *files->vfs, files->shaders);
+        auto out = std::make_shared<const Result<Balance>>(check_balance(map, files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(surface_by_name), ways, back, &job));
+        back.post_to_main([this, out, state] {
+            balance_job_.reset();
+            if (state.first == editor_.document_version) balance_ = out; // and not for another map
+        });
+    });
+}
+
+void Maker::draw_balance() {
+    const float unit = ImGui::GetFontSize();
+    ImGui::TextDisabled("How long each team runs from its spawn points at the start, without sprinting. Click a line to go there.");
+    if (balance_job_) ImGui::TextUnformatted("Checking the map...");
+    else if (balance_ && !*balance_) {
+        ImGui::TextColored(colors::warning, "Not possible yet: %s %s", balance_->error().message.c_str(), balance_->error().hint.c_str());
+    } else if (balance_) {
+        const Balance& b = **balance_;
+        const auto wrapped = [&](const std::string& text, const ImVec4& color) {
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            ImGui::TextUnformatted(text.c_str());
+            ImGui::PopStyleColor();
+        };
+        const auto time = [](double s) { return s < 0 ? std::string("never") : std::to_string(std::max(1L, std::lround(s))) + " s"; };
+        if (!b.rows.empty() && ImGui::BeginTable("##balance", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit, {unit * 23, 0})) {
+            ImGui::TableSetupColumn("Objective", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Axis", 0, unit * 4);
+            ImGui::TableSetupColumn("Allies", 0, unit * 4);
+            ImGui::TableHeadersRow();
+            for (std::size_t i = 0; i < b.rows.size(); ++i) {
+                const BalanceRow& r = b.rows[i];
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (ImGui::Selectable((r.name + (r.later ? " *" : "")).c_str(), false, ImGuiSelectableFlags_SpanAllColumns) && editor_.document().locate(r.object).found() && editor_.on_show) editor_.on_show(r.object);
+                if (r.later) tooltip("Only after something else was built or blown up.");
+                if (!r.problem.empty()) ImGui::PushTextWrapPos(0), wrapped(r.problem, colors::warning), ImGui::PopTextWrapPos(); // within the column
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(time(r.axis).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(time(r.allies).c_str());
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        for (const SeenSpawns& s : b.seen) {
+            ImGui::PushID(s.team);
+            const std::string enemy = s.team == 2 ? "Allies" : "Axis";
+            wrapped("The " + enemy + (s.from_spawn ? " see " : " can look at ") + std::to_string(s.seen) + " of " + std::to_string(s.all) + " spawn points of the " + (s.team == 2 ? "Axis" : "Allies") + (s.from_spawn ? " from their own spawn points." : " from places that they reach first.") + " A wall or a hill between them helps.", colors::warning);
+            if (ImGui::SmallButton("Show one") && editor_.document().locate(s.spawn).found() && editor_.on_show) editor_.on_show(s.spawn);
+            ImGui::PopID();
+        }
+        for (const std::string& n : b.notes) ImGui::TextDisabled("%s", n.c_str());
+        if (b.problems == 0) wrapped("Nothing unfair was found.", colors::good);
+        if (balance_state_ != std::pair{editor_.document_version, editor_.document().history().state()}) ImGui::TextDisabled("The map has changed since then.");
+    }
+    ImGui::BeginDisabled(balance_job_ != nullptr);
+    if (ImGui::Button("Check again")) check_balance_now();
+    ImGui::EndDisabled();
 }
 
 void Maker::draw_kinds() {

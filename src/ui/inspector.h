@@ -27,6 +27,7 @@ private:
     const Primitive* primitive(ObjectId id) const;
     void draw_placement();
     void draw_stairs(const FoundStairs& found);
+    void draw_fence(const FoundFence& found);
     void draw_entity(ObjectId id);
     void draw_key(const EntityClass* known, const std::string& key, const std::string& value);
     void draw_surfaces();
@@ -59,6 +60,7 @@ private:
         std::optional<Blocks> stops;    // the same for all of them
         std::optional<BuildingSite> site;
         std::optional<FoundStairs> stairs; // when only these are selected
+        std::optional<FoundFence> fence;
         std::optional<Vehicle> vehicle; // that the first one belongs to
         std::optional<VehicleSettings> settings;
     };

@@ -122,6 +122,7 @@ void Inspector::summarize() {
     if (!editor_.selection().empty()) now_.site = building_site(editor_.document(), editor_.selection()[0]);
     if (editor_.selection().size() == 1) {
         if (auto found = find_stairs(editor_.document(), editor_.selection()); !found.empty()) now_.stairs = found[0];
+        if (auto found = find_fences(editor_.document(), editor_.selection()); !found.empty()) now_.fence = found[0];
     }
     if (!editor_.selection().empty()) now_.vehicle = find_vehicle(map, editor_.selection()[0]);
     if (now_.vehicle) now_.settings = vehicle_settings(*now_.vehicle, editor_.script.graph()), now_.script = editor_.script.version;
@@ -622,6 +623,50 @@ void Inspector::draw_surfaces() {
     draw_uv(std::min(ImGui::GetContentRegionAvail().x, unit * 15));
 }
 
+void Inspector::draw_fence(const FoundFence& found) {
+    const float unit = ImGui::GetFontSize();
+    Fence f = found.fence;
+    ImGui::SeparatorText(to_string(f.kind));
+    ImGui::PushID("fence");
+    const auto apply = [&](const char* what, bool make_new = true) {
+        editor_.edit(what, [&](MapEdit& e) { return change_fence(editor_.document(), e, found.entity, f, make_new); });
+    };
+    if (!found.as_made) {
+        ImGui::TextWrapped("Its parts were changed by hand or stretched.");
+        if (ImGui::Button("Make it new")) apply("Make the fence new");
+        tooltip("New posts and boards along the same line.");
+        ImGui::PopID();
+        return;
+    }
+    if (ImGui::Checkbox("Posts fit the size", &f.fit)) apply(f.fit ? "Posts fit the size" : "Posts stay as they are", false);
+    tooltip("When you scale it, it gets more posts. Without it, the boards are stretched.");
+    if (ImGui::Checkbox("Follow the ground", &f.ground)) apply(f.ground ? "Follow the ground" : "Go straight");
+    tooltip("Each post stands on what is below it. Without it, the line goes straight from one corner to the next.");
+    if (f.ground) {
+        if (ImGui::Button("Fit to the ground again")) apply("Fit the fence to the ground");
+        tooltip("After you moved it or changed the ground.");
+    }
+    for (const FenceKind k : {FenceKind::fence, FenceKind::wall, FenceKind::railing}) {
+        if (k != FenceKind::fence) ImGui::SameLine();
+        if (ImGui::RadioButton(to_string(k), f.kind == k) && f.kind != k) {
+            const Fence usual = usual_fence(k);
+            f.kind = k, f.height = usual.height, f.spacing = usual.spacing;
+            apply("Change the fence");
+        }
+    }
+    const auto number = [&](const char* name, double& value, const char* help) {
+        ImGui::SetNextItemWidth(unit * 6);
+        double v = value;
+        ImGui::InputDouble(name, &v, 0, 0, "%.6g");
+        if (ImGui::IsItemDeactivatedAfterEdit() && std::isfinite(v)) value = std::clamp(v, 8.0, 1024.0), apply("Change the fence");
+        tooltip(help);
+    };
+    number("Height", f.height, "Players jump over what is up to about 48 high.");
+    number("Posts every", f.spacing, "How far two posts are apart at most.");
+    ImGui::TextDisabled("%zu posts", found.line.posts.size());
+    ImGui::PopID();
+}
+
 void Inspector::draw_stairs(const FoundStairs& found) {
     const float unit = ImGui::GetFontSize();
     Stairs s = found.stairs;
@@ -643,6 +688,8 @@ void Inspector::draw_stairs(const FoundStairs& found) {
         apply(s.fit ? "Steps fit the size" : "Steps are stretched", s.fit);
     }
     tooltip("When you make them higher or lower, steps are added or taken away, and a spiral turns on with them. Without it the steps are stretched.");
+    if (ImGui::Checkbox("Railing", &s.railing)) apply(s.railing ? "Add a railing" : "Remove the railing", true);
+    tooltip("Posts and a handrail that go along with the steps: on both sides, or on the outside of a spiral.");
     ImGui::TextDisabled("%d steps, each %.4g high and %.4g deep", found.count, rise, s.depth() * s.steps() / std::max(found.count, 1));
     if (found.stairs.fit) {
         const auto number = [&](const char* name, double& value, double low, double high, const char* help) {
@@ -688,6 +735,7 @@ void Inspector::draw() {
     else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
     draw_placement();
     if (now_.stairs) draw_stairs(*now_.stairs);
+    if (now_.fence) draw_fence(FoundFence(*now_.fence));
     if (now_.blockers > 0) {
         ImGui::SeparatorText(now_.blockers == 1 ? "Invisible block" : (std::to_string(now_.blockers) + " invisible blocks").c_str());
         ImGui::TextDisabled(now_.stops ? "Stops" : "They stop different things. A click makes them the same.");
