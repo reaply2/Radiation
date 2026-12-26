@@ -1,4 +1,4 @@
-# SplineEditor
+# Radiation
 
 A map editor for Wolfenstein: Enemy Territory (2.60b) and ET: Legacy, for Windows and Linux. You can build a map with its script and bots, compile it, play it in the game, and pack it for others. What works today is listed in [docs/STATUS.md](docs/STATUS.md).
 
@@ -23,7 +23,7 @@ The programs end up in `build/<preset>/bin`. Add `-DSPLINE_EDITOR=OFF` to the fi
 
 | Program | What it does |
 |---|---|
-| `SplineEditor` | The editor. See [docs/editor.md](docs/editor.md) |
+| `Radiation` | The editor. See [docs/editor.md](docs/editor.md) |
 | `spline-mcp` | Lets an AI agent open, edit, test and benchmark. See [docs/mcp.md](docs/mcp.md) |
 | `spline_bench` | Measures speed. `--check-budgets` compares with the targets in `PROMPT.md` |
 | `spline_tests` | Unit tests |
@@ -36,7 +36,7 @@ The programs end up in `build/<preset>/bin`. Add `-DSPLINE_EDITOR=OFF` to the fi
 cmake --build --preset windows-release --target package_all    # or linux-release
 ```
 
-It writes into `build/<preset>/packages`. On Windows that is `SplineEditor-<version>-setup.exe`, a `.zip`, and the plain folder. The installer needs no administrator, and **Settings > Apps** takes the editor away again. On Linux it is a `.tar.gz` and a `.deb`. The map compiler is included when `build/q3map2` was built before. Then GPL-2.0 asks you to offer its source too.
+It writes into `build/<preset>/packages`. On Windows that is `Radiation-<version>-setup.exe`, a `.zip`, and the plain folder. The installer needs no administrator, and **Settings > Apps** takes the editor away again. On Linux it is a `.tar.gz` and a `.deb`. The map compiler is included when `build/q3map2` was built before. Then GPL-2.0 asks you to offer its source too.
 
 ## Licence
 

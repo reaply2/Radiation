@@ -309,7 +309,7 @@ void GameSetup::draw() {
     ImGui::SetNextWindowPos(screen->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
     ImGui::SetNextWindowSize({std::min(unit * 48, screen->Size.x * 0.95f), std::min(unit * 36, screen->Size.y * 0.9f)}, ImGuiCond_Appearing);
     const bool first = editor_.settings.profiles.empty();
-    if (ImGui::Begin(first ? "Welcome to SplineEditor###Game folders" : "Game folders###Game folders", &open_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin(first ? "Welcome to Radiation###Game folders" : "Game folders###Game folders", &open_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoCollapse)) {
         ImGui::PushTextWrapPos(0);
         if (first) ImGui::TextUnformatted("Choose where Enemy Territory is installed, so that textures, models and sounds can be shown. Your game files are only read and never changed.");
         ImGui::PopTextWrapPos();

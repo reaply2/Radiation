@@ -15,7 +15,7 @@ Replace the two paths and paste this into the configuration of your MCP client:
 {
   "mcpServers": {
     "spline": {
-      "command": "C:/path/to/SplineEditor/build/windows-release/bin/spline-mcp.exe",
+      "command": "C:/path/to/Radiation/build/windows-release/bin/spline-mcp.exe",
       "args": ["--headless", "--root", "C:/path/to/my-map-project"]
     }
   }

@@ -49,6 +49,22 @@ SettingsFiles write_settings(const Settings& s) {
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
 }
 
+fs::path take_over_settings(const fs::path& folder, const fs::path& old_folder) {
+    std::error_code ec;
+    const fs::path mark = "settings.json"; // comes last, so a copy that was cut off starts again
+    if (fs::exists(folder / mark, ec) || !fs::is_regular_file(old_folder / mark, ec)) return folder;
+    const auto copy = [&](const fs::path& name) {
+        fs::copy(old_folder / name, folder / name, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        return !ec;
+    };
+    for (fs::directory_iterator it(old_folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path name = it->path().filename();
+        if (name == mark || name == "thumbnails" || name == "compile") continue; // those are made again
+        if (!copy(name)) return old_folder;
+    }
+    return !ec && copy(mark) ? folder : old_folder;
+}
+
 Result<Settings> load_settings(const fs::path& folder) {
     Settings s;
     std::error_code ec;
@@ -112,6 +128,7 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("texture_lock", s.texture_lock);
     get("autosave_minutes", s.autosave_minutes);
     get("key_preset", s.key_preset);
+    if (s.key_preset == "SplineEditor") s.key_preset = "Radiation"; // its old name
     get("script_view", s.script_view);
     get("texture", s.texture);
     get("floor_texture", s.floor_texture);

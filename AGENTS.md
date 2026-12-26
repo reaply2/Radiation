@@ -1,6 +1,6 @@
-# AGENTS.md: SplineEditor
+# AGENTS.md: Radiation
 
-SplineEditor is a modern map editor for Wolfenstein: Enemy Territory (ET 2.60b) and ET: Legacy. It is C++ with an OpenGL renderer, for Windows and Linux.
+Radiation is a modern map editor for Wolfenstein: Enemy Territory (ET 2.60b) and ET: Legacy. It is C++ with an OpenGL renderer, for Windows and Linux.
 
 - **What to build:** `PROMPT.md` (features, milestones, acceptance tests, ET reference appendix).
 - **How to work here:** this file. If the two conflict, follow this file and point out the conflict.
@@ -40,7 +40,7 @@ cmake --preset linux-debug            # or windows-debug, linux-release, windows
 cmake --build --preset linux-debug
 ctest --preset linux-debug --output-on-failure
 ./build/linux-release/bin/spline_bench --json out/bench.json
-./build/linux-release/bin/SplineEditor --bench --json out/window.json   # needs OpenGL 4.5, shows no window
+./build/linux-release/bin/Radiation --bench --json out/window.json   # needs OpenGL 4.5, shows no window
 cmake --build --preset linux-release --target package_all   # the installer, in build/<preset>/packages
 ./build/linux-debug/bin/spline-mcp --headless --root <project>
 ./build/linux-debug/bin/spline-mcp --attach        # works in the open editor, see docs/mcp.md
@@ -65,7 +65,7 @@ src/bots/      .way and .gm IO, nav generation, checks      (no UI, no GL)
 src/build/     compile pipeline, packaging, game launch     (no UI, no GL)
 src/render/    OpenGL renderer
 src/ui/        panels, tools, node canvas
-src/app/       SplineEditor executable
+src/app/       Radiation executable
 src/mcp/       spline-mcp executable
 data/catalogue/  events, actions, entities, bot goals, per game profile (JSON)
 tests/  bench/  docs/

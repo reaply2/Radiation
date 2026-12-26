@@ -18,7 +18,7 @@ also: Preferences..., Text size, High contrast, Less movement, Colours for colou
 | Less movement | Textures stand still, and the text cursor does not blink |
 | Keep a copy | How long after a change a copy is written. See [Backups and crashes](recovery) |
 | Textures move along with brushes | The normal value for the tick above the map |
-| Keyboard | The keys of SplineEditor or those of NetRadiant |
+| Keyboard | The keys of Radiation or those of NetRadiant |
 | AI assistants may connect to this window | See [AI assistants](assistants) |
 
 ![High contrast with larger text.](high-contrast.png)

@@ -12,7 +12,7 @@ namespace spline {
 
 namespace {
 
-constexpr std::string_view clipboard_mark = "SplineEditor script nodes\n";
+constexpr std::string_view clipboard_mark = "Radiation script nodes\n";
 
 std::vector<std::string> words_of(std::string_view text) {
     std::vector<std::string> out;

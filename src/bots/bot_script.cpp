@@ -9,9 +9,9 @@ namespace spline {
 
 namespace {
 
-constexpr std::string_view begin_mark = "// >>> SplineEditor: written by the Bots panel. Changes between these two lines are lost.";
-constexpr std::string_view end_mark = "// <<< SplineEditor";
-constexpr std::string_view call = "SplineBots.OnMapLoad(); // SplineEditor";
+constexpr std::string_view begin_mark = "// >>> Radiation: written by the Bots panel. Changes between these two lines are lost.";
+constexpr std::string_view end_mark = "// <<< Radiation";
+constexpr std::string_view call = "SplineBots.OnMapLoad(); // Radiation";
 
 std::string gm_text(std::string_view s) {
     std::string out = "\"";
@@ -97,6 +97,13 @@ std::vector<bool> code_mask(std::string_view text) {
 std::string update_bot_script(std::string_view old, const BotPlan& plan) {
     const bool crlf = old.find("\r\n") != std::string_view::npos;
     std::string text(old);
+    // The marks from when the editor was called SplineEditor.
+    if (text.find("// >>> SplineEditor: written by the Bots panel.") != std::string::npos) {
+        for (const std::string mark : {"// >>> ", "// <<< ", "SplineBots.OnMapLoad(); // "}) {
+            const std::string was = mark + "SplineEditor";
+            for (std::size_t at = 0; (at = text.find(was, at)) != std::string::npos;) text.replace(at, was.size(), mark + "Radiation");
+        }
+    }
     std::string block = block_of(plan);
     std::string line = "\n";
     if (crlf) {

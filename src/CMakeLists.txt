@@ -53,11 +53,14 @@ if(SPLINE_EDITOR)
 
     add_library(spline_app STATIC app/app.cpp app/attach.cpp app/window_bench.cpp app/window_place.cpp)
     target_link_libraries(spline_app PUBLIC spline_ui spline_bench_lib spline_mcp_lib)
-    add_executable(SplineEditor app/main.cpp)
-    target_link_libraries(SplineEditor PRIVATE spline_app)
+    add_executable(Radiation app/main.cpp)
+    if(WIN32)
+        target_sources(Radiation PRIVATE app/radiation.rc) # the icon, and what Explorer shows
+    endif()
+    target_link_libraries(Radiation PRIVATE spline_app)
     if(MSVC)
         # A window program, but with the usual main().
-        target_link_options(SplineEditor PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+        target_link_options(Radiation PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
     endif()
 endif()
 

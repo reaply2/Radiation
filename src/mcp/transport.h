@@ -19,6 +19,6 @@ bool serve(Server& server, const ReadSome& read, const WriteAll& write);
 json make_hello(const WorkspaceConfig& config);
 Result<WorkspaceConfig> read_hello(std::string_view line);
 constexpr char end_of_input = '\4'; // the last byte of a connection. No JSON contains it
-constexpr const char* attach_name = "SplineEditor";
+constexpr const char* attach_name = "Radiation";
 
 } // namespace spline::mcp

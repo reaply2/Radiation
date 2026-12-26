@@ -1423,7 +1423,7 @@ TEST_CASE("The real game loads a room from the editor", "[.][realgame]") {
 }
 
 TEST_CASE("AI assistants work in the open window") {
-    const std::string name = "SplineEditor-test-" + std::to_string(process_id());
+    const std::string name = "Radiation-test-" + std::to_string(process_id());
     Window w(nullptr, name);
     Editor& editor = w.app->editor();
     // The client runs on its own thread, as another program would.

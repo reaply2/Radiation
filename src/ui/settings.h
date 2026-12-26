@@ -46,7 +46,7 @@ struct Settings {
     bool show_bots = false;   // waypoints also while another tool is active
     bool texture_lock = true; // textures move along with brushes
     double autosave_minutes = 1; // 0 turns it off
-    std::string key_preset = "SplineEditor";
+    std::string key_preset = "Radiation";
     std::string script_view = "nodes"; // or "text", or "both"
     // The texture to paint with, and those of new rooms. Without "textures/".
     std::string solid_texture = "egypt_walls_sd/stucco03"; // the last one chosen that can be seen on a block
@@ -83,6 +83,9 @@ struct SettingsFiles {
 SettingsFiles write_settings(const Settings& settings);
 // Missing files give the defaults. A damaged one is an error, and is kept.
 Result<Settings> load_settings(const std::filesystem::path& folder);
+// The editor was called SplineEditor once. Copies what it kept into the empty
+// folder of the new name, and says which folder to use. The old one stays.
+std::filesystem::path take_over_settings(const std::filesystem::path& folder, const std::filesystem::path& old_folder);
 Status save_settings(const std::filesystem::path& folder, const SettingsFiles& files);
 
 } // namespace spline

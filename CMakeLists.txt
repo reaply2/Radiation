@@ -12,14 +12,14 @@ if(SPLINE_EDITOR)
 endif()
 include(cmake/Vcpkg.cmake)
 
-project(SplineEditor VERSION 0.7.0 LANGUAGES CXX)
+project(Radiation VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "$<1:${PROJECT_BINARY_DIR}/bin>")
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "SplineEditor supports 64-bit builds only.")
+    message(FATAL_ERROR "Radiation supports 64-bit builds only.")
 endif()
 
 add_library(spline_options INTERFACE)

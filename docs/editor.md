@@ -2,11 +2,11 @@
 
 > The manual for people who use the editor is in the editor itself: **Help > Manual**, or F1. It has a page with pictures for every feature and every script node. Its texts are in [manual](manual), see [ADR 15](adr/0015-manual.md). This file is the short version.
 
-Start `SplineEditor.exe` (Windows) or `SplineEditor` (Linux) from `build/<preset>/bin`. You can also give it a map: `SplineEditor my.map`, or drop a `.map` file on the window.
+Start `Radiation.exe` (Windows) or `Radiation` (Linux) from `build/<preset>/bin`. You can also give it a map: `Radiation my.map`, or drop a `.map` file on the window.
 
 ## First start
 
-The window "Welcome to SplineEditor" lists the games it found. Press **Use** beside yours. If yours is not there, press **Choose another folder...** and pick the folder that contains `etmain`. The window says what is wrong when a folder does not work.
+The window "Welcome to Radiation" lists the games it found. Press **Use** beside yours. If yours is not there, press **Choose another folder...** and pick the folder that contains `etmain`. The window says what is wrong when a folder does not work.
 
 Your game files are only read. You can go on without a game, but then you see no textures and models. The window is always under **File > Game folders...**, where you can also add more games, a mod, and extra folders with textures.
 
@@ -425,17 +425,17 @@ The **Problems** panel lists what is wrong with the map, and textures and models
 
 ## Your settings
 
-They are in `%APPDATA%\SplineEditor` on Windows and `~/.local/share/SplineEditor` on Linux, with the thumbnails beside them. `--data-dir <folder>` uses another place. `spline-mcp --config <that folder>/profiles.json` uses the same games.
+They are in `%APPDATA%\Radiation` on Windows and `~/.local/share/Radiation` on Linux, with the thumbnails beside them. `--data-dir <folder>` uses another place. `spline-mcp --config <that folder>/profiles.json` uses the same games. The editor was called SplineEditor before. At the first start it copies your settings, prefabs and imported assets from the old folder, and leaves that folder as it is.
 
 ## Without a window
 
-`SplineEditor --help` lists the options for pictures and measurements, such as:
+`Radiation --help` lists the options for pictures and measurements, such as:
 
 ```sh
-SplineEditor my.map --game "C:/Games/ET" --screenshot out/my.png --view lit
-SplineEditor --bench --json out/window.json
+Radiation my.map --game "C:/Games/ET" --screenshot out/my.png --view lit
+Radiation --bench --json out/window.json
 ```
 
-`SplineEditor --serve <name>` runs without a window for `spline-mcp --attach --attach-name <name>`.
+`Radiation --serve <name>` runs without a window for `spline-mcp --attach --attach-name <name>`.
 
 All of them need a graphics driver with OpenGL 4.5, but show nothing on the screen.

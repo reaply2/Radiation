@@ -965,7 +965,7 @@ private:
             put(w, id, "accum", {temp(id), "set", "0"});
             put(w, id, "trigger", {"self", loop_top(id, env, then)});
         } else {
-            problem(id, Severity::error, "This version does not know the node '" + node.name + "'.", "Update SplineEditor, or remove the node.");
+            problem(id, Severity::error, "This version does not know the node '" + node.name + "'.", "Update Radiation, or remove the node.");
             end(w, then);
         }
     }

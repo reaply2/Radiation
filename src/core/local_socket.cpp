@@ -26,8 +26,8 @@
 namespace spline {
 namespace {
 
-Error nobody() { return {ErrorCode::not_found, "no SplineEditor is waiting for a connection.", "", "Start SplineEditor, and turn on Edit, Preferences, \"AI assistants may connect\"."}; }
-Error taken() { return {ErrorCode::conflict, "another SplineEditor already waits for connections.", "", "Close it, or turn the connection off there."}; }
+Error nobody() { return {ErrorCode::not_found, "no Radiation is waiting for a connection.", "", "Start Radiation, and turn on Edit, Preferences, \"AI assistants may connect\"."}; }
+Error taken() { return {ErrorCode::conflict, "another Radiation already waits for connections.", "", "Close it, or turn the connection off there."}; }
 
 #if defined(_WIN32)
 
@@ -154,7 +154,7 @@ std::string last_error() { return std::strerror(errno); }
 // The socket file sits in a folder that only this user can enter.
 Result<std::string> socket_path(const std::string& name) {
     const char* run = std::getenv("XDG_RUNTIME_DIR");
-    const std::string folder = run && *run == '/' ? std::string(run) + "/SplineEditor" : "/tmp/SplineEditor-" + std::to_string(getuid());
+    const std::string folder = run && *run == '/' ? std::string(run) + "/Radiation" : "/tmp/Radiation-" + std::to_string(getuid());
     if (mkdir(folder.c_str(), 0700) != 0 && errno != EEXIST) return Error{ErrorCode::io, "the folder for the connection cannot be made: " + last_error() + ".", folder, ""};
     struct stat info {};
     if (lstat(folder.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != getuid() || (info.st_mode & 077) != 0) {

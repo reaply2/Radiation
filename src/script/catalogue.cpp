@@ -160,7 +160,7 @@ ReadArgs ScriptCatalogue::read_args(const ActionInfo& info, std::span<const std:
 }
 
 Result<ScriptCatalogue> ScriptCatalogue::parse(std::string_view catalogue, std::string_view source) {
-    const auto damaged = [](std::string why) { return Error{ErrorCode::corrupt, "the list of script events and actions is damaged: " + why + ".", "data/catalogue/script.json", "Install SplineEditor again."}; };
+    const auto damaged = [](std::string why) { return Error{ErrorCode::corrupt, "the list of script events and actions is damaged: " + why + ".", "data/catalogue/script.json", "Install Radiation again."}; };
     const json in = json::parse(catalogue, nullptr, false), games = json::parse(source, nullptr, false);
     if (!in.is_object() || !games.is_object()) return damaged("it is not JSON");
     ScriptCatalogue out;

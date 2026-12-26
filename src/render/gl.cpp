@@ -32,7 +32,7 @@ Result<GpuInfo> load_gl(GlLookup lookup) {
     SPLINE_GL_FUNCTIONS(X)
 #undef X
     if (missing) {
-        return Error{ErrorCode::unsupported, "SplineEditor needs OpenGL 4.5, and this graphics driver does not have it (" + std::string(missing) + " is missing).",
+        return Error{ErrorCode::unsupported, "Radiation needs OpenGL 4.5, and this graphics driver does not have it (" + std::string(missing) + " is missing).",
                      info.renderer + ", driver " + info.version, "Install the newest driver from the maker of your graphics card, or start the editor on the faster card."};
     }
     gl::GetFloatv(0x84FF, &info.max_anisotropy); // GL_MAX_TEXTURE_MAX_ANISOTROPY. Core only since 4.6, but every driver has it.

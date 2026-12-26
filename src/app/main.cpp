@@ -30,7 +30,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 namespace {
 
 constexpr const char* usage =
-    "SplineEditor [options] [map file]\n"
+    "Radiation [options] [map file]\n"
     "  --game <folder>       use this game folder for this run, without saving any settings\n"
     "  --data-dir <folder>   keep settings and thumbnails here\n"
     "  --size <w>x<h>        size of the window\n"
@@ -58,7 +58,7 @@ void use_terminal() {
 
 int fail(const std::string& message, bool window) {
     std::fprintf(stderr, "%s\n", message.c_str());
-    if (window) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "SplineEditor", message.c_str(), nullptr);
+    if (window) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Radiation", message.c_str(), nullptr);
     return 2;
 }
 
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
         const std::string& arg = args[i];
         const std::size_t left = args.size() - i - 1;
         if (arg == "--version") {
-            std::printf("SplineEditor %s %s %s\n", build_info().version, build_info().commit, build_info().type);
+            std::printf("Radiation %s %s %s\n", build_info().version, build_info().commit, build_info().type);
             return 0;
         }
         if (arg == "--help") {
@@ -107,8 +107,11 @@ int main(int argc, char** argv) {
     options.hidden = !options.tools_name.empty() || !screenshot.empty() || bench || !start_test.empty();
     if (bench) options.width = 1920, options.height = 1080;
     if (!options.hidden && !own_data) {
-        char* folder = SDL_GetPrefPath(nullptr, "SplineEditor");
-        if (folder) options.data_folder = path_from_utf8(folder);
+        char* folder = SDL_GetPrefPath(nullptr, "Radiation");
+        if (folder) {
+            const std::filesystem::path now = path_from_utf8(folder).parent_path(); // it ends with a slash
+            options.data_folder = take_over_settings(now, now.parent_path() / "SplineEditor");
+        }
         SDL_free(folder);
     }
     auto app = App::create(options);

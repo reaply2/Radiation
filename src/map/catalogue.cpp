@@ -22,7 +22,7 @@ const EntityClass* Catalogue::find(std::string_view name) const {
 }
 
 Result<Catalogue> Catalogue::parse(std::string_view text) {
-    const Error damaged{ErrorCode::corrupt, "the list of entities is damaged.", "data/catalogue/entities.json", "Install SplineEditor again."};
+    const Error damaged{ErrorCode::corrupt, "the list of entities is damaged.", "data/catalogue/entities.json", "Install Radiation again."};
     const json in = json::parse(text, nullptr, false);
     if (!in.is_object() || !in.contains("entities") || !in["entities"].is_object()) return damaged;
     Catalogue out;

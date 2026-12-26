@@ -413,7 +413,7 @@ std::string stamp_of_folder(const fs::path& folder, const std::vector<Imported>&
 }
 
 Status save_record(const fs::path& folder, const std::vector<Imported>& record) {
-    std::string text = "// What was imported into SplineEditor: the name, the files here, and where it came from.\n";
+    std::string text = "// What was imported into Radiation: the name, the files here, and where it came from.\n";
     for (const Imported& i : record) {
         text += i.name + "\t";
         for (const std::string& f : i.files) text += (&f == i.files.data() ? "" : "|") + f;

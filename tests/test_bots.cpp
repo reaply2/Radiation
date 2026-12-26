@@ -225,20 +225,24 @@ TEST_CASE("The bot script keeps the part written by hand", "[bots][gm]") {
     CHECK(made.find("OnTrigger( \"Allies \\\"broke\\\" it!\", SplineBots.Reaction1 );") != std::string::npos);
     CHECK(made.find("SetAvailableMapGoals( TEAM.AXIS, false, \"DEFEND_Wall.*\" );") != std::string::npos);
     CHECK(made.find("Util.Routes( { PLANT_Wall = { ROUTE_a = { Weight = 2, ROUTE_b = { }, }, }, } );") != std::string::npos);
-    CHECK(made.find("\tSplineBots.OnMapLoad(); // SplineEditor") != std::string::npos);
+    CHECK(made.find("\tSplineBots.OnMapLoad(); // Radiation") != std::string::npos);
     CHECK(update_bot_script(made, plan) == made);
     CHECK(triggers_of(made) == std::vector<std::string>{"Allies \"broke\" it!"});
 
     const std::string mine = "global Map =\r\n{\r\n\tx = 1,\r\n};\r\n// global OnMapLoad = function() {\r\nglobal OnMapLoad = function()\r\n{\r\n\tOnTrigger( \"Mine\", Map.x );\r\n};\r\n";
     CHECK(update_bot_script(mine, {}) == mine);
     std::string both = update_bot_script(mine, plan);
-    CHECK(both.find("global OnMapLoad = function()\r\n{\r\n\tSplineBots.OnMapLoad(); // SplineEditor\r\n\tOnTrigger( \"Mine\"") != std::string::npos);
+    CHECK(both.find("global OnMapLoad = function()\r\n{\r\n\tSplineBots.OnMapLoad(); // Radiation\r\n\tOnTrigger( \"Mine\"") != std::string::npos);
     CHECK(both.find("global Map =\r\n{\r\n\tx = 1,\r\n};") != std::string::npos);
     // Changing the plan changes only our block.
     plan.reactions.clear();
     const std::string less = update_bot_script(both, plan);
-    CHECK(less.substr(less.find("// <<< SplineEditor")) == both.substr(both.find("// <<< SplineEditor")));
+    CHECK(less.substr(less.find("// <<< Radiation")) == both.substr(both.find("// <<< Radiation")));
     CHECK(triggers_of(less) == std::vector<std::string>{"Mine"});
+    // A script from when the editor was called SplineEditor is changed, and not extended.
+    std::string before = both;
+    for (std::size_t at = 0; (at = before.find("Radiation", at)) != std::string::npos;) before.replace(at, 9, "SplineEditor");
+    CHECK(update_bot_script(before, plan) == less);
 }
 
 TEST_CASE("Bot files are saved, opened and guarded", "[bots][files]") {

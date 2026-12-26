@@ -29,10 +29,10 @@ struct RpcError {
     json data;
 };
 
-json server_info() { return {{"name", "spline-mcp"}, {"title", "SplineEditor"}, {"version", build_info().version}}; }
+json server_info() { return {{"name", "spline-mcp"}, {"title", "Radiation"}, {"version", build_info().version}}; }
 
 const char* instructions =
-    "Test and benchmark SplineEditor, a map editor for Wolfenstein: Enemy Territory. Open or create a map to get a "
+    "Test and benchmark Radiation, a map editor for Wolfenstein: Enemy Territory. Open or create a map to get a "
     "document_id, look at it with query_map, change it with apply_edits, and write it with save_map. Nothing reaches the "
     "disk before save_map. Tools that take long return a job_id for get_job. Paths are relative to the project folder.";
 

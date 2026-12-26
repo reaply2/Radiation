@@ -53,11 +53,11 @@ fs::path Play::compiler() const {
     return find_compiler(profile ? *profile : GameProfile{}, program_folder_);
 }
 
-fs::path Play::own_folder() const { return editor_.data_folder.empty() ? fs::temp_directory_path() / "SplineEditor" : editor_.data_folder; }
+fs::path Play::own_folder() const { return editor_.data_folder.empty() ? fs::temp_directory_path() / "Radiation" : editor_.data_folder; }
 
 fs::path Play::output() const {
     const GameProfile* profile = editor_.settings.active();
-    const fs::path own = editor_.data_folder.empty() ? fs::temp_directory_path() / "SplineEditor" : editor_.data_folder;
+    const fs::path own = editor_.data_folder.empty() ? fs::temp_directory_path() / "Radiation" : editor_.data_folder;
     return profile ? output_folder(*profile, own / "play") : own / "play";
 }
 
@@ -72,7 +72,7 @@ CompileRequest Play::request() const {
     const std::string where = path_to_utf8(editor_.path().parent_path());
     char mark[17];
     std::snprintf(mark, sizeof mark, "%08x", static_cast<unsigned>(hash64(where)));
-    const fs::path own = editor_.data_folder.empty() ? fs::temp_directory_path() / "SplineEditor" : editor_.data_folder;
+    const fs::path own = editor_.data_folder.empty() ? fs::temp_directory_path() / "Radiation" : editor_.data_folder;
     r.work_folder = own / "compile" / (r.name + "-" + mark);
     return r;
 }

@@ -3,7 +3,7 @@ group: Scripts
 text: Decides what happens in your map, with boxes that you connect and no code.
 also: Script, Script window, Add script, Nodes
 
-A script tells the game what should happen, and when: a gate that opens, a message, an alarm, the end of the round. In SplineEditor you build it from **nodes**, which are boxes with a line between them. The editor writes the text that the game reads.
+A script tells the game what should happen, and when: a gate that opens, a message, an alarm, the end of the round. In Radiation you build it from **nodes**, which are boxes with a line between them. The editor writes the text that the game reads.
 
 ![A script. When a player uses the mat, the gate is told to open. It moves, plays a sound, tells everybody, waits and closes.](script-window.png)
 

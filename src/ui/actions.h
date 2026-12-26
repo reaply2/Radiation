@@ -46,7 +46,7 @@ public:
 
 private:
     std::vector<Action> actions_;
-    std::map<std::string, ImGuiKeyChord> own_keys_; // of the SplineEditor preset
+    std::map<std::string, ImGuiKeyChord> own_keys_; // of the Radiation preset
     bool palette_opening_ = false;
     char palette_text_[128] = {};
     int palette_row_ = 0;

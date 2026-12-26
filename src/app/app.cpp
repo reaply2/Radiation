@@ -37,7 +37,7 @@ Status App::start(const AppOptions& options) {
     hidden_ = options.hidden;
     width_ = options.width;
     height_ = options.height;
-    SDL_SetHint(SDL_HINT_APP_NAME, "SplineEditor");
+    SDL_SetHint(SDL_HINT_APP_NAME, "Radiation");
     if (!SDL_Init(SDL_INIT_VIDEO)) return sdl_error("the window system could not be started", "Check that a display is connected.");
     wake_event = SDL_RegisterEvents(1);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
@@ -58,7 +58,7 @@ Status App::start(const AppOptions& options) {
     const float scale = hidden_ ? 1.0f : std::max(SDL_GetDisplayContentScale(display), 1.0f);
     const SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden_ ? SDL_WINDOW_BORDERLESS : SDL_WINDOW_RESIZABLE);
     const SDL_PropertiesID wish = SDL_CreateProperties();
-    SDL_SetStringProperty(wish, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "SplineEditor");
+    SDL_SetStringProperty(wish, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Radiation");
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, static_cast<Sint64>(flags));
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, place ? place->width : static_cast<int>(static_cast<float>(width_) * scale));
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, place ? place->height : static_cast<int>(static_cast<float>(height_) * scale));
@@ -69,7 +69,7 @@ Status App::start(const AppOptions& options) {
     window_ = SDL_CreateWindowWithProperties(wish);
     SDL_DestroyProperties(wish);
     if (window_) context_ = SDL_GL_CreateContext(window_);
-    if (!context_) return sdl_error("SplineEditor needs OpenGL 4.5, and this graphics driver did not offer it", "Install the newest driver from the maker of your graphics card.");
+    if (!context_) return sdl_error("Radiation needs OpenGL 4.5, and this graphics driver did not offer it", "Install the newest driver from the maker of your graphics card.");
     auto gpu = load_gl(reinterpret_cast<GlLookup>(SDL_GL_GetProcAddress));
     if (!gpu) return gpu.error();
     gpu_ = *gpu;
@@ -89,7 +89,7 @@ Status App::start(const AppOptions& options) {
         settings->profile = settings->profiles[0].name;
         data_folder.clear();
         // Nobody sees a hidden run, so it must not put maps into the real home folder.
-        if (hidden_) settings->profiles[0].home_path = fs::temp_directory_path() / "SplineEditor" / "hidden";
+        if (hidden_) settings->profiles[0].home_path = fs::temp_directory_path() / "Radiation" / "hidden";
     }
     const std::string layout = settings->layout;
 
@@ -355,7 +355,7 @@ void App::draw_frame(double seconds, float seconds_passed) {
         editor_->settings.layout = ImGui::SaveIniSettingsToMemory();
         editor_->save_settings_soon();
     }
-    std::string title = editor_->title() + (editor_->modified() ? " *" : "") + " - SplineEditor";
+    std::string title = editor_->title() + (editor_->modified() ? " *" : "") + " - Radiation";
     if (title != title_) {
         title_ = std::move(title);
         SDL_SetWindowTitle(window_, title_.c_str());

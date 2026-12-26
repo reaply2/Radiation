@@ -19,7 +19,7 @@ namespace fs = std::filesystem;
 json job_started(const JobRecord& record) { return {{"job_id", record.id}, {"name", record.job->name()}}; }
 json started_schema() { return object({{"job_id", text("Give this to get_job or cancel_job")}, {"name", text("")}}, {"job_id"}); }
 
-fs::path work_root() { return fs::temp_directory_path() / "SplineEditor" / "mcp"; }
+fs::path work_root() { return fs::temp_directory_path() / "Radiation" / "mcp"; }
 
 Result<json> compile(Workspace& ws, const json& args) {
     const auto doc = ws.document(args["document_id"]);

@@ -1,8 +1,8 @@
-# SplineEditor manual
+# Radiation manual
 group: Start
 text: Every tool, every window and every script node, with pictures and examples.
 
-SplineEditor makes maps for Wolfenstein: Enemy Territory 2.60b and ET: Legacy. This manual describes everything in it. It is on your computer and needs no internet.
+Radiation makes maps for Wolfenstein: Enemy Territory 2.60b and ET: Legacy. This manual describes everything in it. It is on your computer and needs no internet.
 
 ![The window of the editor with a small map. The tools are on the left, the map in the middle, the settings of the selected thing on the right.](window.png)
 

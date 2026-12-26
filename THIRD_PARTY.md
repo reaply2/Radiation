@@ -10,11 +10,11 @@ Versions are pinned by the vcpkg baseline in `vcpkg.json`. vcpkg downloads them,
 | nlohmann/json | MIT | `spline-mcp`, `spline_bench` |
 | Google Benchmark | Apache-2.0 | `spline_bench`, `spline-mcp` |
 | Catch2 | BSL-1.0 | tests only |
-| Dear ImGui (docking) | MIT | `SplineEditor` |
-| SDL3 | Zlib | `SplineEditor` |
+| Dear ImGui (docking) | MIT | `Radiation` |
+| SDL3 | Zlib | `Radiation` |
 | stb_image, stb_image_write, stb_vorbis | MIT or public domain | all programs that read pictures and sounds |
-| miniaudio | MIT-0 or public domain | `SplineEditor` |
-| opengl-registry (`glcorearb.h`) | MIT | `SplineEditor` |
+| miniaudio | MIT-0 or public domain | `Radiation` |
+| opengl-registry (`glcorearb.h`) | MIT | `Radiation` |
 | Tracy | BSD-3-Clause | profiling builds only, never in a release |
 
 ## Files in this repository

@@ -30,8 +30,9 @@
 namespace fs = std::filesystem;
 namespace {
 
-constexpr wchar_t app[] = L"SplineEditor";
-constexpr wchar_t uninstall_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SplineEditor";
+constexpr wchar_t app[] = L"Radiation";
+constexpr wchar_t uninstall_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Radiation";
+constexpr wchar_t old_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SplineEditor"; // the old name of the editor
 constexpr char end_mark[8] = {'S', 'P', 'L', 'S', 'E', 'T', 'U', 'P'};
 constexpr char list_name[] = "installed.txt";
 bool silent = false;
@@ -159,8 +160,8 @@ fs::path known(const KNOWNFOLDERID& id) {
     CoTaskMemFree(text);
     return out;
 }
-fs::path menu_link() { return known(FOLDERID_Programs) / L"SplineEditor.lnk"; }
-fs::path desktop_link() { return known(FOLDERID_Desktop) / L"SplineEditor.lnk"; }
+fs::path menu_link() { return known(FOLDERID_Programs) / L"Radiation.lnk"; }
+fs::path desktop_link() { return known(FOLDERID_Desktop) / L"Radiation.lnk"; }
 
 void link(const fs::path& at, const fs::path& program) {
     IShellLinkW* shell = nullptr;
@@ -221,13 +222,23 @@ void remove_files(const fs::path& folder, const std::vector<File>* keep = nullpt
     }
 }
 
+// Where the editor is under its old name, or nothing.
+fs::path old_folder() {
+    std::wstring text(32768, L'\0');
+    auto bytes = static_cast<DWORD>(text.size() * sizeof(wchar_t));
+    if (RegGetValueW(HKEY_CURRENT_USER, old_key, L"InstallLocation", RRF_RT_REG_SZ, nullptr, text.data(), &bytes) != ERROR_SUCCESS) return {};
+    text.resize(wcslen(text.c_str()));
+    std::error_code ec;
+    return fs::exists(fs::path(text) / list_name, ec) ? fs::path(text) : fs::path();
+}
+
 int install(fs::path folder, bool files_only) {
     Payload p;
     if (!unpack(p)) return say(L"This installer is damaged. Get it again."), 1;
-    if (folder.empty()) folder = known(FOLDERID_LocalAppData) / L"Programs" / L"SplineEditor";
+    if (folder.empty()) folder = known(FOLDERID_LocalAppData) / L"Programs" / L"Radiation";
     bool desktop = true;
     if (!silent) {
-        const std::wstring title = L"Install SplineEditor " + p.version + L"?", text = L"It goes to\n" + folder.wstring() + L"\n\nOnly your own account gets it, and your game is not changed. An older version is replaced. Your maps and settings stay.";
+        const std::wstring title = L"Install Radiation " + p.version + L"?", text = L"It goes to\n" + folder.wstring() + L"\n\nOnly your own account gets it, and your game is not changed. An older version is replaced. Your maps and settings stay.";
         const TASKDIALOG_BUTTON buttons[] = {{IDOK, L"Install"}};
         TASKDIALOGCONFIG c{};
         c.cbSize = sizeof c;
@@ -245,10 +256,14 @@ int install(fs::path folder, bool files_only) {
         if (FAILED(TaskDialogIndirect(&c, &pressed, nullptr, &checked)) || pressed != IDOK) return 2;
         desktop = checked != FALSE;
     }
-    for (const wchar_t* program : {L"SplineEditor.exe", L"spline-mcp.exe", L"q3map2.exe"}) {
-        while (in_use(folder / program)) {
-            if (silent) return say(L"SplineEditor is running. Close it first."), 1;
-            if (say((std::wstring(program) + L" is running. Close SplineEditor and try again.").c_str(), MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY) return 2;
+    const fs::path before = files_only ? fs::path() : old_folder();
+    for (const fs::path& place : {folder, before}) {
+        if (place.empty()) continue;
+        for (const wchar_t* program : {L"Radiation.exe", L"SplineEditor.exe", L"spline-mcp.exe", L"q3map2.exe"}) {
+            while (in_use(place / program)) {
+                if (silent) return say((std::wstring(program) + L" is running. Close it first.").c_str()), 1;
+                if (say((std::wstring(program) + L" is running. Close it and try again.").c_str(), MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY) return 2;
+            }
         }
     }
     p.files.push_back({L"uninstall.exe", p.program});
@@ -260,8 +275,19 @@ int install(fs::path folder, bool files_only) {
     bool good = write(folder / list_name, list);
     for (const File& f : p.files) good = good && write(folder / f.name, f.data);
     if (!good) return say((L"The files cannot be written to\n" + folder.wstring() + L"\nCheck that the disk is not full, and try again.").c_str()), 1;
-    const fs::path program = folder / L"SplineEditor.exe";
+    const fs::path program = folder / L"Radiation.exe";
     if (!files_only) {
+        // The new one is complete, so the one with the old name can go.
+        std::error_code ec;
+        if (!before.empty()) {
+            if (!fs::equivalent(before, folder, ec)) {
+                remove_files(before);
+                if (fs::is_empty(before, ec) && !ec) fs::remove(before, ec);
+            }
+            fs::remove(known(FOLDERID_Programs) / L"SplineEditor.lnk", ec);
+            fs::remove(known(FOLDERID_Desktop) / L"SplineEditor.lnk", ec);
+            RegDeleteKeyW(HKEY_CURRENT_USER, old_key);
+        }
         link(menu_link(), program);
         if (desktop) link(desktop_link(), program);
         HKEY key = nullptr;
@@ -274,15 +300,15 @@ int install(fs::path folder, bool files_only) {
             number(L"NoModify", 1), number(L"NoRepair", 1), number(L"EstimatedSize", static_cast<DWORD>(bytes / 1024));
             RegCloseKey(key);
         }
-        if (!silent && say(L"SplineEditor is installed. You find it in the Start menu.\n\nStart it now?", MB_YESNO | MB_ICONINFORMATION) == IDYES) ShellExecuteW(nullptr, nullptr, program.c_str(), nullptr, folder.c_str(), SW_SHOWNORMAL);
+        if (!silent && say(L"Radiation is installed. You find it in the Start menu.\n\nStart it now?", MB_YESNO | MB_ICONINFORMATION) == IDYES) ShellExecuteW(nullptr, nullptr, program.c_str(), nullptr, folder.c_str(), SW_SHOWNORMAL);
     }
     return 0;
 }
 
 int uninstall(const fs::path& folder, bool files_only) {
     std::error_code ec;
-    if (!fs::exists(folder / list_name, ec)) return say(L"There is no SplineEditor in this folder."), 1;
-    if (in_use(folder / L"SplineEditor.exe")) return say(L"SplineEditor is running. Close it first."), 1;
+    if (!fs::exists(folder / list_name, ec)) return say(L"There is no Radiation in this folder."), 1;
+    if (in_use(folder / L"Radiation.exe")) return say(L"Radiation is running. Close it first."), 1;
     // The program that asked us to do this ends in a moment.
     for (int i = 0; i < 50 && in_use(folder / L"uninstall.exe"); ++i) Sleep(100);
     remove_files(folder);
@@ -291,7 +317,7 @@ int uninstall(const fs::path& folder, bool files_only) {
         fs::remove(menu_link(), ec);
         fs::remove(desktop_link(), ec);
         RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key);
-        say(L"SplineEditor is gone. Your maps and settings are still there.", MB_ICONINFORMATION);
+        say(L"Radiation is gone. Your maps and settings are still there.", MB_ICONINFORMATION);
     }
     return 0;
 }
@@ -313,10 +339,10 @@ int wmain(int count, wchar_t** args) {
     if (!taken.empty()) return uninstall(taken, files_only);
     if (_wcsicmp(own_path().filename().c_str(), L"uninstall.exe") != 0) return install(folder, files_only);
 
-    if (!silent && say(L"Remove SplineEditor? Your maps and settings stay.", MB_YESNO | MB_ICONQUESTION) != IDYES) return 2;
+    if (!silent && say(L"Remove Radiation? Your maps and settings stay.", MB_YESNO | MB_ICONQUESTION) != IDYES) return 2;
     // A program cannot delete itself, so a copy in the temporary folder does it.
     std::error_code ec;
-    const fs::path copy = fs::temp_directory_path() / L"SplineEditor-remove.exe";
+    const fs::path copy = fs::temp_directory_path() / L"Radiation-remove.exe";
     fs::copy_file(own_path(), copy, fs::copy_options::overwrite_existing, ec);
     if (ec) return say(L"The temporary folder cannot be written to."), 1;
     std::wstring line = L"\"" + copy.wstring() + L"\" --remove \"" + own_path().parent_path().wstring() + L"\"" + (silent ? L" --silent" : L"") + (files_only ? L" --files-only" : L"");

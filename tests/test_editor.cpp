@@ -80,6 +80,28 @@ TEST_CASE("Flat views zoom around the mouse", "[camera]") {
     CHECK(camera.units_per_pixel == Approx(1));
 }
 
+TEST_CASE("Settings of SplineEditor come over to Radiation", "[settings]") {
+    TempDir dir;
+    const auto old = dir.path() / "SplineEditor", now = dir.path() / "Radiation";
+    std::filesystem::create_directories(now);
+    CHECK(take_over_settings(now, old) == now); // nothing there
+    for (const char* folder : {"imported/textures", "prefabs", "thumbnails"}) std::filesystem::create_directories(old / folder);
+    REQUIRE(save_file(old / "settings.json", R"({"key_preset": "SplineEditor", "text_size": 20})", {.backups = 0}));
+    REQUIRE(save_file(old / "imported/textures/wall.tga", "own", {.backups = 0}));
+    REQUIRE(save_file(old / "thumbnails/a.bin", "x", {.backups = 0}));
+    CHECK(take_over_settings(now, old) == now);
+    CHECK(*read_file(now / "imported/textures/wall.tga", 10) == "own");
+    CHECK_FALSE(std::filesystem::exists(now / "thumbnails"));
+    CHECK(std::filesystem::exists(old / "settings.json"));
+    const auto settings = load_settings(now);
+    REQUIRE(settings);
+    CHECK(settings->key_preset == "Radiation");
+    // Only once: what was changed since then stays.
+    REQUIRE(save_file(now / "settings.json", "{}", {.backups = 0}));
+    CHECK(take_over_settings(now, old) == now);
+    CHECK(*read_file(now / "settings.json", 10) == "{}");
+}
+
 TEST_CASE("Settings round trip, and a damaged file is kept", "[settings]") {
     TempDir dir;
     Settings s;

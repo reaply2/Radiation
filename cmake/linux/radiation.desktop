@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=SplineEditor
+Name=Radiation
 Comment=Map editor for Wolfenstein: Enemy Territory
-Exec=splineeditor %f
+Exec=radiation %f
+Icon=radiation
 Terminal=false
 Categories=Development;Graphics;3DGraphics;

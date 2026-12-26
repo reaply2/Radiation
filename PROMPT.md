@@ -1,6 +1,6 @@
-# Build SplineEditor
+# Build Radiation
 
-You are the lead engineer on **SplineEditor**, a modern map editor for Wolfenstein: Enemy Territory (ET 2.60b) and ET: Legacy. It should replace NetRadiant for ET mappers: as capable, much easier to learn, and fast on large maps. It runs on Windows and Linux, is written in C++, and renders with OpenGL.
+You are the lead engineer on **Radiation**, a modern map editor for Wolfenstein: Enemy Territory (ET 2.60b) and ET: Legacy. It should replace NetRadiant for ET mappers: as capable, much easier to learn, and fast on large maps. It runs on Windows and Linux, is written in C++, and renders with OpenGL.
 
 Read `AGENTS.md` before anything else and follow it throughout. It holds the stack, the rules and the definition of done. This file says what to build.
 
@@ -8,7 +8,7 @@ Read `AGENTS.md` before anything else and follow it throughout. It holds the sta
 
 A mapper who has never used the editor can do this without a manual:
 
-1. Point SplineEditor at their game folder.
+1. Point Radiation at their game folder.
 2. Block out a room, texture it, and add spawns and an objective.
 3. Wire up the objective in the node graph.
 4. Generate bot waypoints.
@@ -50,7 +50,7 @@ Work through the milestones in order. At the end of each one, stop and report wh
 - Draw target links between entities. Edit ET spline paths (`path_corner_2`, `info_train_spline_main` and control points) directly as curves with a moving preview.
 - Layers, groups, hide, lock, selection sets, prefabs with live links, and a searchable outliner.
 - Full undo history shown as a list. Autosave and crash recovery.
-- A command palette that finds every action, plus shortcut presets for "SplineEditor" and "NetRadiant".
+- A command palette that finds every action, plus shortcut presets for "Radiation" and "NetRadiant".
 - A live problem list: leaks, microbrushes, invalid brushes, missing targets, missing spawns, engine limits. Provide one-click fixes where the fix is safe.
 - Starter templates for common ET objectives: dynamite objective, document steal, tank escort, command post, constructible bridge, capturable spawn flag. Each includes entities, script graph and bot goals.
 
@@ -113,7 +113,7 @@ ET map scripts are text files (`maps/<map>.script`) that the game runs. NetRadia
 
 ### 7. MCP server for testing and benchmarking
 
-Build `spline-mcp`, a separate executable that lets an AI agent check that SplineEditor really works. You will use it yourself while developing.
+Build `spline-mcp`, a separate executable that lets an AI agent check that Radiation really works. You will use it yourself while developing.
 
 - Speak MCP over stdio. Target protocol revision **2026-07-28**, which is stateless: there is no `initialize` handshake, each request carries its version and capabilities in `_meta`, and clients probe with `server/discover`. Also answer the older `initialize` handshake (2025-11-25) so existing clients work. Check the current spec before coding. The official Tier 1 SDKs do not include C++, so compare the community C++ libraries against a small implementation of your own and record the choice in an ADR.
 - Two modes: **headless**, which loads the core libraries directly with no display, and **attached**, which talks to a running editor over a local socket or named pipe that only the same user can open.

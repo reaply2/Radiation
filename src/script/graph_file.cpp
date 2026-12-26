@@ -98,7 +98,7 @@ std::string write_graph_file(const Graph& graph, std::string_view script_text) {
     for (const GraphVariable& v : graph.variables) variables.push_back({{"name", v.name}, {"owner", v.owner}, {"start", v.start}, {"note", v.note}});
     for (const GraphFunction& f : graph.functions) functions.push_back({{"name", f.name}, {"note", f.note}, {"params", f.params}});
     for (const GraphBlock& b : graph.blocks) blocks.push_back({{"name", b.name}, {"lead", b.lead}, {"head", b.head}, {"tail", b.tail}, {"close", b.close}});
-    json file = {{"about", "Places and names for the script graph of SplineEditor. The game does not need this file."}, {"version", 1}, {"nodes", nodes}, {"wires", wires},
+    json file = {{"about", "Places and names for the script graph of Radiation. The game does not need this file."}, {"version", 1}, {"nodes", nodes}, {"wires", wires},
         {"variables", variables}, {"functions", functions}, {"blocks", blocks}, {"tail", graph.tail}, {"newline", graph.newline}, {"broken", graph.broken}, {"groups", true}, {"script", script_text}};
     bool plain = true;
     each_text(file, [&](std::string& s) { plain &= is_utf8(s); });
@@ -117,7 +117,7 @@ Result<GraphFile> read_graph_file(std::string_view text) {
     GraphFile out;
     Graph& graph = out.graph;
     try {
-        if (in.at("version").get<int>() != 1) return Error{ErrorCode::unsupported, "the file with the graph comes from a newer version.", {}, "Update SplineEditor."};
+        if (in.at("version").get<int>() != 1) return Error{ErrorCode::unsupported, "the file with the graph comes from a newer version.", {}, "Update Radiation."};
         std::map<NodeId, const GraphNode*> known;
         for (const json& n : in.at("nodes")) {
             GraphNode node;

@@ -317,7 +317,7 @@ void Workbench::add_actions() {
     }
     panel("window.messages", "Messages", &show_messages_);
     actions_.add({"window.reset", "Reset layout", "Puts all panels back where they were at the first start.", 0, 0, [this] { reset_layout_ = true; }, {}, {}});
-    actions_.add({"help.about", "About SplineEditor", "", 0, 0, [this] { show_about_ = true; }, {}, {}});
+    actions_.add({"help.about", "About Radiation", "", 0, 0, [this] { show_about_ = true; }, {}, {}});
 }
 
 std::string Workbench::manual_page_in_hand() const {
@@ -374,7 +374,7 @@ void Workbench::open_manual(std::string page) {
     std::error_code ec;
     fs::path file = manual_ / path_from_utf8(page + ".html");
     if (!fs::exists(file, ec)) file = manual_ / "index.html";
-    if (!fs::exists(file, ec)) return editor_.report({ErrorCode::not_found, "The manual is missing.", path_to_utf8(manual_), "Install SplineEditor again, or build the target spline_manual_pages."});
+    if (!fs::exists(file, ec)) return editor_.report({ErrorCode::not_found, "The manual is missing.", path_to_utf8(manual_), "Install Radiation again, or build the target spline_manual_pages."});
     if (open_page) open_page(file);
 }
 
@@ -941,7 +941,7 @@ void Workbench::draw_recovery() {
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
     if (!ImGui::BeginPopupModal("Recover your work?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    ImGui::TextUnformatted("SplineEditor did not close normally. It kept a copy of:");
+    ImGui::TextUnformatted("Radiation did not close normally. It kept a copy of:");
     ImGui::Spacing();
     const std::vector<Editor::Recovered> items = editor_.recovered;
     for (std::size_t i = 0; i < items.size(); ++i) {
@@ -1285,7 +1285,7 @@ void Workbench::draw_preferences() {
         if (ImGui::Checkbox("Textures move along with brushes", &s.texture_lock)) editor_.save_settings_soon();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
         if (ImGui::BeginCombo("Keyboard", s.key_preset.c_str())) {
-            for (const char* name : {"SplineEditor", "NetRadiant"}) {
+            for (const char* name : {"Radiation", "NetRadiant"}) {
                 if (ImGui::Selectable(name, s.key_preset == name)) {
                     s.key_preset = name;
                     s.shortcuts.clear();
@@ -1311,13 +1311,13 @@ void Workbench::draw_preferences() {
 void Workbench::draw_about() {
     if (!show_about_) return;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
-    if (ImGui::Begin("About SplineEditor", &show_about_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::Begin("About Radiation", &show_about_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize)) {
         const BuildInfo& build = build_info();
-        ImGui::Text("SplineEditor %s, %s build, commit %s", build.version, build.type, build.commit);
+        ImGui::Text("Radiation %s, %s build, commit %s", build.version, build.type, build.commit);
         ImGui::Text("Graphics: %s", gpu_.renderer.c_str());
         ImGui::Text("Driver: OpenGL %s", gpu_.version.c_str());
         ImGui::TextDisabled("Free software under the GPL, version 3 or later. THIRD_PARTY.md lists the work of others.");
-        if (ImGui::Button("Copy")) ImGui::SetClipboardText((std::string("SplineEditor ") + build.version + " " + build.commit + ", " + gpu_.renderer + ", " + gpu_.version).c_str());
+        if (ImGui::Button("Copy")) ImGui::SetClipboardText((std::string("Radiation ") + build.version + " " + build.commit + ", " + gpu_.renderer + ", " + gpu_.version).c_str());
         tooltip("Copies this text for a bug report.");
     }
     ImGui::End();

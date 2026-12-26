@@ -45,7 +45,8 @@ Status copy_changed(const fs::path& from, const fs::path& to, int backups) {
     return save_file(to, *data, {.backups = backups});
 }
 
-constexpr const char* join_mark = "// Written by SplineEditor. It is replaced each time you press Play.\n";
+constexpr const char* join_mark = "// Written by Radiation. It is replaced each time you press Play.\n";
+constexpr const char* old_join_mark = "// Written by SplineEditor. ";
 
 void set_key(Entity& entity, const char* key, const std::string& value) {
     std::erase_if(entity.keys, [&](const KeyValue& kv) { return iequals(kv.key, key); });
@@ -213,7 +214,7 @@ Status write_join_file(const GameProfile& profile, const std::string& name, cons
     // CG_MapAutoexec in cg_main.c. The command is "team <r|b> <class>" (Cmd_Team_f in g_cmds.c).
     const fs::path file = output / (profile.mod.empty() ? "etmain" : profile.mod) / ("autoexec_devmap_" + name + ".cfg");
     const auto old = read_file(file, 1 << 20);
-    if (old && !old->starts_with(join_mark)) return {}; // the player's own
+    if (old && !old->starts_with(join_mark) && !old->starts_with(old_join_mark)) return {}; // the player's own
     std::error_code ec;
     if (options.team != 1 && options.team != 2) {
         if (old) fs::remove(file, ec);

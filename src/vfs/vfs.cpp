@@ -244,7 +244,7 @@ void Vfs::add_plants() {
         refs_.push_back({static_cast<std::uint32_t>(sources_.size()), e});
     }
     std::sort(added.begin(), added.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    sources_.push_back({AssetSource::Type::folder, "SplineEditor", mounted.loose.size()});
+    sources_.push_back({AssetSource::Type::folder, "Radiation", mounted.loose.size()});
     mounted_.push_back(std::move(mounted));
     // They stand together in the list, because they share a folder that is new.
     lookup_.clear();
