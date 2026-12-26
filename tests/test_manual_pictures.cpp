@@ -211,6 +211,11 @@ void own_game(const TempDir& dir) {
     Pk3Writer pak;
     REQUIRE(pak.add("read.me", "Nothing of the real game is here."));
     dir.write("game/etmain/pak0.pk3", pak.finish());
+    for (const char* later : {"pak1", "pak2"}) {
+        Pk3Writer patch;
+        REQUIRE(patch.add(std::string(later) + ".txt", "Nothing of the real game is here either."));
+        dir.write(std::string("game/etmain/") + later + ".pk3", patch.finish());
+    }
     const std::string etmain = "game/etmain/";
     const auto texture = [&](const std::string& name, const std::string& data) { dir.write(etmain + "textures/" + name + ".tga", data); };
     texture("egypt_walls_sd/stucco03", rough({205, 184, 146}, 11));

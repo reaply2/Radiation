@@ -151,6 +151,8 @@ void Editor::mount() {
         auto vfs = Vfs::mount(profile, &job);
         std::shared_ptr<const AssetList> list;
         std::optional<Error> error;
+        std::string without; // archives that every install should have
+        for (const StandardPak& pak : find_standard_paks(profile)) if (pak.path.empty()) without += (without.empty() ? "" : " and ") + pak.name;
         if (vfs) {
             fresh->vfs = *vfs;
             job.report(0.8f, "Reading the shader scripts");
@@ -159,7 +161,7 @@ void Editor::mount() {
         } else {
             error = vfs.error();
         }
-        system.post_to_main([this, fresh, list, error] {
+        system.post_to_main([this, fresh, list, error, without] {
             mount_job_.reset();
             if (error) {
                 report(*error);
@@ -171,7 +173,7 @@ void Editor::mount() {
             ++assets_version;
             for (const Error& e : assets->vfs->problems()) report(Severity::warning, e.text());
             for (const Error& e : assets->shaders.problems()) report(Severity::warning, e.text());
-            if (first) report(Severity::info, std::to_string(assets->vfs->file_count()) + " game files and " + std::to_string(assets->shaders.size()) + " shaders are ready.");
+            if (first) report(Severity::info, std::to_string(assets->vfs->file_count()) + " game files and " + std::to_string(assets->shaders.size()) + " shaders are ready." + (without.empty() ? "" : " etmain has no " + without + ". See File, Game folders."));
             // Models may have changed too.
             requested_models_.clear();
             for (const SceneObject& object : scene_.objects()) {

@@ -99,6 +99,20 @@ int compare_pak_names(std::string_view a, std::string_view b) {
     }
 }
 
+std::vector<StandardPak> find_standard_paks(const GameProfile& profile) {
+    std::vector<StandardPak> out{{"pak0.pk3", {}}, {"pak1.pk3", {}}, {"pak2.pk3", {}}};
+    // The home folder counts before the game folder, as in search_order.
+    for (const fs::path& root : {profile.home_path, profile.base_path}) {
+        std::error_code ec;
+        if (root.empty()) continue;
+        for (fs::directory_iterator it(root / "etmain", ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code ignored;
+            for (StandardPak& pak : out) if (pak.path.empty() && iequals(path_to_utf8(it->path().filename()), pak.name) && it->is_regular_file(ignored)) pak.path = it->path();
+        }
+    }
+    return out;
+}
+
 Status check_game_folder(const GameProfile& profile) {
     std::error_code ec;
     const std::string where = path_to_utf8(profile.base_path);
@@ -114,7 +128,7 @@ Status check_game_folder(const GameProfile& profile) {
         return Error{ErrorCode::not_found, "there is no \"etmain\" folder here.", where,
                      "Choose the folder where the game is installed."};
     }
-    if (!fs::is_regular_file(profile.base_path / "etmain" / "pak0.pk3", ec)) {
+    if (find_standard_paks(profile)[0].path.empty()) {
         return Error{ErrorCode::not_found, "\"etmain\" has no pak0.pk3, which holds the game's textures and sounds.", where,
                      "Copy pak0.pk3 from an original Enemy Territory install into \"etmain\"."};
     }

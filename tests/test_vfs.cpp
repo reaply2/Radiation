@@ -2,6 +2,7 @@
 #include "temp_dir.h"
 #include "vfs/pk3.h"
 #include "vfs/pk3_writer.h"
+#include "vfs/profiles.h"
 #include "vfs/vfs.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -119,6 +120,51 @@ TEST_CASE("A wrong game folder is explained", "[vfs]") {
     CHECK_FALSE(status.error().hint.empty());
     dir.write("etmain/pak0.pk3", pk3({{"a", "b"}}));
     CHECK(check_game_folder(game(dir)));
+}
+
+TEST_CASE("The standard archives of the game are found", "[vfs]") {
+    TempDir dir;
+    dir.write("base/etmain/PAK1.PK3", pk3({{"one.cfg", "1"}, {"both.cfg", "1"}}));
+    GameProfile profile = game(dir);
+    profile.base_path = dir / "base";
+    CHECK_FALSE(check_game_folder(profile));
+    // The game also reads pak0 from its home folder.
+    profile.home_path = dir / "home";
+    dir.write("home/etmain/pak0.pk3", pk3({{"zero.cfg", "0"}}));
+    CHECK(check_game_folder(profile));
+    auto paks = find_standard_paks(profile);
+    REQUIRE(paks.size() == 3);
+    CHECK(paks[0].path == dir / "home/etmain/pak0.pk3");
+    CHECK_FALSE(paks[1].path.empty());
+    CHECK(paks[2].path.empty());
+    dir.write("base/etmain/pak2.pk3", pk3({{"both.cfg", "2"}}));
+    CHECK_FALSE(find_standard_paks(profile)[2].path.empty());
+    const auto vfs = Vfs::mount(profile);
+    REQUIRE(vfs);
+    CHECK((*vfs)->contains("zero.cfg"));
+    CHECK((*vfs)->contains("one.cfg"));
+    CHECK(*(*vfs)->read("both.cfg") == "2"); // the later one wins, as in the game
+}
+
+// With SPLINE_GAME set to an install: every file of its standard archives can be read by its name.
+TEST_CASE("The archives of the real game are all read", "[vfs][real]") {
+    const char* folder = std::getenv("SPLINE_GAME");
+    if (!folder) SKIP("SPLINE_GAME is not set");
+    const GameProfile profile = profile_from_folder(path_from_utf8(folder));
+    const auto vfs = Vfs::mount(profile);
+    REQUIRE(vfs);
+    CHECK((*vfs)->problems().empty());
+    for (const StandardPak& pak : find_standard_paks(profile)) {
+        INFO(pak.name);
+        REQUIRE_FALSE(pak.path.empty());
+        const auto archive = Pk3::open(pak.path);
+        REQUIRE(archive);
+        std::size_t missing = 0;
+        for (const Pk3Entry& e : (*archive)->entries()) missing += !(*vfs)->contains(e.name);
+        CHECK(missing == 0);
+        WARN(pak.name << ": " << (*archive)->entries().size() << " files");
+    }
+    for (const AssetSource& s : (*vfs)->sources()) WARN(path_to_utf8(s.path) << ": " << s.file_count);
 }
 
 TEST_CASE("Asset search puts the best names first", "[vfs]") {

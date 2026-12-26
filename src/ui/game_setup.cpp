@@ -102,7 +102,9 @@ void GameSetup::look() {
         if (again) *found = find();
         std::vector<std::string> status;
         std::vector<std::vector<std::string>> mods;
+        std::vector<std::vector<StandardPak>> paks;
         for (const GameProfile& p : profiles) {
+            paks.push_back(find_standard_paks(p));
             const Status s = check_game_folder(p);
             status.push_back(s ? std::string() : s.error().text());
             std::vector<std::string>& list = mods.emplace_back();
@@ -124,13 +126,14 @@ void GameSetup::look() {
             }
             std::sort(list.begin(), list.end());
         }
-        jobs.post_to_main([this, found, status, mods, request, again] {
+        jobs.post_to_main([this, found, status, mods, paks, request, again] {
             if (request != request_) return;
             looking_ = false;
             if (again) found_ = *found;
             looked_ = true;
             status_ = status;
             mods_ = mods;
+            paks_ = paks;
         });
     });
 }
@@ -233,7 +236,18 @@ void GameSetup::draw_profile(GameProfile& p) {
         ImGui::SetCursorPosX(label);
         ImGui::PushTextWrapPos(0);
         if (looking_) ImGui::TextDisabled("Checking...");
-        else if (status_[index].empty()) ImGui::TextColored(colors::good, "This folder works. etmain/pak0.pk3 is there.");
+        else if (status_[index].empty()) {
+            std::string there, missing;
+            if (index < paks_.size()) for (const StandardPak& pak : paks_[index]) {
+                std::string& list = pak.path.empty() ? missing : there;
+                list += (list.empty() ? "" : ", ") + pak.name;
+            }
+            ImGui::TextColored(colors::good, "This folder works. Found in etmain: %s. All other pk3 files there are read too.", there.c_str());
+            if (!missing.empty()) {
+                ImGui::SetCursorPosX(label);
+                ImGui::TextColored(colors::warning, "Missing: %s. They come with the patches of the game. Copy them from an install of version 2.60b.", missing.c_str());
+            }
+        }
         else ImGui::TextColored(colors::bad, "%s", status_[index].c_str());
         ImGui::PopTextWrapPos();
     }

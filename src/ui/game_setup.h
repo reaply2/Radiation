@@ -40,6 +40,7 @@ private:
     std::vector<FoundGame> found_;
     std::vector<GameProfile> profiles_; // being edited
     std::vector<std::string> status_;   // one per profile, empty when it is fine
+    std::vector<std::vector<StandardPak>> paks_; // the same
     std::vector<std::vector<std::string>> mods_;
     std::size_t current_ = 0;
     std::uint64_t request_ = 0;

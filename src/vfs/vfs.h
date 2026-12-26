@@ -31,7 +31,15 @@ struct GameProfile {
     std::filesystem::path executable, compiler, omnibot_path;
 };
 
-// Checks that base_path holds etmain/pak0.pk3 and explains what is wrong if not.
+// The archives that every install of the game has in etmain: pak0.pk3, and
+// pak1.pk3 and pak2.pk3 of the patches. The path is empty when one is not there.
+struct StandardPak {
+    std::string name;
+    std::filesystem::path path;
+};
+std::vector<StandardPak> find_standard_paks(const GameProfile& profile);
+
+// Checks that the game has etmain/pak0.pk3 and explains what is wrong if not.
 Status check_game_folder(const GameProfile& profile);
 
 struct AssetSource {
