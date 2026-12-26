@@ -270,8 +270,8 @@ TEST_CASE("One can walk through a tunnel, and the ground around it stays closed"
         for (double y = 1000; y < 2000; y += 11) {
             if (!land.heights(x + 0.3, y + 0.3).empty()) continue;
             // Inside the outline of the tunnel, seen from above.
-            const bool roofed = std::any_of(solids.begin(), solids.end(), [&](const Solid& s) {
-                return std::all_of(s.hull.faces.begin(), s.hull.faces.end(), [&](const Face& f) { return std::abs(f.plane().normal.z) > 0.01 || f.plane().distance_to({x + 0.3, y + 0.3, 0}) < 0.5; });
+            const bool roofed = std::any_of(solids.begin(), solids.end(), [&](const Solid& one) {
+                return std::all_of(one.hull.faces.begin(), one.hull.faces.end(), [&](const Face& f) { return std::abs(f.plane().normal.z) > 0.01 || f.plane().distance_to({x + 0.3, y + 0.3, 0}) < 0.5; });
             });
             if (!roofed) ++open, UNSCOPED_INFO("open at " << x << " " << y);
         }

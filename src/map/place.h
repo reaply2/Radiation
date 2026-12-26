@@ -13,7 +13,7 @@ struct PlacePicture { // a part of a texture, such as the window in a wall of st
 };
 struct PlaceLook { // textures without "textures/". Empty ones are left out, or the ground is used
     std::string ground, steep, road, path, paved, field, sand, rail;
-    std::string bed;                     // below the water. Empty takes the steep one
+    std::string bed = {};                     // below the water. Empty takes the steep one
     std::vector<std::string> walls;
     std::string roof, tiles;             // flat and pitched
     std::string stone, wood, hedge;      // of walls, fences and hedges beside the streets

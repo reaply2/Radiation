@@ -959,13 +959,6 @@ TEST_CASE("A tour of roads, tunnels, holes and things to build", "[.][tourland]"
         w.keep((std::string(folder) + "/" + name + ".png").c_str());
     };
     const auto position = [&] { return editor.document().history().position(); };
-    // Something of each kind that this game has.
-    const auto find = [&](AssetKind kind, std::initializer_list<const char*> words) {
-        for (const AssetItem& item : *editor.asset_list) {
-            if (item.kind == kind && std::all_of(words.begin(), words.end(), [&](const char* x) { return item.name.find(x) != std::string::npos; })) return item.name;
-        }
-        return std::string();
-    };
     w.look({1536, -1300, 1900}, 90, -40);
     w.run("tool.terrain");
     TerrainTool& tool = w.app->workbench().views().tools().terrain;

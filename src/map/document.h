@@ -84,8 +84,8 @@ struct RawBlock {
 struct Primitive {
     ObjectId id = 0;
     int layer = 0;
-    std::optional<std::string_view> lead; // text before the block. None for new blocks.
-    std::string_view raw;                 // original text. Empty once edited.
+    std::optional<std::string_view> lead = {}; // text before the block. None for new blocks.
+    std::string_view raw = {};                 // original text. Empty once edited.
     std::variant<Brush, Patch, RawBlock> data;
 
     const Brush* brush() const { return std::get_if<Brush>(&data); }
@@ -95,16 +95,16 @@ using PrimitivePtr = std::shared_ptr<const Primitive>;
 
 struct KeyValue {
     std::string key, value;
-    std::optional<std::string_view> lead;
-    std::string_view raw; // empty once edited
-    std::string comment;  // a comment between key and value
+    std::optional<std::string_view> lead = {};
+    std::string_view raw = {}; // empty once edited
+    std::string comment = {}; // a comment between key and value
     ObjectId after = 0;   // the block this key follows. 0 for the usual place, before all blocks.
 };
 
 struct Entity {
     ObjectId id = 0;
     int layer = 0;
-    std::optional<std::string_view> lead;
+    std::optional<std::string_view> lead = {};
     std::optional<std::string_view> tail; // text before the closing brace
     std::vector<KeyValue> keys;
     std::vector<PrimitivePtr> primitives;

@@ -40,7 +40,7 @@ struct BotState {
     SurfaceLookup surfaces; // of the game files, or none
     std::uint64_t state = 0;
     bool modified = false;
-    std::function<void(MapContent&)> solids; // adds what stops players at models, or none
+    std::function<void(MapContent&)> solids = {}; // adds what stops players at models, or none
 };
 
 enum class Part { map, script, bots }; // each has undo steps of its own

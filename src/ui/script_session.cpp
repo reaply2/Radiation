@@ -91,8 +91,8 @@ void ScriptSession::update() {
     job_ = editor_.jobs.submit("Check script", [this, work, &back = editor_.jobs](Job&) {
         *work->names = MapNames::from(work->map);
         if (work->files && !work->speaker_file.empty()) {
-            const auto text = work->files->vfs->contains(work->speaker_file) ? work->files->vfs->read(work->speaker_file) : Result<std::string>(std::string());
-            if (text) work->names->read_speakers(*text);
+            const auto spoken = work->files->vfs->contains(work->speaker_file) ? work->files->vfs->read(work->speaker_file) : Result<std::string>(std::string());
+            if (spoken) work->names->read_speakers(*spoken);
         }
         work->with.map = work->names.get();
         Checked& out = *work->out;

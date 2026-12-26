@@ -16,8 +16,7 @@ namespace {
 constexpr int most_steps = 256;
 constexpr double rail_height = 40;
 
-// How many brushes a railing has, and how many steps so many brushes are.
-int rail_parts(const Stairs& s, int steps) { return s.railing ? (s.spiral ? 1 : 2) * (2 * steps - 1) : 0; }
+// steps_in: how many steps so many brushes are.
 bool has_pole(const Stairs& s) { return s.spiral && s.pole && s.middle > 0; }
 int steps_in(const Stairs& s, int parts) {
     const int sides = s.railing ? (s.spiral ? 1 : 2) : 0;

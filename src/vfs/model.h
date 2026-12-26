@@ -24,7 +24,7 @@ struct Model {
         std::string shader; // as in the game, such as "models/mapobjects/tank/hull"
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices; // three per triangle, counter-clockwise from outside
-        std::string name; // skins use it
+        std::string name = {}; // skins use it
     };
     std::vector<Surface> surfaces;
     Aabb bounds;

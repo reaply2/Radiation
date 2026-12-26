@@ -11,7 +11,7 @@ struct ReplaceSpec {
     std::string find, with;
     bool textures = true, values = true; // where to look
     bool whole = false;                  // the whole name or value, not a part of it
-    std::string key;                     // only values of this key. Empty for all
+    std::string key = {};                  // only values of this key. Empty for all
 };
 struct Replaced {
     std::vector<ObjectId> objects; // primitives and entities

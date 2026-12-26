@@ -143,7 +143,7 @@ void TextView::find_marks() {
             marks_.push_back(std::move(m));
         }
     }
-    std::stable_sort(marks_.begin(), marks_.end(), [](const Mark& a, const Mark& b) { return a.line < b.line; });
+    std::stable_sort(marks_.begin(), marks_.end(), [](const Mark& x, const Mark& y) { return x.line < y.line; });
 }
 
 void TextView::find_hits() {
@@ -399,7 +399,8 @@ void TextView::look_for_offers(bool asked) {
         std::string above;
         std::vector<TextPiece> pieces;
         for (std::size_t line = b.line_of(text_.caret.at); line > 0 && above.empty();) {
-            read_text_line(b.line(--line), b.place(line), &pieces);
+            --line;
+            read_text_line(b.line(line), b.place(line), &pieces);
             for (const TextPiece& p : pieces) {
                 if (p.level == Level::event || p.level == Level::event_open) {
                     above = spot.event;
