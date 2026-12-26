@@ -102,6 +102,7 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Health and ammo | | Click a wall, or the floor beside one |
 | Command post | | Click a wall, or the floor beside one. Who can build it is above the map |
 | MG42 nest | | Press on the floor, drag to where it shoots, let go |
+| Import assets | | **Import...** in the Assets window, or drag files or a folder into the editor. They appear under **Imported Assets** |
 | Cylinder, Cone, Arch, Curve | | Drag on the ground. Curve makes pipes, corners and smooth sheets |
 | Paint | U | Click a side. Alt+click takes the texture from a side |
 | Corners | P | Drag corners, edges or sides. On a curve, its points |

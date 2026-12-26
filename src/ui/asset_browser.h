@@ -65,6 +65,9 @@ public:
     void set_search(const std::string& text); // for tests and screenshots
     void set_kind(AssetKind kind);
     std::function<void(const std::string&, AssetKind)> on_place; // a double click on a model, a sound or a prefab
+    void show_imported(const std::string& name = {}); // the category, with this one chosen
+    std::function<void()> on_import;             // asks for files
+    bool dropping = false;                       // files are held over the window
     void set_map(const std::string& map);       // "" for all, "*" for the open one
     void set_folder(const std::string& folder); // "" for all
     void set_group(int group);                  // -1 for all, else an index into texture_groups() and so on
@@ -87,6 +90,7 @@ private:
         std::string text;
         AssetKind kind = AssetKind::texture;
         Marked marked = Marked::all;
+        bool imported = false; // what the user imported, of all kinds
         bool lost = false; // also those without a picture
         std::string map;    // empty for all, "*" for the open map
         std::string folder; // empty for all, else such as "textures/egypt_walls_sd"
@@ -115,6 +119,7 @@ private:
     void draw_item(std::size_t index, float side);
     void draw_backdrop(ImVec2 low, ImVec2 high) const;
     void draw_details();
+    void draw_no_imports();
     void remember(const std::string& name);
 
     Editor& editor_;

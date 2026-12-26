@@ -103,6 +103,25 @@ Result<Model> parse_model(std::string_view data) {
     return model;
 }
 
+void rename_shaders(std::string& data, const std::function<std::optional<std::string>(const std::string&)>& name) {
+    const Reader file{data};
+    if (!parse_model(data)) return; // it checks every range
+    const bool mdc = data.starts_with("IDPC");
+    std::int64_t at = file.get<std::int32_t>(mdc ? 104 : 100);
+    for (std::int32_t s = file.get<std::int32_t>(84); s > 0; --s) {
+        const std::int64_t header = mdc ? 124 : 108, fields = at + (mdc ? 80 : 76);
+        if (file.get<std::int32_t>(fields) > 0) {
+            const auto shader = static_cast<std::size_t>(at + file.get<std::int32_t>(fields + 16));
+            const std::string old = data.substr(shader, 64);
+            if (auto fresh = name(old.substr(0, old.find('\0')))) {
+                fresh->resize(63), fresh->push_back('\0');
+                data.replace(shader, 64, *fresh);
+            }
+        } else name("");
+        at += file.get<std::int32_t>(at + header - 4);
+    }
+}
+
 std::string write_model(const Model& model) {
     std::string out;
     const auto i32 = [&](std::size_t v) { const auto n = static_cast<std::uint32_t>(v); out.append(reinterpret_cast<const char*>(&n), 4); };

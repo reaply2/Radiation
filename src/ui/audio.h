@@ -34,6 +34,9 @@ struct Sound {
     double seconds() const { return rate > 0 ? static_cast<double>(samples.size()) / 2 / rate : 0; }
 };
 Result<Sound> decode_sound(const std::string& bytes); // WAV and OGG
+// One channel, 16 bits and 22050 Hz, as S_LoadSound in snd_mem.c wants it. It
+// also takes MP3 and FLAC, which the games do not play.
+Result<std::string> to_game_wav(const std::string& bytes);
 // How loud it is from beginning to end, as white bars on nothing.
 Image draw_wave(const Sound& sound, int width, int height);
 

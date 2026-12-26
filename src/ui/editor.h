@@ -40,6 +40,7 @@ struct AssetItem {
     // Some shaders of the game name pictures that it does not have.
     enum class Picture : std::uint8_t { found, tool, lost } picture = Picture::found;
     std::uint8_t group = 0; // of texture_groups() and so on. See vfs/asset_groups.h
+    bool imported = false;  // a file of the user, see vfs/import.h
 };
 using AssetList = std::vector<AssetItem>;
 // What a drag from the asset browser carries.
@@ -69,6 +70,15 @@ public:
 
     JobSystem& jobs;
     const std::filesystem::path data_folder;
+
+    // Files of the user that all maps can use. See vfs/import.h.
+    std::filesystem::path library; // the data folder, also when the settings are not kept there
+    std::filesystem::path imported_folder() const { return library.empty() ? std::filesystem::path() : library / "imported"; }
+    GameProfile with_imported(GameProfile profile) const; // so that the compiler, the game and a release get them
+    void import_assets(std::vector<std::filesystem::path> files); // also whole folders
+    void remove_imported_asset(const std::string& file, const std::string& name); // moves its files to the folder "removed"
+    bool importing() const { return import_job_ != nullptr; }
+    std::function<void(const std::string&)> on_imported; // with the name of the first one
     Settings settings;
     void save_settings_soon(); // in a job
     std::shared_ptr<const Catalogue> catalogue = std::make_shared<Catalogue>();
@@ -193,6 +203,7 @@ public:
     void ready_room();
     void snap_to_grid();
     void set_key(const std::string& key, const std::string& value); // on all selected entities. Empty removes it
+    void set_flag(int bit, bool on); // one check mark of spawnflags on all selected entities. The others of each stay
     std::vector<ObjectId> selected_entities() const;
     bool has_brushes() const;
 
@@ -266,7 +277,7 @@ public:
 
     // Call once per frame. Starts checks that became due.
     void update();
-    bool busy() const { return mounting() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr || script.checking() || bots.checking(); }
+    bool busy() const { return mounting() || importing() || sets_job_ || loading() || saving() || check_due_ || check_job_ != nullptr || script.checking() || bots.checking(); }
 
     // ---- Copies for after a crash, in the data folder
     struct Recovered {
@@ -329,7 +340,7 @@ private:
     JobPtr autosave_job_;
     std::vector<std::filesystem::path> replaced_copies_; // of an older editor, until ours is written
 
-    JobPtr sets_job_, mount_job_, load_job_, save_job_, check_job_;
+    JobPtr sets_job_, mount_job_, load_job_, save_job_, check_job_, import_job_;
     ObjectId told_unseen_ = 0; // the thing that the last warning about invisible things was for
     bool mount_again_ = false, check_due_ = false;
     std::unique_ptr<FolderWatcher> watcher_;

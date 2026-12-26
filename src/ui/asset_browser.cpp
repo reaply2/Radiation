@@ -32,6 +32,11 @@ constexpr Kind kinds[] = {
     {AssetKind::prefab, "Prefabs", "1 4 5 2 9 4 9 8 5 10 1 8 1 4,1 4 5 6 9 4,5 6 5 10"},
 };
 
+const char* name_of(AssetKind kind) {
+    for (const Kind& k : kinds) if (k.kind == kind) return k.name;
+    return "";
+}
+
 std::span<const AssetGroup> groups_of(AssetKind kind) {
     switch (kind) {
     case AssetKind::texture:
@@ -228,6 +233,17 @@ void AssetBrowser::set_search(const std::string& text) {
 void AssetBrowser::set_kind(AssetKind kind) {
     if (filter_.kind != kind) filter_.group = -1;
     filter_.kind = kind;
+    filter_.imported = false;
+    search();
+}
+
+void AssetBrowser::show_imported(const std::string& name) {
+    filter_ = {};
+    filter_.imported = true;
+    filter_.order = editor_.settings.asset_order;
+    text_[0] = 0;
+    if (!name.empty()) choose(name, name.starts_with("sound/") ? AssetKind::sound : name.ends_with(".md3") || name.ends_with(".mdc") ? AssetKind::model : name.ends_with(".shader") ? AssetKind::prefab : AssetKind::texture);
+    if (chosen_kind_ == AssetKind::prefab) chosen_.clear(); // a script is no asset itself
     search();
 }
 
@@ -239,6 +255,7 @@ void AssetBrowser::set_map(const std::string& map) {
 void AssetBrowser::set_folder(const std::string& folder) {
     filter_.group = -1;
     filter_.marked = Marked::all;
+    filter_.imported = false;
     if (folder.starts_with("textures/") && filter_.kind != AssetKind::shader) filter_.kind = AssetKind::texture;
     filter_.folder = folder;
     search();
@@ -293,7 +310,9 @@ void AssetBrowser::search() {
         for (std::uint32_t i = 0; i < list->size(); ++i) {
             const AssetItem& item = (*list)[i];
             const bool in_pak = item.name.starts_with(pak_folder);
-            if (item.kind != filter.kind || (item.picture == AssetItem::Picture::lost && !filter.lost && !open_map) || (open_map && !used->contains(item.name)) || (set != sets->end() && !set->names.contains(asset_stem(in_pak ? item.name.substr(pak_folder.size()) : item.name))) || (filter.marked == Marked::favourites && !marks->favourites.contains(item.name))) continue;
+            // A texture with a shader is in the list twice, and pictures of models are no walls.
+            if (filter.imported && (!item.imported || in_pak || (item.kind == AssetKind::shader && item.name.starts_with("textures/")))) continue;
+            if ((!filter.imported && item.kind != filter.kind) || (item.picture == AssetItem::Picture::lost && !filter.lost && !open_map) || (open_map && !used->contains(item.name)) || (set != sets->end() && !set->names.contains(asset_stem(in_pak ? item.name.substr(pak_folder.size()) : item.name))) || (filter.marked == Marked::favourites && !marks->favourites.contains(item.name))) continue;
             int score = in_pak ? 10 : 0; // after the real textures
             if (filter.marked == Marked::used) {
                 const auto place = std::find(lately.begin(), lately.end(), item.name);
@@ -302,7 +321,7 @@ void AssetBrowser::search() {
             }
             const std::string_view file = short_name(item.name);
             const auto tag = marks->tags.empty() ? marks->tags.end() : marks->tags.find(item.name);
-            const std::string_view kind = item.group < names.size() ? names[item.group].name : "";
+            const std::string_view kind = filter.imported ? std::string_view(name_of(item.kind)) : item.group < names.size() ? names[item.group].name : "";
             bool all = true;
             for (const std::string& word : words) {
                 if (file.starts_with(word)) continue;
@@ -313,7 +332,7 @@ void AssetBrowser::search() {
                 else all = false;
             }
             if (!all) continue;
-            if (item.group < groups->size()) {
+            if (!filter.imported && item.group < groups->size()) {
                 Group& g = (*groups)[item.group];
                 if (g.count++ == 0 || (g.sample.empty() && item.picture == AssetItem::Picture::found)) g.sample = item.picture == AssetItem::Picture::lost ? "" : item.name;
             }
@@ -328,7 +347,7 @@ void AssetBrowser::search() {
         }
         // What was searched for comes in the order of how well it fits, and everything else below headings.
         const bool ranked = !words.empty() || filter.marked == Marked::used || filter.order == "name";
-        const bool by_group = filter.order != "folder" && filter.group < 0 && !names.empty();
+        const bool by_group = filter.imported || (filter.order != "folder" && filter.group < 0 && !names.empty());
         if (ranked) {
             std::sort(hits.begin(), hits.end(), [&](const auto& a, const auto& b) {
                 if (a.first != b.first) return a.first < b.first;
@@ -341,7 +360,8 @@ void AssetBrowser::search() {
         } else {
             std::sort(hits.begin(), hits.end(), [&](const auto& a, const auto& b) {
                 const AssetItem &x = (*list)[a.second], &y = (*list)[b.second];
-                if (by_group && x.group != y.group) return x.group < y.group;
+                if (filter.imported && x.kind != y.kind) return x.kind < y.kind;
+                if (by_group && !filter.imported && x.group != y.group) return x.group < y.group;
                 if (const bool p = x.name.starts_with(pak_folder), q = y.name.starts_with(pak_folder); p != q) return q;
                 const std::string_view f = folder_of(x.name), g = folder_of(y.name);
                 return f != g ? f < g : a.second < b.second;
@@ -353,7 +373,7 @@ void AssetBrowser::search() {
         std::string_view last;
         for (const auto& [score, i] : hits) {
             const AssetItem& item = (*list)[i];
-            const std::string_view here = ranked ? std::string_view("all") : by_group ? std::string_view(names[std::min<std::size_t>(item.group, names.size() - 1)].name) : folder_of(item.name);
+            const std::string_view here = ranked ? std::string_view("all") : filter.imported ? std::string_view(name_of(item.kind)) : by_group ? std::string_view(names[std::min<std::size_t>(item.group, names.size() - 1)].name) : folder_of(item.name);
             if (sections->empty() || here != last) {
                 sections->push_back({ranked ? std::string() : by_group ? std::string(here) : title_of(here), static_cast<std::uint32_t>(shown->size()), 0});
                 last = here;
@@ -547,6 +567,13 @@ void AssetBrowser::draw_details() {
         const auto it = editor_.settings.tags.find(chosen_);
         std::snprintf(tag_text_, sizeof tag_text_, "%s", it == editor_.settings.tags.end() ? "" : it->second.c_str());
     }
+    if (const auto item = std::find_if(editor_.asset_list->begin(), editor_.asset_list->end(), [&](const AssetItem& i) { return i.name == chosen_ && i.kind == chosen_kind_; }); item != editor_.asset_list->end() && item->imported) {
+        ImGui::BeginDisabled(editor_.importing());
+        const bool gone = ImGui::Button("Remove from Imported Assets");
+        ImGui::EndDisabled();
+        tooltip("Takes it and its pictures out of the list and out of the game. Nothing is deleted: the files go to the folder \"removed\" of the editor.");
+        if (gone) editor_.remove_imported_asset(item->file, item->name);
+    }
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##tags", "Your own words to find it by", tag_text_, sizeof tag_text_);
     if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -649,7 +676,7 @@ void AssetBrowser::draw_side() {
         };
         std::size_t all = 0;
         for (const Group& g : *groups_) all += g.count;
-        if (filter_.kind == AssetKind::prefab) all = shown_->size();
+        if (filter_.kind == AssetKind::prefab || filter_.imported) all = folders_->count;
         const bool plain = filter_.marked == Marked::all && filter_.group < 0 && filter_.folder.empty();
         if (entry("Everything", "", all, true, plain, {}, "1 1 4 1 4 4 1 4 1 1,6 1 9 1 9 4 6 4 6 1,1 6 4 6 4 9 1 9 1 6,6 6 9 6 9 9 6 9 6 6")) filter_.marked = Marked::all, filter_.group = -1, filter_.folder.clear();
         for (const auto& [mark, name, help, icon] : {std::tuple(Marked::used, "Used lately", "What you chose or placed last, the newest first.", "5 1 9 5 5 9 1 5 5 1,5 3 5 5.4 6.6 6.4"), std::tuple(Marked::favourites, "Favourites", "Tick Favourite on the right to add something.", "5 1 6.2 4 9.4 4.2 7 6.3 7.8 9.4 5 7.6 2.2 9.4 3 6.3 0.6 4.2 3.8 4 5 1")}) {
@@ -657,7 +684,7 @@ void AssetBrowser::draw_side() {
             if (entry(name, help, 0, false, on, {}, icon)) filter_.marked = on ? Marked::all : mark, filter_.group = -1, filter_.folder.clear();
         }
         const auto names = groups_of(filter_.kind);
-        if (!names.empty() && groups_->size() == names.size()) {
+        if (!filter_.imported && !names.empty() && groups_->size() == names.size()) {
             ImGui::SeparatorText("What it is");
             for (std::size_t i = 0; i < names.size(); ++i) {
                 const Group& g = (*groups_)[i];
@@ -666,8 +693,9 @@ void AssetBrowser::draw_side() {
                 if (entry(names[i].name, names[i].help, g.count, true, on, g.sample, nullptr)) filter_.group = on ? -1 : static_cast<int>(i), filter_.folder.clear();
             }
         }
-        if (!folders_->inside.empty() && filter_.kind != AssetKind::prefab) ImGui::SeparatorText("Folders of the game");
+        if (!folders_->inside.empty() && !filter_.imported && filter_.kind != AssetKind::prefab) ImGui::SeparatorText("Folders of the game");
         for (const auto& [name, folder] : folders_->inside) {
+            if (filter_.imported) break; // the headings are enough there
             // Nearly all names start with the same folder, which tells nothing.
             if (name == "textures" || name == "models" || name == "sound") {
                 for (const auto& [inner, next] : folder.inside) {
@@ -689,11 +717,11 @@ void AssetBrowser::draw_side() {
 void AssetBrowser::draw_top() {
     const float unit = ImGui::GetFontSize(), pad = ImGui::GetStyle().FramePadding.x, high = ImGui::GetFrameHeight();
     for (const Kind& k : kinds) {
-        const bool on = filter_.kind == k.kind;
+        const bool on = !filter_.imported && filter_.kind == k.kind;
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::PushID(k.name);
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-        if (ImGui::Button("##kind", {ImGui::CalcTextSize(k.name).x + high * 1.15f + pad, 0})) filter_.kind = k.kind, filter_.folder.clear(), filter_.group = -1;
+        if (ImGui::Button("##kind", {ImGui::CalcTextSize(k.name).x + high * 1.15f + pad, 0})) filter_.kind = k.kind, filter_.imported = false, filter_.folder.clear(), filter_.group = -1;
         if (on) ImGui::PopStyleColor();
         ImGui::PopID();
         ImDrawList* list = ImGui::GetWindowDrawList();
@@ -701,6 +729,23 @@ void AssetBrowser::draw_top() {
         draw_icon(list, k.icon, {at.x + pad, at.y + (high - side) / 2}, side, ImGui::GetColorU32(on ? colors::selected : colors::accent));
         list->AddText({at.x + high * 1.15f, at.y + ImGui::GetStyle().FramePadding.y}, ImGui::GetColorU32(ImGuiCol_Text), k.name);
         ImGui::SameLine(0, unit * 0.3f);
+    }
+    {
+        const char* name = "Imported Assets";
+        const bool on = filter_.imported;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+        if (ImGui::Button("##imported", {ImGui::CalcTextSize(name).x + high * 1.15f + pad, 0})) show_imported();
+        if (on) ImGui::PopStyleColor();
+        tooltip("Your own pictures, shader files, models and sounds. Drag files from a folder of your computer into this window.");
+        const float side = high * 0.62f;
+        draw_icon(ImGui::GetWindowDrawList(), "5 0.5 5 6.2,2.8 4 5 6.2 7.2 4,1 6 1 9.5 9 9.5 9 6", {at.x + pad, at.y + (high - side) / 2}, side, ImGui::GetColorU32(on ? colors::selected : colors::accent));
+        ImGui::GetWindowDrawList()->AddText({at.x + high * 1.15f, at.y + ImGui::GetStyle().FramePadding.y}, ImGui::GetColorU32(ImGuiCol_Text), name);
+        ImGui::SameLine(0, unit * 0.3f);
+        ImGui::BeginDisabled(editor_.importing());
+        if (ImGui::Button(editor_.importing() ? "Importing...###import" : "Import...###import") && on_import) on_import();
+        ImGui::EndDisabled();
+        tooltip("Import assets: choose pictures (TGA, JPG, PNG), shader files, models (MD3, MDC, OBJ) or sounds (WAV, OGG, MP3, FLAC). You can also drag them into this window.");
     }
     ImGui::SameLine(0, unit);
     ImGui::SetNextItemWidth(unit * 14);
@@ -717,7 +762,7 @@ void AssetBrowser::draw_top() {
     }
     tooltip("How the pictures are sorted. A search shows first what fits best.");
     ImGui::SameLine();
-    if (filter_.kind == AssetKind::texture || filter_.kind == AssetKind::shader) {
+    if (filter_.imported || filter_.kind == AssetKind::texture || filter_.kind == AssetKind::shader) {
         ImGui::Checkbox("Without picture", &filter_.lost);
         tooltip("Also shows what the game names but has no picture for. On a wall it looks broken in the game.");
         ImGui::SameLine();
@@ -730,6 +775,22 @@ void AssetBrowser::draw_top() {
     ImGui::SameLine();
     if (!editor_.assets) ImGui::TextDisabled(editor_.mounting() ? "Reading the game files..." : "No game folder yet");
     else ImGui::TextDisabled("%zu", shown_->size());
+}
+
+void AssetBrowser::draw_no_imports() {
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted("Nothing imported yet.");
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Drag files or a whole folder from your computer into this window, or:");
+    if (ImGui::Button("Import assets...") && on_import) on_import();
+    ImGui::Spacing();
+    ImGui::BulletText("Textures: TGA, JPG, PNG");
+    ImGui::BulletText("Shaders: .shader files, together with their pictures");
+    ImGui::BulletText("Models: MD3, MDC, OBJ, together with their pictures");
+    ImGui::BulletText("Sounds: WAV, OGG, MP3, FLAC");
+    ImGui::Spacing();
+    ImGui::TextDisabled("The editor brings them into the form that the game needs. All your maps can use them, and a release of a map contains the ones it uses.");
+    ImGui::PopTextWrapPos();
 }
 
 void AssetBrowser::draw_grid() {
@@ -804,6 +865,7 @@ void AssetBrowser::draw() {
     ImGui::SameLine();
     if (ImGui::BeginChild("##grid", {wide ? -details : 0, 0})) {
         if (!shown_->empty()) draw_grid();
+        else if (!searching_ && filter_.imported && filter_.text.empty() && filter_.marked == Marked::all && filter_.map.empty()) draw_no_imports();
         else if (!searching_ && filter_.marked == Marked::used) ImGui::TextDisabled("Nothing yet. What you choose or place comes here.");
         else if (!searching_ && filter_.marked == Marked::favourites) ImGui::TextDisabled("No favourites yet. Click something, and tick Favourite on the right.");
         else if (!searching_ && filter_.kind == AssetKind::prefab) ImGui::TextDisabled("No prefabs yet. Select some things in the map and choose Change, Make prefab.");
@@ -814,6 +876,15 @@ void AssetBrowser::draw() {
         ImGui::SameLine();
         if (ImGui::BeginChild("##details", {0, 0})) draw_details();
         ImGui::EndChild();
+    }
+    if (dropping) {
+        ImDrawList* list = ImGui::GetForegroundDrawList();
+        const ImVec2 low = ImGui::GetWindowPos(), size = ImGui::GetWindowSize(), high{low.x + size.x, low.y + size.y};
+        const char* text = "Drop the files here to import them";
+        const ImVec2 words = ImGui::CalcTextSize(text);
+        list->AddRectFilled(low, high, IM_COL32(20, 22, 26, 190));
+        list->AddRect({low.x + 3, low.y + 3}, {high.x - 3, high.y - 3}, ImGui::GetColorU32(colors::accent), 6, 0, 3.0f);
+        list->AddText({low.x + (size.x - words.x) / 2, low.y + (size.y - words.y) / 2}, ImGui::GetColorU32(ImGuiCol_Text), text);
     }
 }
 

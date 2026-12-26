@@ -342,15 +342,22 @@ void Inspector::draw_entity(ObjectId id) {
         }
         return nullptr;
     };
+    // Values mean something else for each kind of entity. One check mark for all
+    // of them would, for example, take the teams from what engineers build.
+    if (const auto other = [&](ObjectId e) { return !iequals(doc.content().entities[doc.locate(e).entity].classname(), classname); }; std::any_of(now_.entities.begin(), now_.entities.end(), other)) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("These are different kinds of things, so their single values are not shown together. Click one of them again in the map, or choose it in the Outliner, to see its own.");
+        ImGui::PopTextWrapPos();
+        return;
+    }
     if (known && std::any_of(known->flags.begin(), known->flags.end(), [](const std::string& f) { return !f.empty(); })) {
         const std::string* text = find("spawnflags");
-        auto flags = static_cast<unsigned>(std::clamp(text ? number_of(*text) : 0, 0.0, 4294967295.0));
+        const auto flags = static_cast<unsigned>(std::clamp(text ? number_of(*text) : 0, 0.0, 4294967295.0));
         for (std::size_t i = 0; i < known->flags.size(); ++i) {
             if (known->flags[i].empty()) continue;
             bool on = (flags >> i & 1) != 0;
             if (ImGui::Checkbox(known->flags[i].c_str(), &on)) {
-                flags = on ? flags | 1u << i : flags & ~(1u << i);
-                editor_.set_key("spawnflags", flags ? std::to_string(flags) : "");
+                editor_.set_flag(static_cast<int>(i), on);
             }
         }
     }

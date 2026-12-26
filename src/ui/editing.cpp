@@ -604,6 +604,21 @@ void Editor::set_key(const std::string& key, const std::string& value) {
     });
 }
 
+void Editor::set_flag(int bit, bool on) {
+    std::vector<ObjectId> entities = selected_entities();
+    if (entities.empty()) entities.push_back(document_->content().entities[0].id);
+    edit("Change value", [&](MapEdit& e) -> Status {
+        for (const ObjectId id : entities) {
+            const std::string* old = document_->content().entities[document_->locate(id).entity].find("spawnflags");
+            const auto before = static_cast<std::uint32_t>(std::clamp(old ? std::strtod(old->c_str(), nullptr) : 0.0, 0.0, 4294967295.0));
+            const std::uint32_t after = on ? before | 1u << bit : before & ~(1u << bit); // the others of each stay
+            if (after == before) continue;
+            if (auto s = after ? e.set_key(id, "spawnflags", std::to_string(after)) : e.remove_key(id, "spawnflags"); !s) return s;
+        }
+        return {};
+    });
+}
+
 // ---- Textures
 
 bool Editor::is_sky(const std::string& name) const {

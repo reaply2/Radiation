@@ -35,6 +35,8 @@ Select the nest. The Inspector shows **MG42 nest** with the same settings, so a 
 ## Good to know
 
 - Leave room behind the gun. The player stands there.
+- On painted ground the nest gets an invisible solid floor under the gun. The game moves the player around the gun without looking at the ground, and without that floor they fall through. Choose a flat place, or make one with [Ground](ground). A nest from an older version gets its floor when you change any setting of it.
+- With the whole nest selected, the Inspector shows the settings of the nest, not the single values of its parts. If **Problems** says that a part has lost its team, press **Give it its team** there.
 - A gun that is ready needs no script. To let something happen with it, use its name, which ends in `_gun`.
 - To put two guns at the way out of a base, use **With...** of [Team base](team-base).
 - A nest to build takes one of the 18 places that the game has for objectives and signs. One that is ready takes none.

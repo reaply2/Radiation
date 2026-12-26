@@ -14,7 +14,7 @@ struct MapLimits {
 };
 
 // What one click can do about a problem, without a decision that is the user's.
-enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area, add_view, make_solid, make_visible, free_ground, fit_area };
+enum class Fix { none, remove_object, remove_unused_sides, remove_target, add_spawn_area, add_view, make_solid, make_visible, free_ground, fit_area, give_team };
 
 // Whether spectators and the end of a round have a place to look from. Without
 // one the server stops with "Couldn't find a spawn point".

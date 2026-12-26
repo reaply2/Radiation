@@ -63,7 +63,7 @@ fs::path Play::output() const {
 
 CompileRequest Play::request() const {
     CompileRequest r;
-    if (const GameProfile* profile = editor_.settings.active()) r.profile = *profile;
+    if (const GameProfile* profile = editor_.settings.active()) r.profile = editor_.with_imported(*profile);
     r.name = map_name(editor_.path());
     r.compiler = compiler();
     r.preset = preset();

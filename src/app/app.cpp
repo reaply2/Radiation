@@ -99,6 +99,7 @@ Status App::start(const AppOptions& options) {
         SDL_PushEvent(&event);
     });
     editor_ = std::make_unique<Editor>(*jobs_, data_folder, std::move(*settings));
+    editor_->library = options.data_folder;
     if (auto catalogue = Catalogue::load(path_from_utf8(base ? base : "") / "data" / "catalogue" / "entities.json"); catalogue) editor_->set_catalogue(std::move(*catalogue));
     else editor_->report(catalogue.error());
     if (auto scripts = ScriptCatalogue::load(path_from_utf8(base ? base : "") / "data" / "catalogue")) editor_->script.catalogue = std::make_shared<ScriptCatalogue>(std::move(*scripts));
@@ -235,12 +236,17 @@ void App::handle(const SDL_Event& event) {
         if (workbench_->views().flying()) workbench_->views().look(event.motion.xrel, event.motion.yrel);
         break;
     case SDL_EVENT_QUIT: workbench_->request_quit(); break;
+    // One event for each file, and then the end.
+    case SDL_EVENT_DROP_BEGIN:
+        dropped_.clear();
+        workbench_->show_drop(true);
+        break;
     case SDL_EVENT_DROP_FILE:
-        if (event.drop.data) {
-            const fs::path path = path_from_utf8(event.drop.data);
-            if (iequals(path_to_utf8(path.extension()), ".map")) workbench_->open_map(path);
-            else editor_->report(Severity::warning, "Only .map files can be opened: " + path_to_utf8(path.filename()));
-        }
+        if (event.drop.data) dropped_.push_back(path_from_utf8(event.drop.data));
+        break;
+    case SDL_EVENT_DROP_COMPLETE:
+        workbench_->show_drop(false);
+        if (!dropped_.empty()) workbench_->drop_files(std::exchange(dropped_, {}));
         break;
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         if (!hidden_) apply_theme(static_cast<float>(editor_->settings.text_size), std::max(SDL_GetWindowDisplayScale(window_), 1.0f), {editor_->settings.high_contrast, editor_->settings.safe_colors, editor_->settings.calm});

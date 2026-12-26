@@ -51,6 +51,7 @@ const char* to_string(Fix fix) {
     case Fix::make_visible: return "Give it a texture";
     case Fix::free_ground: return "Take the ground out";
     case Fix::fit_area: return "Fit the area";
+    case Fix::give_team: return "Give it its team";
     }
     return "";
 }
@@ -108,6 +109,13 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
         if (e > 0 && entity.primitives.empty() && (name == "func_group" || (known && known->brush && !entity.find("model") && !entity.find("origin")))) {
             add(Severity::warning, entity.id, "This " + name + " has no brushes.", Fix::remove_object);
         }
+        // SP_func_constructible in g_mover.c
+        if (const std::string* flags = entity.find("spawnflags"); iequals(name, "func_constructible") && !(flags && std::atoi(flags->c_str()) & 12)) {
+            const std::string* part = entity.find("_part");
+            const bool ours = part && part->starts_with("built_");
+            add(Severity::error, entity.id, ours ? "This part of a nest or command post has lost its team. The game stops with \"does not have a team that can build it\"." : "No team can build this func_constructible, so the game stops. Tick AXIS_CONSTRUCTIBLE or ALLIED_CONSTRUCTIBLE in the Inspector.", ours ? Fix::give_team : Fix::none);
+        }
+
         if (e > 0 && is_terrain(entity) && name != "func_group" && !entity.primitives.empty()) {
             const std::string* called = entity.find("targetname");
             add(Severity::warning, entity.id, "The ground of the map is part of " + (called ? *called : "a " + name) + ", so nothing of its own can be seen there, and the ground goes away together with it.", Fix::free_ground);
@@ -206,6 +214,14 @@ Status apply_fix(MapEdit& edit, ObjectId object, Fix fix, std::string_view textu
     case Fix::fit_area: {
         const auto site = building_site(edit.document(), object);
         return site ? fit_area(edit, *site, extent) : Status(Error{ErrorCode::not_found, "these crates build nothing.", "", "Delete them, or press Buildable on the left to make new ones."});
+    }
+    case Fix::give_team: {
+        const MapContent& map = edit.document().content();
+        const Entity& e = map.entities[edit.document().locate(object).entity];
+        const std::string* part = e.find("_part");
+        const bool allies = part && *part == "built_allies";
+        // Whatever else was ticked came with the mistake.
+        return edit.set_key(object, "spawnflags", allies ? "8" : "4");
     }
     case Fix::make_solid: return edit.set_key(object, model_solid_key, "shape");
     case Fix::remove_object: return edit.remove(std::span(&object, 1));

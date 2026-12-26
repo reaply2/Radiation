@@ -4,6 +4,8 @@
 #include "core/result.h"
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +31,9 @@ struct Model {
 };
 
 Result<Model> parse_model(std::string_view data);
+// Gives the surfaces of a file that parse_model could read other pictures, one
+// call for each surface in order. Nothing leaves a surface as it is.
+void rename_shaders(std::string& data, const std::function<std::optional<std::string>(const std::string&)>& name);
 std::string write_model(const Model& model); // as MD3, which reaches 511 units to each side
 
 // A model without pictures of its own gets them from a .skin file next to it,

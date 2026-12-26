@@ -44,6 +44,12 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
         const Materials::Material& m = materials[materials.find("textures/" + name)];
         return TextureSize{static_cast<double>(m.width), static_cast<double>(m.height)};
     };
+    browser_.on_import = [this] { actions_.run("file.import_assets"); };
+    editor_.on_imported = [this](const std::string& name) {
+        show_assets_ = true;
+        browser_.show_imported(name);
+        ImGui::SetWindowFocus("Assets");
+    };
     inspector_.show_models = [this] {
         show_assets_ = true;
         browser_.set_kind(AssetKind::model);
@@ -137,6 +143,7 @@ void Workbench::add_actions() {
                   [this] { editor_.path().empty() ? save_as() : editor_.save(); }, [this] { return !editor_.saving() && (editor_.modified() || editor_.path().empty()); }, {}});
     actions_.add({"file.save_as", "Save map as...", "", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, 0, [this] { save_as(); }, [this] { return !editor_.saving(); }, {}});
     actions_.add({"file.games", "Game folders...", "Where the textures, models and sounds come from.", 0, 0, [this] { setup_.open(); }, {}, {}});
+    actions_.add({"file.import_assets", "Import assets...", "Adds your own textures, shaders, models and sounds to Imported Assets. You can also drag the files into the window.", 0, 0, [this] { ask_assets_to_import(window_, editor_.jobs, {}, [this](std::vector<std::filesystem::path> files) { editor_.import_assets(std::move(files)); }); }, [this] { return !editor_.importing(); }, {}});
     actions_.add({"file.reload_assets", "Reload game files", "Reads all game folders again. Changes there are also noticed without this.", ImGuiKey_F5, 0, [this] { editor_.mount(); }, [this] { return !editor_.mounting() && editor_.settings.active(); }, {}});
     actions_.add({"file.quit", "Quit", "", ImGuiMod_Ctrl | ImGuiKey_Q, 0, [this] { request_quit(); }, {}, {}});
 
@@ -403,7 +410,7 @@ void Workbench::draw_menus() {
             }
             ImGui::EndMenu();
         }
-        items({"file.save", "file.save_as", "file.release", "file.import", "", "file.games", "file.reload_assets", "", "file.quit"});
+        items({"file.save", "file.save_as", "file.release", "file.import", "file.import_assets", "", "file.games", "file.reload_assets", "", "file.quit"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
@@ -489,6 +496,23 @@ void Workbench::draw_toolbar() {
         actions_.button(id, label);
     }
     views_.tools().draw_options();
+}
+
+void Workbench::drop_files(const std::vector<std::filesystem::path>& files) {
+    show_drop(false);
+    std::vector<std::filesystem::path> assets;
+    for (const auto& file : files) {
+        const std::string end = ascii_lower(path_to_utf8(file.extension()));
+        if (end == ".map" && files.size() == 1) return open_map(file);
+        if (end == ".map") editor_.report(Severity::warning, "Drop " + path_to_utf8(file.filename()) + " alone to open it.");
+        else assets.push_back(file);
+    }
+    editor_.import_assets(std::move(assets));
+}
+
+void Workbench::show_drop(bool on) {
+    browser_.dropping = on;
+    if (on) show_assets_ = true;
 }
 
 void Workbench::place_entity(const char* classname) {

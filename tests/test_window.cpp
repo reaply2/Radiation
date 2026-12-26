@@ -1,5 +1,7 @@
 // The real window, but hidden. Skipped where OpenGL 4.5 is missing.
 #include "build/bot_install.h"
+#include "build/package.h"
+#include "vfs/pk3.h"
 #include "app/app.h"
 #include "core/crash.h"
 #include "core/local_socket.h"
@@ -11,6 +13,7 @@
 #include "core/file_io.h"
 #include "place_data.h"
 #include "temp_dir.h"
+#include "own_assets.h"
 #include "window.h"
 #include "ui/theme.h"
 #include "vfs/plants.h"
@@ -4820,6 +4823,262 @@ end
     CHECK(says("GONE misc_gamemodel church_nest_1_materials  state 0 linked"));
     CHECK(says("GONE misc_gamemodel command_post_1_closed  state 0 linked"));
 
+}
+
+// Holds two bots behind guns on a sheet of ground, as clamp_playerbehindgun in g_misc.c
+// holds a player: at a whole height, in every frame. One gun stands there by itself.
+namespace {
+void drop(Window& w, const std::vector<std::string>& files) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_DROP_BEGIN;
+    e.drop.windowID = w.app->window_id();
+    SDL_PushEvent(&e);
+    for (const std::string& file : files) {
+        e.type = SDL_EVENT_DROP_FILE;
+        e.drop.data = file.c_str();
+        SDL_PushEvent(&e);
+    }
+    e.type = SDL_EVENT_DROP_COMPLETE;
+    e.drop.data = nullptr;
+    SDL_PushEvent(&e);
+}
+} // namespace
+
+TEST_CASE("Files that are dropped into the window become imported assets", "[window][quick]") {
+    Window w(nullptr, std::string(), true);
+    Editor& editor = w.app->editor();
+    write_own_assets(w.dir);
+    AssetBrowser& browser = w.app->workbench().browser();
+    browser.show_imported();
+    w.app->settle(5);
+    CHECK(browser.shown() == 0);
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/import-empty.png").c_str());
+    const std::vector<std::string> dropped{path_to_utf8(w.dir / "mine")}; // the events point to it
+    drop(w, dropped);
+    REQUIRE(w.app->settle(30));
+    REQUIRE(browser.sections().size() == 3);
+    CHECK(browser.sections()[0].title == "Textures");
+    CHECK(browser.sections()[0].count == 2);
+    CHECK(browser.sections()[1].title == "Models");
+    CHECK(browser.sections()[2].title == "Sounds");
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/import.png").c_str());
+    // The games want one channel with 22050 Hz.
+    const auto sound = editor.assets->vfs->read("sound/imported/mine/bell.wav");
+    REQUIRE(sound);
+    CHECK(sound->size() == Catch::Approx(44 + 22050).margin(200));
+    CHECK(sound->substr(22, 2) == std::string("\1\0", 2));
+    REQUIRE(decode_sound(*sound));
+    // They work as all others do.
+    editor.select_all();
+    editor.apply_texture("imported/mine/blue_bricks");
+    const MapContent& map = editor.document().content();
+    CHECK(map.shaders.name(map.entities[0].primitives[0]->brush()->faces[0].shader) == "imported/mine/blue_bricks");
+    // Everything else shows what it showed before.
+    browser.set_kind(AssetKind::model);
+    w.app->settle(5);
+    CHECK(browser.shown() == 1);
+    // Away again.
+    editor.remove_imported_asset("models/imported/crate/crate.md3", "models/imported/crate/crate.md3");
+    REQUIRE(w.app->settle(30));
+    CHECK(!editor.assets->vfs->contains("models/imported/crate/crate.md3"));
+    CHECK(std::filesystem::exists(w.dir / "data/removed/models/imported/crate/crate.md3"));
+}
+
+TEST_CASE("One check mark changes only its own flag on everything selected", "[window][quick]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    std::vector<ObjectId> lights;
+    REQUIRE(editor.edit("Add", [&](MapEdit& e) -> Status {
+        for (const char* flags : {"4", "8"}) {
+            const auto id = e.add_entity("func_constructible");
+            if (!id) return id.error();
+            lights.push_back(*id);
+            if (auto s = e.set_key(*id, "spawnflags", flags); !s) return s;
+        }
+        return {};
+    }));
+    editor.select(lights);
+    const auto flags = [&](std::size_t i) { return *editor.document().content().entities[editor.document().locate(lights[i]).entity].find("spawnflags"); };
+    editor.set_flag(0, true);
+    CHECK(flags(0) == "5");
+    CHECK(flags(1) == "9");
+    editor.set_flag(0, false);
+    CHECK(flags(0) == "4");
+    CHECK(flags(1) == "8");
+    editor.undo();
+    CHECK(flags(1) == "9");
+}
+
+TEST_CASE("Imported assets reach the compiler and the real game", "[.][realimport]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game, std::string(), true);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "home";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    REQUIRE(w.app->settle(60));
+    write_own_assets(w.dir);
+    editor.import_assets({w.dir / "mine"});
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.assets->vfs->contains("textures/imported/mine/blue_bricks.tga"));
+    REQUIRE(editor.edit("Hall", [&](MapEdit& e) -> Status {
+        ShapeSpec s;
+        s.kind = ShapeKind::room, s.box = {{-400, -400, 0}, {400, 400, 256}};
+        if (const auto made = add_shape(editor.document(), e, s, {"imported/mine/blue_bricks", "egypt_floor_sd/floor_c06", ""}); !made) return made.error();
+        s.kind = ShapeKind::block, s.box = {{-100, 96, 0}, {100, 100, 128}};
+        if (const auto made = add_shape(editor.document(), e, s, {"imported/mine/lattice", "", ""}); !made) return made.error();
+        for (const auto& [name, at] : {std::pair("info_player_start", Vec3{0, -200, 32}), std::pair("light", Vec3{0, 0, 200})}) if (const auto id = add_point_entity(e, *editor.catalogue, name, at); !id) return id.error();
+        const auto model = add_point_entity(e, *editor.catalogue, "misc_model", {-150, 0, 0});
+        if (!model) return model.error();
+        if (auto k = e.set_key(*model, "model", "models/imported/crate/crate.md3"); !k) return k;
+        const auto speaker = add_point_entity(e, *editor.catalogue, "target_speaker", {0, 0, 100});
+        if (!speaker) return speaker.error();
+        if (auto k = e.set_key(*speaker, "noise", "sound/imported/mine/bell.wav"); !k) return k;
+        return e.set_key(*speaker, "spawnflags", "1");
+    }));
+    REQUIRE(w.app->settle(60));
+    w.look({250, -320, 150}, 125, -10);
+    w.app->settle(3);
+    w.keep((std::string(folder) + "/editor.png").c_str());
+    w.run("play.compile");
+    for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+    std::string log;
+    for (const std::string& line : play.log()) log += line + "\n";
+    static_cast<void>(save_file(path_from_utf8(folder) / "compile.txt", log, {.backups = 0}));
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    CHECK(log.find("Couldn't find image") == std::string::npos);
+    CHECK(std::filesystem::exists(home / "etmain" / "spline_imported.pk3"));
+    // A release has what the map uses, and only that.
+    PackageRequest wish;
+    wish.name = "untitled", wish.source_map = w.dir / "untitled.map", wish.home = home, wish.profile = editor.with_imported(profile), wish.to = path_from_utf8(folder) / "release.pk3";
+    REQUIRE(save_file(wish.source_map, write_map(editor.document().content()), {.backups = 0}));
+    const auto packed = make_package(wish);
+    INFO((packed ? std::string() : packed.error().text()));
+    REQUIRE(packed);
+    for (const auto& m : packed->missing) CHECK(m.starts_with("levelshots/"));
+    std::set<std::string> inside;
+    const auto archive = Pk3::open(wish.to);
+    REQUIRE(archive);
+    for (const Pk3Entry& entry : (*archive)->entries()) inside.insert(entry.name);
+    for (const char* name : {"textures/imported/mine/blue_bricks.tga", "textures/imported/mine/lattice.tga", "scripts/itex_mine_lattice.shader", "models/imported/crate/planks.tga", "sound/imported/mine/bell.wav"}) {
+        INFO(name);
+        CHECK(inside.contains(name));
+    }
+    editor.select({});
+    w.run("view.game");
+    w.look({250, -320, 150}, 125, -10);
+    w.app->settle(5);
+    w.keep((std::string(folder) + "/compiled.png").c_str());
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "developer", "1"});
+    a.insert(a.end(), {"+path"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    while (output.find("spline_imported.pk3") == std::string::npos && std::chrono::steady_clock::now() < end) {
+        output.clear();
+        const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > stop; }));
+    }
+    static_cast<void>(save_file(path_from_utf8(folder) / "server.txt", output, {.backups = 0}));
+    CHECK(output.find("spline_imported.pk3") != std::string::npos);
+}
+
+TEST_CASE("Nobody falls through the ground at the gun of a nest", "[.][realgun]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "home";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.edit_both("Field", [&](MapEdit& e, Graph& g) -> Status {
+        TerrainSpec land;
+        land.x0 = -1024, land.y0 = -1024, land.x1 = 1024, land.y1 = 1024, land.texture = "temperate_sd/dirt3", land.sky = "skies/sd_goldrush";
+        if (const auto made = add_terrain(editor.document(), e, land); !made) return made.error();
+        for (const bool axis : {true, false}) {
+            BaseSpec base;
+            base.axis = axis, base.place = {axis ? -700.0 : 700.0, 500, 0};
+            const auto plan = plan_base(NavWorld::build(editor.document().content(), surface_by_name), editor.document().content(), base);
+            if (!plan) return plan.error();
+            if (const auto made = add_whole_base(editor.document(), e, *editor.catalogue, g, base, *plan); !made) return made.error();
+        }
+        PostSpec p;
+        p.kind = PostKind::nest, p.ready = false, p.name = "Field Nest", p.who = Builders::both, p.place = {0, -300, 0}, p.yaw = 90;
+        if (const auto made = add_post(p, editor.document(), e, *editor.catalogue, g); !made) return made.error();
+        const auto alone = add_point_entity(e, *editor.catalogue, "misc_mg42", {500, -300, 24}, 90);
+        return alone ? Status() : Status(alone.error());
+    }));
+    script_settle(w);
+    w.run("bots.generate");
+    REQUIRE(w.app->settle(60));
+    w.run("play.compile");
+    for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    const auto installed = install_bots(editor.bots.data(), editor.bots.opened().script, "untitled", profile, 4, path_from_utf8(folder) / "omni-bot");
+    if (!installed) FAIL(installed.error().text());
+    profile.omnibot_path = *installed;
+    editor.settings.play.bots = 4;
+    std::error_code ec;
+    std::filesystem::create_directories(home / "legacy", ec);
+    REQUIRE(save_file(home / "legacy" / "gun.lua", R"(local places = {{0, -300}, {500, -300}}
+local held, lowest, done = {}, {999, 999}, false
+function et_RunFrame(time)
+  if #held < 2 then
+    for i = 0, 15 do
+      local team = et.gentity_get(i, "sess.sessionTeam")
+      if #held < 2 and et.gentity_get(i, "inuse") and (team == 1 or team == 2) and et.gentity_get(i, "health") > 0 and not (held[1] and held[1].who == i) then
+        local p = places[#held + 1]
+        held[#held + 1] = {who = i, x = p[1], y = p[2], frames = 0}
+        et.gentity_set(i, "ps.origin", {p[1], p[2] - 36, 24.125})
+      end
+    end
+    return
+  end
+  for n, h in ipairs(held) do
+    local o = et.gentity_get(h.who, "ps.origin")
+    h.frames = h.frames + 1
+    lowest[n] = math.min(lowest[n], o[3])
+    local a = math.rad(90 + 55 * math.sin(h.frames / 20))
+    et.gentity_set(h.who, "ps.origin", {math.floor(h.x - 36 * math.cos(a) + 0.5), math.floor(h.y - 36 * math.sin(a) + 0.5), math.floor(o[3] + 0.5)})
+  end
+  if held[1].frames == 200 and not done then
+    done = true
+    et.G_Print(string.format("HELD nest %.2f alone %.2f\n", lowest[1], lowest[2]))
+  end
+end
+)", {.backups = 0}));
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "lua_modules", "gun.lua", "+set", "developer", "1", "+set", "g_warmup", "5"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    while (output.find("HELD nest") == std::string::npos && std::chrono::steady_clock::now() < end) {
+        output.clear();
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end || output.find("HELD nest") != std::string::npos; }));
+    }
+    static_cast<void>(save_file(path_from_utf8(folder) / "server.txt", output, {.backups = 0}));
+    const std::size_t at = output.find("HELD nest");
+    REQUIRE(at != std::string::npos);
+    std::printf("%s\n", output.substr(at, 60).c_str());
+    double nest = -999, alone = 999;
+    REQUIRE(std::sscanf(output.c_str() + at, "HELD nest %lf alone %lf", &nest, &alone) == 2);
+    CHECK(nest > 22);
+    CHECK(alone < 0); // or this test shows nothing
 }
 
 TEST_CASE("Small detail leaves whole maps closed", "[.][realclosed]") {

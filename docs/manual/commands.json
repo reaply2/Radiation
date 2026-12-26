@@ -30,6 +30,12 @@
   "name": "Game folders..."
  },
  {
+  "help": "Adds your own textures, shaders, models and sounds to Imported Assets. You can also drag the files into the window.",
+  "id": "file.import_assets",
+  "keys": "",
+  "name": "Import assets..."
+ },
+ {
   "help": "Reads all game folders again. Changes there are also noticed without this.",
   "id": "file.reload_assets",
   "keys": "F5",

@@ -27,6 +27,7 @@ struct GameProfile {
     std::filesystem::path home_path; // may be empty
     std::string mod;                 // fs_game. Empty or "etmain" for none.
     std::vector<std::filesystem::path> extra_folders; // editor only, lowest priority
+    std::filesystem::path imported; // assets that the user imported into the editor, see vfs/import.h. Not saved here
     // Used from milestone 4 on. All may be empty.
     std::filesystem::path executable, compiler, omnibot_path;
 };

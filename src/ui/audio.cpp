@@ -27,8 +27,6 @@
 #define MA_NO_RESOURCE_MANAGER
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
-#define MA_NO_MP3
-#define MA_NO_FLAC
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
 #if defined(_MSC_VER)
@@ -58,6 +56,27 @@ Result<Sound> decode_sound(const std::string& bytes) {
     ma_decoder_uninit(&decoder);
     if (sound.samples.empty()) return damaged;
     return sound;
+}
+
+Result<std::string> to_game_wav(const std::string& bytes) {
+    constexpr ma_uint32 rate = 22050;
+    constexpr std::size_t most = std::size_t{rate} * 60 * 15; // 15 minutes
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_s16, 1, rate);
+    ma_decoder decoder;
+    std::vector<ma_int16> samples;
+    if (ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoder) == MA_SUCCESS) {
+        ma_int16 block[4096];
+        ma_uint64 got = 0;
+        while (samples.size() < most && ma_decoder_read_pcm_frames(&decoder, block, std::size(block), &got) == MA_SUCCESS && got > 0) samples.insert(samples.end(), block, block + got);
+        ma_decoder_uninit(&decoder);
+    }
+    if (samples.empty()) return Error{ErrorCode::corrupt, "this sound file is damaged or has an unknown format.", "", ""};
+    const auto size = static_cast<std::uint32_t>(samples.size() * 2);
+    std::string out = "RIFF";
+    const auto number = [&](std::uint32_t v, int width) { for (int i = 0; i < width; ++i) out += static_cast<char>(v >> i * 8 & 255); };
+    number(size + 36, 4), out += "WAVEfmt ", number(16, 4), number(1, 2), number(1, 2), number(rate, 4), number(rate * 2, 4), number(2, 2), number(16, 2), out += "data", number(size, 4);
+    out.append(reinterpret_cast<const char*>(samples.data()), size);
+    return out;
 }
 
 Image draw_wave(const Sound& sound, int width, int height) {

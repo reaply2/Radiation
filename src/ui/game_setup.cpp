@@ -64,16 +64,25 @@ void ask_picture_to_open(SDL_Window* window, JobSystem& jobs, const fs::path& st
     Question* q = ask(jobs, start, std::move(answer));
     SDL_ShowOpenFileDialog(answered, q, window, picture_filter, 2, q->start.empty() ? nullptr : q->start.c_str(), false);
 }
-void ask_places_to_open(SDL_Window* window, JobSystem& jobs, const fs::path& start, std::function<void(std::vector<fs::path>)> answer) {
+namespace {
+void ask_files(SDL_Window* window, JobSystem& jobs, const fs::path& start, std::function<void(std::vector<fs::path>)> answer, const SDL_DialogFileFilter* filter, int filters) {
     struct Questions { JobSystem& jobs; std::function<void(std::vector<fs::path>)> answer; std::string start; };
     auto* q = new Questions{jobs, std::move(answer), path_to_utf8(start)};
-    static constexpr SDL_DialogFileFilter filter[] = {{"Map data", "geojson;json;tif;tiff;asc"}, {"All files", "*"}};
     SDL_ShowOpenFileDialog([](void* data, const char* const* files, int) {
         const std::unique_ptr<Questions> question(static_cast<Questions*>(data));
         std::vector<fs::path> paths;
         for (; files && *files; ++files) paths.push_back(path_from_utf8(*files));
         if (!paths.empty()) question->jobs.post_to_main([answer = question->answer, paths] { answer(paths); });
-    }, q, window, filter, 2, q->start.empty() ? nullptr : q->start.c_str(), true);
+    }, q, window, filter, filters, q->start.empty() ? nullptr : q->start.c_str(), true);
+}
+} // namespace
+void ask_places_to_open(SDL_Window* window, JobSystem& jobs, const fs::path& start, std::function<void(std::vector<fs::path>)> answer) {
+    static constexpr SDL_DialogFileFilter filter[] = {{"Map data", "geojson;json;tif;tiff;asc"}, {"All files", "*"}};
+    ask_files(window, jobs, start, std::move(answer), filter, 2);
+}
+void ask_assets_to_import(SDL_Window* window, JobSystem& jobs, const fs::path& start, std::function<void(std::vector<fs::path>)> answer) {
+    static constexpr SDL_DialogFileFilter filter[] = {{"Textures, shaders, models and sounds", "tga;jpg;jpeg;png;shader;md3;mdc;obj;mtl;skin;wav;ogg;mp3;flac"}, {"All files", "*"}};
+    ask_files(window, jobs, start, std::move(answer), filter, 2);
 }
 void ask_picture_to_save(SDL_Window* window, JobSystem& jobs, const fs::path& start, PathAnswer answer) {
     Question* q = ask(jobs, start, [answer = std::move(answer)](fs::path path) {

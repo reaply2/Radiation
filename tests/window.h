@@ -50,7 +50,7 @@ struct Window {
         app = std::move(*made);
         REQUIRE(app->settle(30));
     }
-    explicit Window(const char* game = nullptr, const std::string& tools = {}) {
+    explicit Window(const char* game = nullptr, const std::string& tools = {}, bool with_data = false) {
         dir.write("game/etmain/pak0.pk3", "");
         dir.write("game/etmain/textures/test/red.tga", color(200, 0, 0));
         dir.write("game/etmain/textures/test/green.tga", color(0, 200, 0));
@@ -64,6 +64,7 @@ struct Window {
         AppOptions options;
         options.hidden = true;
         options.tools_name = tools;
+        if (with_data) options.data_folder = dir / "data";
         options.game = game ? path_from_utf8(game) : dir / "game";
         options.map = dir / "a.map";
         options.width = game ? 1600 : 1400;

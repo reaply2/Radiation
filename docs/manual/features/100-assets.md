@@ -51,6 +51,10 @@ The game files name some hundred textures without a picture. They would look bro
 
 **Pictures of models** has what is on models, signs and icons. You can put them on walls. The editor then makes what the game needs for this, also in your release.
 
+## Your own files
+
+**Imported Assets** is for textures, shaders, models and sounds of your own. See [Import assets](import-assets).
+
 ## Good to know
 
 - The groups come from the names and the settings in the game files. A few things land in the wrong one. The search finds them anyway.

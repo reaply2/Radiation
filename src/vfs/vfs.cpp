@@ -3,6 +3,7 @@
 #include "core/jobs.h"
 #include "core/platform.h"
 #include "core/profile.h"
+#include "vfs/import.h"
 #include "vfs/plants.h"
 
 #include <algorithm>
@@ -33,6 +34,7 @@ void add_game_folder(const fs::path& folder, GameKind kind, std::vector<Candidat
     std::vector<Candidate> packs;
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code type_error;
+        if (iequals(path_to_utf8(it->path().filename()), imported_pk3)) continue;
         if (has_extension(it->path(), ".pk3") && it->is_regular_file(type_error)) {
             packs.push_back({AssetSource::Type::pk3, it->path()});
         } else if (kind == GameKind::etlegacy && has_extension(it->path(), ".pk3dir") && it->is_directory(type_error)) {
@@ -65,6 +67,7 @@ std::vector<Candidate> search_order(const GameProfile& profile) {
         std::stable_partition(out.begin(), out.end(), [](const Candidate& c) { return c.plain_folder; });
     }
     for (const fs::path& extra : profile.extra_folders) add_game_folder(extra, profile.kind, out);
+    if (!profile.imported.empty() && fs::is_directory(profile.imported, ec)) out.push_back({AssetSource::Type::folder, profile.imported});
     return out;
 }
 

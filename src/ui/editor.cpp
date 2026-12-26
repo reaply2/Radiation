@@ -6,7 +6,9 @@
 #include "map/solid.h"
 #include "map/fence.h"
 #include "map/stairs.h"
+#include "ui/audio.h"
 #include "vfs/asset_groups.h"
+#include "vfs/import.h"
 #include "map/check.h"
 
 #include <nlohmann/json.hpp>
@@ -25,7 +27,7 @@ namespace {
 std::string file_name(const fs::path& path) { return path_to_utf8(path.filename()); }
 
 
-AssetList list_assets(const Assets& assets) {
+AssetList list_assets(const Assets& assets, const fs::path& imported) {
     AssetList list;
     std::set<std::string> textures;
     for (const std::string& name : assets.vfs->names()) {
@@ -62,6 +64,10 @@ AssetList list_assets(const Assets& assets) {
         list.push_back({name, file, AssetKind::shader, picture});
     }
     for (AssetItem& item : list) {
+        if (!imported.empty()) {
+            const auto places = assets.vfs->find_all(item.file);
+            item.imported = !places.empty() && assets.vfs->sources()[places[0].source].path == imported;
+        }
         if (item.kind == AssetKind::model) item.group = model_group(item.name);
         else if (item.kind == AssetKind::sound) item.group = sound_group(item.name);
         else {
@@ -84,7 +90,7 @@ std::string to_text(ObjectId id, const MapDocument& document) {
     return std::string(p.brush() ? "brush " : p.patch() ? "patch " : "block ") + std::to_string(at.primitive) + " in " + std::string(entity.classname());
 }
 
-Editor::Editor(JobSystem& job_system, fs::path folder, Settings loaded) : jobs(job_system), data_folder(std::move(folder)), settings(std::move(loaded)) {
+Editor::Editor(JobSystem& job_system, fs::path folder, Settings loaded) : jobs(job_system), data_folder(std::move(folder)), library(data_folder), settings(std::move(loaded)) {
     const SettingsFiles files = write_settings(settings);
     last_settings_ = files.settings + files.profiles;
     scene_.sync(document_->content());
@@ -144,6 +150,45 @@ void Editor::save_settings_soon() {
 
 // ---- Game files
 
+GameProfile Editor::with_imported(GameProfile profile) const {
+    profile.imported = imported_folder();
+    return profile;
+}
+
+void Editor::import_assets(std::vector<fs::path> files) {
+    if (files.empty()) return;
+    if (library.empty()) return report(Severity::error, "There is no folder where imported assets could be kept.");
+    if (import_job_) return report(Severity::warning, "An import is still running. Drop the files again when it has finished.");
+    import_job_ = jobs.submit("Import assets", [this, files = std::move(files), folder = imported_folder(), known = assets, &back = jobs](Job& job) {
+        const ImportOptions options{folder, known ? known->vfs.get() : nullptr, known ? &known->shaders : nullptr, to_game_wav};
+        auto made = std::make_shared<ImportReport>(import_files(files, options, &job));
+        back.post_to_main([this, made] {
+            import_job_.reset();
+            for (const Error& e : made->problems) report(e);
+            for (const std::string& n : made->notes) report(Severity::warning, n);
+            if (made->added.empty()) return;
+            const std::size_t count = made->added.size();
+            report(Severity::info, "Imported " + (count == 1 ? made->added[0].name : std::to_string(count) + " assets") + ". " + (settings.active() ? "See Assets, Imported Assets." : "Choose your game folder to use them: File, Game folders."));
+            if (on_imported) on_imported(made->added[0].name);
+            mount();
+        });
+    });
+}
+
+void Editor::remove_imported_asset(const std::string& file, const std::string& name) {
+    if (import_job_) return;
+    const bool in_map = used && used->contains(name);
+    import_job_ = jobs.submit("Remove asset", [this, file, name, in_map, folder = imported_folder(), aside = library / "removed", &back = jobs](Job&) {
+        const Status done = remove_imported(folder, file, aside);
+        back.post_to_main([this, done, name, in_map, aside] {
+            import_job_.reset();
+            if (!done) return report(done.error());
+            report(in_map ? Severity::warning : Severity::info, "Removed " + name + " from Imported Assets." + (in_map ? " The open map still uses it." : "") + " Its files are now in " + path_to_utf8(aside) + ".");
+            mount();
+        });
+    });
+}
+
 void Editor::mount() {
     if (mount_job_) {
         mount_again_ = true;
@@ -155,7 +200,7 @@ void Editor::mount() {
         report(status.error());
         return;
     }
-    mount_job_ = jobs.submit("Read game files", [this, profile = *profile, &system = jobs](Job& job) {
+    mount_job_ = jobs.submit("Read game files", [this, profile = with_imported(*profile), &system = jobs](Job& job) {
         job.report(0, "Reading the game files");
         auto fresh = std::make_shared<Assets>();
         fresh->kind = profile.kind;
@@ -168,7 +213,7 @@ void Editor::mount() {
             fresh->vfs = *vfs;
             job.report(0.8f, "Reading the shader scripts");
             fresh->shaders = ShaderIndex::build(*fresh->vfs, profile.kind, &job);
-            list = std::make_shared<AssetList>(list_assets(*fresh));
+            list = std::make_shared<AssetList>(list_assets(*fresh, profile.imported));
         } else {
             error = vfs.error();
         }

@@ -341,7 +341,7 @@ void QuickTools::draw(const PaneInput& pane, ImDrawList* list) {
         if (!s) return;
         const ImU32 color = nest.ready ? orange : color_of(nest.who);
         const auto to = [&](double turn, double away) { const double a = (s->yaw + turn) * std::numbers::pi / 180; return s->floor + lift + Vec3{std::cos(a), std::sin(a), 0} * away; };
-        if (nest.sandbags) bold_line(pane, list, to(0, 52), to(110, 84), color, 3), bold_line(pane, list, to(0, 52), to(-110, 84), color, 3);
+        if (nest.sandbags) bold_line(pane, list, to(0, 76), to(94, 79), color, 3), bold_line(pane, list, to(0, 76), to(-94, 79), color, 3);
         turned_box(pane, list, s->floor, s->yaw, {{-8, -8, 0}, {32, 8, 52}}, color);
         // What it can reach
         Vec3 last = to(-nest.arc, 200);

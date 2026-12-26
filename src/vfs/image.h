@@ -27,8 +27,9 @@ Result<Image> decode_image(std::string_view data);
 Image shrink(const Image& image, int side);
 
 std::string encode_png(const Image& image);
-// Without transparency, as the games want their level pictures. The size may change its shape.
-std::string encode_tga(const Image& image);
+// Without transparency, as the games want their level pictures, unless it is asked for.
+std::string encode_tga(const Image& image, bool transparent = false);
+std::string encode_jpg(const Image& image);
 Image stretch(const Image& image, int width, int height); // the average of what each new pixel covers
 
 } // namespace spline

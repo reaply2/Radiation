@@ -2,6 +2,8 @@
 
 #include "core/platform.h"
 #include "map/group.h"
+#include "map/mesh.h"
+#include "map/scene.h"
 #include "map/site.h"
 #include "script/templates.h"
 
@@ -50,7 +52,52 @@ Result<ObjectId> add_box(MapDocument& document, MapEdit& edit, ObjectId entity, 
 
 // Two walls of sandbags in front of the gun, like the front of an arrow.
 struct Bags { double ahead, left, turn; };
-constexpr Bags bags[] = {{8, -40, 45}, {8, 40, 135}};
+constexpr Bags bags[] = {{32, -40, 45}, {32, 40, 135}}; // the gunner walks around the gun when it turns, and is not to stand in them
+
+// The gun holds its player at a whole height (clamp_playerbehindgun in g_misc.c).
+// Ground that is a thin sheet can be a bit above that, and then the player falls
+// through it. So it gets a solid floor below: how high, or nothing when no ground
+// of that kind is here.
+std::optional<std::pair<Aabb, double>> gun_floor(const MapContent& map, const Frame& f) {
+    const auto highest = [&](const Aabb& area) -> std::optional<std::pair<double, double>> {
+        Aabb world;
+        for (const double x : {area.min.x, area.max.x}) for (const double y : {area.min.y, area.max.y}) world.add(f.point(x, y, 0));
+        double low = 1e9, high = -1e9;
+        Mesh mesh;
+        for (const Entity& e : map.entities) {
+            if (&e != &map.entities[0] && !iequals(e.classname(), "func_group")) continue;
+            for (const PrimitivePtr& p : e.primitives) {
+                if (!p->patch()) continue;
+                const Aabb b = bounds_of(*p);
+                if (b.empty() || b.max.x < world.min.x || b.min.x > world.max.x || b.max.y < world.min.y || b.min.y > world.max.y || b.min.z > f.at.z + 48 || b.max.z < f.at.z - 48) continue;
+                build_mesh(*p, mesh);
+                for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                    Vec3 t[3];
+                    for (std::size_t k = 0; k < 3; ++k) for (int axis = 0; axis < 3; ++axis) t[k][axis] = static_cast<double>(mesh.vertices[mesh.indices[i + k]].position[static_cast<std::size_t>(axis)]);
+                    const double whole = (t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y);
+                    if (std::abs(whole) < 1e-6) continue; // upright
+                    for (double x = area.min.x; x <= area.max.x; x += 8) for (double y = area.min.y; y <= area.max.y; y += 8) {
+                        const Vec3 at = f.point(x, y, 0);
+                        const double b1 = ((at.x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (at.y - t[0].y)) / whole;
+                        const double b2 = ((t[1].x - t[0].x) * (at.y - t[0].y) - (at.x - t[0].x) * (t[1].y - t[0].y)) / whole;
+                        if (b1 < -1e-6 || b2 < -1e-6 || b1 + b2 > 1 + 1e-6) continue;
+                        const double z = t[0].z + b1 * (t[1].z - t[0].z) + b2 * (t[2].z - t[0].z);
+                        if (std::abs(z - f.at.z) <= 48) low = std::min(low, z), high = std::max(high, z);
+                    }
+                }
+            }
+        }
+        return low <= high ? std::optional(std::pair(low, high)) : std::nullopt;
+    };
+    // From where players take the gun. On a slope only where they stand then, or
+    // the floor would be a step in the air. G_EmplacedGunIsMountable wants them no
+    // higher than the gun, which is 48 above the floor.
+    Aabb area{{-112, -88, 0}, {64, 88, 0}};
+    auto z = highest(area);
+    if (z && z->second - z->first > 12) area = {{-64, -64, 0}, {64, 64, 0}}, z = highest(area);
+    if (!z) return std::nullopt;
+    return std::pair(area, std::min(std::ceil(z->second - 0.01), f.at.z + 20));
+}
 
 bool is_event(const GraphNode& n, std::string_view block, std::string_view name = {}) {
     return n.kind == NodeKind::event && iequals(n.block, block) && (name.empty() || iequals(n.name, name));
@@ -136,8 +183,15 @@ Result<MadePost> build(PostSpec spec, const std::string& base, const Kept& kept,
             const auto made = add_box(document, edit, entity, frame, {{-8, -8, 0}, {8, 8, 16}}, "common/clip");
             return made ? Status() : Status(made.error());
         }
-        for (const Bags& b : bags) {
-            const auto made = add_box(document, edit, entity, Frame(frame.point(b.ahead, b.left, 0), spec.yaw + b.turn), {{-56, -12, 0}, {52, 16, 32}}, "common/clipweap");
+        std::vector<Frame> walls;
+        for (const ObjectId id : kept.bags) {
+            const Transform t = entity_transform(document.content().entities[document.locate(id).entity]);
+            const Vec3 along = t.apply({1, 0, 0}) - t.origin;
+            walls.emplace_back(t.origin, std::atan2(along.y, along.x) * 180 / std::numbers::pi);
+        }
+        if (walls.empty()) for (const Bags& b : bags) walls.emplace_back(frame.point(b.ahead, b.left, 0), spec.yaw + b.turn);
+        for (const Frame& f : walls) {
+            const auto made = add_box(document, edit, entity, f, {{-56, -12, 0}, {52, 16, 32}}, "common/clipweap");
             if (!made) return made.error();
         }
         return {};
@@ -169,6 +223,16 @@ Result<MadePost> build(PostSpec spec, const std::string& base, const Kept& kept,
         for (const bool allies : {false, true}) {
             if (!builds(spec.who, allies)) continue;
             if (auto s = model(allies ? "open_allies" : "open_axis", base + "_" + team_part(allies) + "_open", frame.at, turn, radios + (allies ? "allied" : "axis") + "opened", true); !s) return s.error();
+        }
+    }
+    if (nest) {
+        if (const auto floor = gun_floor(document.content(), frame)) {
+            const auto slab = brushes("func_group");
+            if (!slab) return slab.error();
+            const Aabb& a = floor->first;
+            const double top = floor->second - spec.place.z;
+            if (const auto made = add_box(document, edit, *slab, frame, {{a.min.x, a.min.y, top - 16}, {a.max.x, a.max.y, top}}, "common/clip"); !made) return made.error();
+            if (auto s = keys(*slab, "floor", {}); !s) return s.error();
         }
     }
     if (!nest || (!building && spec.sandbags)) {

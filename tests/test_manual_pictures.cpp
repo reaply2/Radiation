@@ -2,6 +2,7 @@
 // simple textures and models of our own, never those of the game. Run it after
 // the look of the editor has changed:
 //   SPLINE_MANUAL=docs/manual spline_window_tests "[manual-pictures]"
+#include "own_assets.h"
 #include "place_data.h"
 #include "map/solid.h"
 #include "map/terrain.h"
@@ -1161,6 +1162,22 @@ TEST_CASE("Pictures of the panels for the manual", "[.][manual-pictures][panels]
     const auto front = [&](const char* name) { ImGui::SetWindowFocus(name), w.app->settle(0.1); };
     // Assets
     AssetBrowser& browser = bench.browser();
+    editor.library = w.dir / "data";
+    write_own_assets(w.dir);
+    browser.show_imported();
+    w.rest();
+    w.window("import-empty", "Assets");
+    editor.import_assets({w.dir / "mine"});
+    w.rest();
+    browser.choose("models/imported/crate/crate.md3", AssetKind::model);
+    w.rest();
+    w.window("import-assets", "Assets");
+    editor.remove_imported_asset("textures/imported/mine/blue_bricks.tga", "textures/imported/mine/blue_bricks");
+    w.rest();
+    editor.library.clear();
+    editor.mount();
+    w.rest();
+    browser.set_kind(AssetKind::texture);
     w.rest();
     w.window("assets-all", "Assets");
     browser.set_folder("textures/egypt_walls_sd");

@@ -2,6 +2,7 @@
 #include "core/file_io.h"
 #include "core/platform.h"
 #include "map/brush_geometry.h"
+#include "map/check.h"
 #include "map/io.h"
 #include "script/map_helpers.h"
 #include "script/node_list.h"
@@ -9,6 +10,7 @@
 #include "script/text_sync.h"
 #include "map/site.h"
 #include "map/scene.h"
+#include "map/terrain.h"
 #include "script/mission.h"
 #include "script/vehicle.h"
 #include "script/templates.h"
@@ -2052,6 +2054,83 @@ TEST_CASE("A vehicle can be damaged and repaired, stopped by roadblocks and load
     }
 }
 
+TEST_CASE("A nest on painted ground has a solid floor, and a lost team comes back", "[script][building][posts]") {
+    const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+    for (const bool slope : {false, true}) for (const bool ready : {false, true}) {
+        Built b;
+        {
+            MapEdit e(b.map, "Ground");
+            REQUIRE(static_cast<bool>(e.add_entity("info_notnull"))); // takes the place of the world, which every real map has first
+            TerrainSpec land;
+            land.x0 = -512, land.y0 = -512, land.x1 = 512, land.y1 = 512, land.z = 40, land.texture = "test/red";
+            const auto made = add_terrain(b.map, e, land);
+            REQUIRE(made);
+            if (slope) {
+                std::map<ObjectId, Patch> patches;
+                for (const ObjectId id : *made) if (const auto at = b.map.locate(id); at.found() && !at.is_primitive()) for (const PrimitivePtr& p : b.map.content().entities[at.entity].primitives) if (p->patch()) patches[p->id] = *p->patch();
+                REQUIRE(!patches.empty());
+                sculpt(patches, {SculptMode::raise, {150, 0, 40}, 300, 40});
+                for (auto& [id, patch] : patches) {
+                    const auto put = e.replace(id, {patch});
+                    REQUIRE(static_cast<bool>(put));
+                }
+            }
+            e.commit();
+        }
+        MapEdit e(b.map, "Nest");
+        PostSpec spec;
+        spec.kind = PostKind::nest, spec.ready = ready, spec.who = Builders::both, spec.place = {0, 0, slope ? 50.0 : 40.0};
+        const auto made = add_post(spec, b.map, e, entities, b.graph);
+        INFO((made ? std::string() : made.error().text()));
+        REQUIRE(made);
+        e.commit();
+        std::vector<ObjectId> floors, built;
+        for (const Entity& x : b.map.content().entities) {
+            if (const std::string* part = x.find("_part"); part && *part == "floor") floors.push_back(x.id);
+            if (iequals(x.classname(), "func_constructible")) built.push_back(x.id);
+        }
+        REQUIRE(floors.size() == 1);
+        const Aabb floor = bounds_of(b.map, floors);
+        if (!slope) CHECK(floor.max.z == 40);
+        CHECK(floor.max.z >= 40);
+        CHECK(floor.max.z == std::round(floor.max.z));
+        CHECK(floor.min.x <= -60);
+        CHECK(floor.max.x >= 60);
+        // Changed, it still has one.
+        const auto found = find_post(b.map, b.graph, floors[0]);
+        REQUIRE(found);
+        PostSpec wish = found->spec;
+        wish.arc = 90;
+        MapEdit again(b.map, "Change");
+        REQUIRE(change_post(*found, wish, b.map, again, entities, b.graph));
+        again.commit();
+        built.clear();
+        int count = 0;
+        for (const Entity& x : b.map.content().entities) {
+            if (const std::string* part = x.find("_part")) count += *part == "floor";
+            if (iequals(x.classname(), "func_constructible")) built.push_back(x.id);
+        }
+        CHECK(count == 1);
+        // What an earlier version let happen: one check mark for all parts.
+        MapEdit broken(b.map, "Break");
+        for (const ObjectId id : built) REQUIRE(broken.set_key(id, "spawnflags", "1"));
+        broken.commit();
+        std::size_t fixed = 0;
+        MapEdit fix(b.map, "Fix");
+        for (const MapProblem& p : check_map(b.map.content(), {}, &entities)) if (p.fix == Fix::give_team) {
+            const Status done = apply_fix(fix, p.object, p.fix);
+            REQUIRE(done);
+            ++fixed;
+        }
+        fix.commit();
+        CHECK(fixed == built.size());
+        for (const ObjectId id : built) {
+            const Entity& x = b.map.content().entities[b.map.locate(id).entity];
+            CHECK(*x.find("spawnflags") == (*x.find("_part") == "built_axis" ? "4" : "8"));
+        }
+    }
+}
+
 TEST_CASE("Command posts and nests have what the game needs, and change later", "[script][building][posts]") {
     const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
     const auto any = [](const Built& b) {
@@ -2109,6 +2188,10 @@ TEST_CASE("Command posts and nests have what the game needs, and change later", 
         const auto steps = b.run({{1000, block, "buildstart", "final"}, {2000, block, "built", "final"}, {9000, block, "death", ""}});
         CHECK(has_step(steps, nest ? "setstate " + base + "_gun default" : "sethqstatus 1 1") == (nest || who != Builders::axis));
         CHECK(has_step(steps, nest ? "repairmg42 " + base + "_gun" : "setstate " + base + "_closed default"));
+        for (const Entity& e : b.map.content().entities) {
+            if (iequals(e.classname(), "func_constructible")) CHECK((std::atoi(e.find("spawnflags")->c_str()) & 12) == (*e.find("_part") == "built_axis" ? 4 : 8));
+            CHECK(!(e.find("_part") && *e.find("_part") == "floor")); // there is no ground below
+        }
         // Everything is found again from any part
         const auto found = find_post(b.map, b.graph, ids.back());
         REQUIRE(found);

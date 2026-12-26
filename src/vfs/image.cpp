@@ -178,17 +178,28 @@ std::string encode_png(const Image& image) {
 }
 
 
-std::string encode_tga(const Image& image) {
+std::string encode_jpg(const Image& image) {
+    std::string out;
+    stbi_write_jpg_to_func([](void* context, void* data, int size) { static_cast<std::string*>(context)->append(static_cast<const char*>(data), static_cast<std::size_t>(size)); },
+                           &out, image.width, image.height, 4, image.rgba.data(), 95);
+    return out;
+}
+
+std::string encode_tga(const Image& image, bool transparent) {
     std::string out(18, '\0');
     out[2] = 2; // colours, not packed
     out[12] = static_cast<char>(image.width & 255), out[13] = static_cast<char>(image.width >> 8);
     out[14] = static_cast<char>(image.height & 255), out[15] = static_cast<char>(image.height >> 8);
-    out[16] = 24;
+    out[16] = transparent ? 32 : 24;
+    if (transparent) out[17] = 8; // bits for it
     // From the bottom up, because the original game ignores the flag for the other order (LoadTGA in tr_image.c).
     const auto row = static_cast<std::size_t>(image.width) * 4;
     for (int y = image.height - 1; y >= 0; --y) {
         const std::uint8_t* p = image.rgba.data() + static_cast<std::size_t>(y) * row;
-        for (int x = 0; x < image.width; ++x, p += 4) out += {static_cast<char>(p[2]), static_cast<char>(p[1]), static_cast<char>(p[0])};
+        for (int x = 0; x < image.width; ++x, p += 4) {
+            out += {static_cast<char>(p[2]), static_cast<char>(p[1]), static_cast<char>(p[0])};
+            if (transparent) out += static_cast<char>(p[3]);
+        }
     }
     return out;
 }

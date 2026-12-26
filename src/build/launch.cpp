@@ -9,6 +9,7 @@
 #include "build/compile.h"
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "vfs/import.h"
 #include "vfs/profiles.h"
 
 #include <algorithm>
@@ -104,6 +105,9 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
         if (!fs::is_regular_file(work.parent_path() / "scripts" / shader, ec)) continue;
         if (auto status = copy_changed(work.parent_path() / "scripts" / shader, output / "etmain" / "scripts" / shader, 0); !status) return status.error();
     }
+    if (!profile.imported.empty()) {
+        if (auto status = write_imported_pk3(profile.imported, output / "etmain"); !status) warnings.push_back(status.error().text());
+    }
     // Text files that the game reads for this map (g_script.c, cg_loadpanel.c, g_sv_entities.c).
     if (!source_map.empty()) {
         for (const char* ending : {".script", "_lms.script", ".objdata", "_lms.objdata", ".stats"}) {
@@ -127,6 +131,7 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
     GameProfile seen = profile;
     seen.home_path = output;
     seen.extra_folders.clear();
+    seen.imported.clear();
     if (const auto files = Vfs::mount(seen)) {
         if (has_own || !(*files)->contains("scripts/" + name + ".arena")) {
             std::string text = "{\n\tmap \"" + name + "\"\n\tlongname \"" + name + "\"\n\ttype \"wolfmp wolfsw wolflms\"\n\ttimelimit 20\n\taxisRespawnTime 30\n\talliedRespawnTime 20\n\tbriefing \"\"\n\tlmsbriefing \"\"\n\taxiswintext \"\"\n\talliedwintext \"\"\n}\n";

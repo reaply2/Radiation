@@ -177,7 +177,7 @@ void ReleasePanel::update() {
     r.name = name();
     r.source_map = editor_.path();
     r.home = play_.output();
-    if (const GameProfile* p = editor_.settings.active()) r.profile = *p;
+    if (const GameProfile* p = editor_.settings.active()) r.profile = editor_.with_imported(*p);
     r.to = editor_.path().parent_path() / "release" / (r.name + ".pk3");
     made_ = r.to;
     job_ = editor_.jobs.submit("Make the pk3", [this, r, &back = editor_.jobs](Job& own) {

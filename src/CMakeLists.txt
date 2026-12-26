@@ -4,7 +4,7 @@ add_library(spline_core STATIC
 target_link_libraries(spline_core PUBLIC spline_options Threads::Threads)
 add_dependencies(spline_core spline_version)
 
-add_library(spline_vfs STATIC vfs/asset_groups.cpp vfs/pk3.cpp vfs/image.cpp vfs/map_sets.cpp vfs/model.cpp vfs/plants.cpp vfs/pk3_writer.cpp vfs/profiles.cpp vfs/raster.cpp
+add_library(spline_vfs STATIC vfs/asset_groups.cpp vfs/pk3.cpp vfs/image.cpp vfs/import.cpp vfs/import_obj.cpp vfs/map_sets.cpp vfs/model.cpp vfs/plants.cpp vfs/pk3_writer.cpp vfs/profiles.cpp vfs/raster.cpp
     vfs/shader_index.cpp vfs/shader_script.cpp vfs/thumbnail.cpp vfs/tool_picture.cpp vfs/vfs.cpp vfs/watch.cpp)
 target_include_directories(spline_vfs SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_link_libraries(spline_vfs PUBLIC spline_core

@@ -121,6 +121,7 @@ std::vector<ProcessOptions> compile_commands(const CompileRequest& r) {
     add("-fs_basepath", r.profile.base_path);
     if (!r.profile.mod.empty() && !iequals(r.profile.mod, "etmain")) common.insert(common.end(), {"-fs_game", r.profile.mod});
     for (const fs::path& folder : r.profile.extra_folders) add("-fs_pakpath", folder);
+    add("-fs_pakpath", r.profile.imported);
     common.insert(common.end(), {"-threads", std::to_string(std::clamp(std::thread::hardware_concurrency(), 2u, 65u) - 1)});
 
     const std::string file = path_to_utf8(maps_folder(r) / (r.name + ".map"));
@@ -186,6 +187,12 @@ CompileState describe(const CompileRequest& r) {
                 if (own_name.starts_with("spline_") || own_name.starts_with("q3map2_") || own_name.starts_with("levelshots_")) continue;
                 if (iequals(path_to_utf8(at->path().extension()), ".shader")) put(options, path_to_utf8(at->path()) + std::to_string(at->file_size(own)) + std::to_string(at->last_write_time(own).time_since_epoch().count()));
             }
+        }
+    }
+    if (!r.profile.imported.empty()) {
+        for (fs::directory_iterator at(r.profile.imported / "scripts", ec), end; !ec && at != end; at.increment(ec)) {
+            std::error_code own;
+            put(options, path_to_utf8(at->path()) + std::to_string(at->file_size(own)) + std::to_string(at->last_write_time(own).time_since_epoch().count()));
         }
     }
     const auto written = fs::last_write_time(r.compiler, ec);
@@ -284,15 +291,21 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
     // others, and names all files, so that nothing is lost where ours is the only one.
     const fs::path list = game / "scripts" / "shaderlist.txt";
     std::error_code ec;
-    if (files.shader.empty() && files.pictures.empty()) {
-        fs::remove(script, ec);
+    // The scripts of imported assets are in no list of the game.
+    const auto own_scripts = [&] {
+        for (const std::string_view name : vfs ? vfs->list("scripts/", ".shader") : std::vector<std::string_view>{}) for (const AssetRef& ref : vfs->find_all(name)) if (!r.profile.imported.empty() && vfs->sources()[ref.source].path == r.profile.imported) return true;
+        return false;
+    };
+    if (files.shader.empty() && files.pictures.empty()) fs::remove(script, ec);
+    if (files.shader.empty() && files.pictures.empty() && !own_scripts()) {
         fs::remove(list, ec);
         return std::move(files.notes);
     }
     fs::create_directories(game / "scripts", ec);
     fs::create_directories(game / "spline", ec);
     fs::create_directories(game / "models" / "spline", ec);
-    std::string names = "spline_" + r.name + "\n";
+    const bool ours = !files.shader.empty() || !files.pictures.empty();
+    std::string names = ours ? "spline_" + r.name + "\n" : "";
     if (vfs) {
         for (const std::string_view name : vfs->list("scripts/", ".shader")) {
             const std::string file(name.substr(name.rfind('/') + 1));
@@ -300,7 +313,8 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
         }
     }
     r.smooth = files.smooth;
-    Status s = save_file(script, files.shader, {.backups = 0});
+    Status s;
+    if (ours) s = save_file(script, files.shader, {.backups = 0});
     if (s) s = save_file(list, names, {.backups = 0});
     for (const auto& [name, data] : files.pictures) {
         if (s) s = save_file(game / name, data, {.backups = 0});

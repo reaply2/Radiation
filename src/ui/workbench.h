@@ -24,6 +24,9 @@ public:
 
     void draw(double seconds, float seconds_passed);
     void open_map(const std::filesystem::path& path); // asks about unsaved work first
+    // Files that were dragged into the window. A map is opened, everything else is imported.
+    void drop_files(const std::vector<std::filesystem::path>& files);
+    void show_drop(bool on); // while they are held over the window
     void request_quit();
     bool quitting() const { return quit_; }
     bool needs_frames() const { return views_.moving() || release_.waits_for_view() || (show_script_ && script_.needs_frames()); }

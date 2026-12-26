@@ -74,6 +74,7 @@ private:
     bool tools_wanted_ = false;
     std::uint64_t document_version_ = UINT64_MAX;
     int redraws_ = 3;       // frames still to draw
+    std::vector<std::filesystem::path> dropped_; // files, until all of them are here
     bool settling_ = true;  // one more look soon, for tooltips that appear after a rest
     std::uint64_t last_time_ = 0;
     std::string title_;
