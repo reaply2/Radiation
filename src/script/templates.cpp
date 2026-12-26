@@ -25,11 +25,6 @@ std::string fill(std::string text, const std::map<std::string, std::string>& wor
     return text;
 }
 
-std::string number(double v) {
-    std::string s = std::to_string(static_cast<long long>(std::llround(v)));
-    return s;
-}
-
 // The event of a block, 0 for none.
 NodeId find_event(const Graph& graph, std::string_view block, std::string_view event, std::string_view param = {}) {
     for (const Graph::NodePtr& n : graph.nodes) {

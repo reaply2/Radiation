@@ -210,7 +210,7 @@ void TerrainTool::scatter(Vec3 at, bool remove) {
         for (const Copy& c : copies_) {
             const auto made = e.add_entity("misc_model");
             if (!made) return made.error();
-            char origin[96], angle[16], scale[16];
+            char origin[96], angle[32], scale[32];
             std::snprintf(origin, sizeof origin, "%.10g %.10g %.10g", c.at.x + 0.0, c.at.y + 0.0, c.at.z + 0.0);
             std::snprintf(angle, sizeof angle, "%.10g", c.angle);
             std::snprintf(scale, sizeof scale, "%.4g", c.scale);
