@@ -96,6 +96,8 @@ TEST_CASE("Settings round trip, and a damaged file is kept", "[settings]") {
     s.grid_size = 0.25;
     s.brightness = 2;
     s.layout = "[Window]\nSize=1,2\n";
+    s.window = {-1500, 40, 1200, 800, true};
+    s.picture_fit = "whole";
     REQUIRE(save_settings(dir / "data", write_settings(s)));
     const auto again = load_settings(dir / "data");
     REQUIRE(again);
@@ -110,6 +112,13 @@ TEST_CASE("Settings round trip, and a damaged file is kept", "[settings]") {
     CHECK(again->grid_size == 0.25);
     CHECK(again->brightness == 2);
     CHECK(again->layout == s.layout);
+    CHECK(again->window == s.window);
+    CHECK(again->picture_fit == "whole");
+    dir.write("odd/settings.json", "{\"window\": {\"x\": 1e300, \"y\": \"a\", \"width\": -5, \"maximized\": 3}, \"grid_size\": 4}");
+    const auto odd = load_settings(dir / "odd");
+    REQUIRE(odd);
+    CHECK(odd->window == WindowPlace{1000000, 0, 0, 0, false});
+    CHECK(odd->grid_size == 4);
     CHECK(load_settings(dir / "nothing here"));
     dir.write("data/settings.json", "{ broken");
     CHECK_FALSE(load_settings(dir / "data"));

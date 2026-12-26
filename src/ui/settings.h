@@ -14,6 +14,12 @@
 
 namespace spline {
 
+struct WindowPlace {
+    int x = 0, y = 0, width = 0, height = 0; // of its contents. No width before the first time
+    bool maximized = false;
+    friend bool operator==(const WindowPlace&, const WindowPlace&) = default;
+};
+
 struct Settings {
     std::vector<GameProfile> profiles; // in their own file, shared with spline-mcp
     std::string profile;               // name of the active one
@@ -25,6 +31,8 @@ struct Settings {
     std::set<std::string> lessons_done; // their ids
     std::map<std::string, std::string> tags; // asset name to words
     std::map<std::string, std::string> shortcuts; // action id to keys, only changed ones
+    WindowPlace window;                // of the whole program on the screen
+    std::string picture_fit = "cut";   // of an imported loading picture, or "whole", or "stretch"
     std::string layout;                // of the panels, in Dear ImGui's own format
     std::string view_mode = "textured";
     bool four_views = false, grid = true, edges = false, tool_surfaces = true, entities = true, animate = false;

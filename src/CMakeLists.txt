@@ -51,7 +51,7 @@ if(SPLINE_EDITOR)
     target_include_directories(spline_ui SYSTEM PRIVATE ${Stb_INCLUDE_DIR} ${MINIAUDIO_INCLUDE_DIR})
     target_link_libraries(spline_ui PUBLIC spline_build spline_render imgui::imgui SDL3::SDL3 PRIVATE nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 
-    add_library(spline_app STATIC app/app.cpp app/attach.cpp app/window_bench.cpp)
+    add_library(spline_app STATIC app/app.cpp app/attach.cpp app/window_bench.cpp app/window_place.cpp)
     target_link_libraries(spline_app PUBLIC spline_ui spline_bench_lib spline_mcp_lib)
     add_executable(SplineEditor app/main.cpp)
     target_link_libraries(SplineEditor PRIVATE spline_app)

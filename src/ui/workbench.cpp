@@ -26,7 +26,7 @@ ImVec4 color_of(Severity severity) { return severity == Severity::error ? colors
 } // namespace
 
 Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials, SDL_Window* window, const GpuInfo& gpu, const fs::path& program_folder)
-    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_), sky_(editor, views_), maker_(editor, views_, window), world_(editor, maker_.place) {
+    : editor_(editor), window_(window), gpu_(gpu), sounds_(editor.jobs), views_(editor, renderer, materials), browser_(editor, sounds_), setup_(editor, window), inspector_(editor, materials, browser_), outliner_(editor), play_(editor, program_folder), script_(editor), learn_(editor, script_), guide_(editor, play_, actions_), bots_(editor, views_.tools().bots), release_(editor, play_, views_, window), sky_(editor, views_), maker_(editor, views_, window), world_(editor, maker_.place) {
     manual_ = program_folder / "manual";
     release_.compile = [this] { start_play(Play::Mode::compile); };
     sky_.compile = [this] { start_play(Play::Mode::compile); };

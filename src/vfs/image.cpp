@@ -223,4 +223,38 @@ Image stretch(const Image& image, int width, int height) {
     return out;
 }
 
+Image fit_picture(const Image& image, double ratio, int size, PictureFit fit) {
+    if (image.width < 1 || image.height < 1 || !(ratio > 0.01 && ratio < 100) || size < 1) return {};
+    int w = image.width, h = image.height;
+    // The part that is seen. Small pictures are not made larger than they are.
+    if (fit == PictureFit::cut) {
+        if (w > h * ratio) w = std::max(static_cast<int>(h * ratio + 0.5), 1);
+        else h = std::max(static_cast<int>(w / ratio + 0.5), 1);
+    }
+    while (size > 64 && size > std::max(w, h)) size /= 2;
+    Image part{w, h, {}, false};
+    part.rgba.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4);
+    const int left = (image.width - w) / 2, top = (image.height - h) / 2;
+    for (int y = 0; y < h; ++y) {
+        const std::uint8_t* from = image.rgba.data() + (static_cast<std::size_t>(y + top) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(left)) * 4;
+        std::uint8_t* to = part.rgba.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(w) * 4;
+        for (int x = 0; x < w; ++x, from += 4, to += 4) {
+            for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>(from[c] * from[3] / 255); // over black
+            to[3] = 255;
+        }
+    }
+    if (fit != PictureFit::whole) return stretch(part, size, size);
+    const double shape = static_cast<double>(w) / h / ratio; // above 1 it is too wide
+    const int in_w = std::clamp(static_cast<int>(size * std::min(shape, 1.0) + 0.5), 1, size), in_h = std::clamp(static_cast<int>(size / std::max(shape, 1.0) + 0.5), 1, size);
+    const Image small = stretch(part, in_w, in_h);
+    Image out{size, size, {}, false};
+    out.rgba.resize(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4);
+    for (std::size_t i = 3; i < out.rgba.size(); i += 4) out.rgba[i] = 255;
+    for (int y = 0; y < in_h; ++y) {
+        const auto row = static_cast<std::ptrdiff_t>(in_w) * 4;
+        std::copy_n(small.rgba.begin() + y * row, row, out.rgba.begin() + (static_cast<std::ptrdiff_t>(y + (size - in_h) / 2) * size + (size - in_w) / 2) * 4);
+    }
+    return out;
+}
+
 } // namespace spline

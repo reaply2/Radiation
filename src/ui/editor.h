@@ -81,6 +81,7 @@ public:
     std::function<void(const std::string&)> on_imported; // with the name of the first one
     Settings settings;
     void save_settings_soon(); // in a job
+    void save_settings_now();  // when the program closes, because no new job runs then
     std::shared_ptr<const Catalogue> catalogue = std::make_shared<Catalogue>();
     void set_catalogue(Catalogue loaded);
     GameKind game() const { return settings.active() ? settings.active()->kind : GameKind::etlegacy; }
@@ -340,7 +341,7 @@ private:
     JobPtr autosave_job_;
     std::vector<std::filesystem::path> replaced_copies_; // of an older editor, until ours is written
 
-    JobPtr sets_job_, mount_job_, load_job_, save_job_, check_job_, import_job_;
+    JobPtr sets_job_, mount_job_, load_job_, save_job_, check_job_, import_job_, settings_job_;
     ObjectId told_unseen_ = 0; // the thing that the last warning about invisible things was for
     bool mount_again_ = false, check_due_ = false;
     std::unique_ptr<FolderWatcher> watcher_;

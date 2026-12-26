@@ -33,6 +33,7 @@ It changes with the tool and with the place of the mouse. On the left it says wh
 - The cross closes a window. The menu **Window** opens it again.
 - Double-click a tab bar to fold a free window.
 - **Window > Reset layout** puts everything back as it was at the first start.
+- The editor opens where you closed it: the same place on the screen, the same size, and maximized if it was. If that screen is gone, it opens on the main one.
 
 The editor remembers your arrangement.
 

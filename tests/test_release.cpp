@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <random>
 
@@ -526,4 +527,42 @@ TEST_CASE("The sky of a given map", "[.][skyof]") {
         return std::to_string(low) + " to " + std::to_string(high);
     };
     std::printf("open %zu, covered %zu near %g %g %g, sky %s, ground %s, %lld ms\n", heights->open, heights->covered, heights->cover.x, heights->cover.y, heights->cover.z, range(heights->sky).c_str(), range(heights->ground).c_str(), static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
+}
+
+TEST_CASE("A picture of any shape becomes a loading picture", "[package][picture]") {
+    // Red on the left, green in the middle, blue on the right.
+    const auto stripes = [](int w, int h, int alpha = 255) {
+        Image i{w, h, {}, alpha < 255};
+        for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) for (const int v : {x < w / 8 ? 200 : 0, x >= w / 8 && x < w - w / 8 ? 200 : 0, x >= w - w / 8 ? 200 : 0, alpha}) i.rgba.push_back(static_cast<std::uint8_t>(v));
+        return i;
+    };
+    const auto at = [](const Image& i, int x, int y) { const std::size_t n = static_cast<std::size_t>(y * i.width + x) * 4; return std::array<int, 4>{i.rgba[n], i.rgba[n + 1], i.rgba[n + 2], i.rgba[n + 3]}; };
+    using Color = std::array<int, 4>;
+    const Color red{200, 0, 0, 255}, green{0, 200, 0, 255}, blue{0, 0, 200, 255}, black{0, 0, 0, 255};
+    const Image wide = stripes(1920, 1080);
+    const Image cut = fit_picture(wide, 4.0 / 3, 512, PictureFit::cut);
+    REQUIRE((cut.width == 512 && cut.height == 512 && cut.rgba.size() == 512 * 512 * 4));
+    CHECK(at(cut, 0, 100) == green); // the stripes are 240 wide, and so is what is cut off
+    CHECK(at(cut, 511, 100) == green);
+    const Image whole = fit_picture(wide, 4.0 / 3, 512, PictureFit::whole);
+    CHECK(at(whole, 0, 0) == black);
+    CHECK(at(whole, 0, 511) == black);
+    CHECK(at(whole, 0, 256) == red);
+    CHECK(at(whole, 511, 256) == blue);
+    CHECK(at(whole, 256, 60) == black); // 1080 of 1440 lines are the picture
+    CHECK(at(whole, 256, 70) == green);
+    const Image pulled = fit_picture(wide, 4.0 / 3, 512, PictureFit::stretch);
+    CHECK(at(pulled, 0, 0) == red);
+    CHECK(at(pulled, 511, 511) == blue);
+    CHECK(at(fit_picture(stripes(600, 1200), 4.0 / 3, 512, PictureFit::whole), 0, 256) == black);
+    CHECK(at(fit_picture(stripes(400, 300, 0), 4.0 / 3, 256, PictureFit::cut), 128, 128) == black);
+    CHECK(fit_picture(stripes(300, 200), 4.0 / 3, 512, PictureFit::cut).width == 256);
+    for (const auto& [w, h] : {std::pair(1, 1), std::pair(8192, 1), std::pair(1, 8192), std::pair(3, 7)}) {
+        for (const PictureFit fit : {PictureFit::cut, PictureFit::whole, PictureFit::stretch}) {
+            const Image i = fit_picture(stripes(w, h), 4.0 / 3, 512, fit);
+            CHECK(i.rgba.size() == static_cast<std::size_t>(i.width) * static_cast<std::size_t>(i.height) * 4);
+            CHECK(i.width >= 64);
+        }
+    }
+    CHECK(fit_picture({}, 4.0 / 3, 512, PictureFit::cut).rgba.empty());
 }

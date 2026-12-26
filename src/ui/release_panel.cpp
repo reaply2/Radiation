@@ -3,6 +3,7 @@
 #include "core/file_io.h"
 #include "core/platform.h"
 #include "map/sky_flight.h"
+#include "ui/game_setup.h"
 #include "ui/theme.h"
 
 #include <SDL3/SDL.h>
@@ -44,6 +45,7 @@ void ReleasePanel::load() {
     arena_ = new_arena(name());
     result_.reset();
     objectives_ = {}, objectives_wrong_.clear();
+    imported_.clear();
     if (editor_.path().empty()) return;
     struct Found {
         std::optional<ArenaInfo> arena;
@@ -147,6 +149,33 @@ void ReleasePanel::make_loading_picture() {
     shoot();
 }
 
+void ReleasePanel::import_loading_picture(const fs::path& from) {
+    if (editor_.path().empty()) return editor_.report(Severity::error, "Save the map first. Its file name becomes its name in the game.");
+    if (pictures_ > 0) return;
+    ++pictures_;
+    const std::string& how = editor_.settings.picture_fit;
+    const PictureFit fit = how == "whole" ? PictureFit::whole : how == "stretch" ? PictureFit::stretch : PictureFit::cut;
+    editor_.jobs.submit("Import the loading picture", [this, from, fit, version = editor_.document_version, folder = play_.output() / "etmain" / "levelshots", map = name(), &back = editor_.jobs](Job&) {
+        const fs::path to = folder / (map + ".tga");
+        const Status s = [&]() -> Status {
+            const auto data = read_file(from, 256 << 20);
+            if (!data) return data.error();
+            const auto image = decode_image(*data);
+            if (!image) return Error{image.error().code, "this picture cannot be read: " + image.error().message, path_to_utf8(from), "Use a PNG, JPG or TGA file."};
+            std::error_code ec;
+            fs::create_directories(folder, ec);
+            // The game shows it with 4 to 3 (cg_loadpanel.c), and likes square files.
+            return save_file(to, encode_tga(fit_picture(*image, 4.0 / 3, 512, fit)), {.backups = 2});
+        }();
+        back.post_to_main([this, s, from, to, version] {
+            --pictures_;
+            if (!s) return editor_.report(s.error());
+            if (version == editor_.document_version) has_loading_ = true, imported_ = from;
+            editor_.report(Severity::info, path_to_utf8(from.filename()) + " is the loading picture now. It is saved as " + path_to_utf8(to) + ".");
+        });
+    });
+}
+
 void ReleasePanel::make_command_map() {
     if (busy() || play_.busy()) return;
     want_map_ = true;
@@ -163,6 +192,7 @@ void ReleasePanel::shoot() {
 }
 
 void ReleasePanel::take_loading_picture() {
+    imported_.clear();
     DrawOptions o = views_.options(0);
     o.mode = DrawMode::game;
     const Image seen = views_.picture(*from_, o);
@@ -350,7 +380,22 @@ void ReleasePanel::draw() {
         if (ImGui::Button("Take the loading picture")) make_loading_picture();
         tooltip("What the 3D view shows now, as it looks in the game: with the compiled light, and without markers. Move the camera to a good place first. It compiles the map when something changed.");
         ImGui::SameLine();
+        if (ImGui::Button("Import a picture...")) ask_picture_to_open(window_, editor_.jobs, imported_.empty() ? editor_.path().parent_path() : imported_.parent_path(), [this, version = editor_.document_version](fs::path file) {
+            if (version == editor_.document_version) import_loading_picture(file);
+        });
+        tooltip("Uses a PNG, JPG or TGA file of your own as the loading picture.");
+        ImGui::SameLine();
         ImGui::TextColored(has_loading_ ? colors::good : colors::warning, has_loading_ ? "There is one." : "There is none yet.");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Imported picture");
+        for (const auto& [id, label, help] : {std::tuple("cut", "Fill", "Cuts off what is too wide or too high. The game shows the picture 4 wide and 3 high."), std::tuple("whole", "Show all of it", "Black bars fill the rest."), std::tuple("stretch", "Stretch", "Pulls it into shape. For pictures that were made for the game, which are often square.")}) {
+            ImGui::SameLine();
+            if (ImGui::RadioButton(label, editor_.settings.picture_fit == id) && editor_.settings.picture_fit != id) {
+                editor_.settings.picture_fit = id, editor_.save_settings_soon();
+                if (!imported_.empty()) import_loading_picture(fs::path(imported_));
+            }
+            tooltip(help);
+        }
         if (ImGui::Button("Make the command map")) make_command_map();
         tooltip("The whole map from above. It also writes into the map which area the picture shows, so that players and objectives appear in the right place.");
         ImGui::SameLine();

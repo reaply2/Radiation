@@ -53,6 +53,7 @@ private:
     App() = default;
     Status start(const AppOptions& options);
     void handle(const SDL_Event& event);
+    void remember_window(bool last); // last: the program closes
 
     SDL_Window* window_ = nullptr;
     SDL_GLContextState* context_ = nullptr;
@@ -78,6 +79,7 @@ private:
     bool settling_ = true;  // one more look soon, for tooltips that appear after a rest
     std::uint64_t last_time_ = 0;
     std::string title_;
+    std::uint64_t moved_at_ = 0; // the window, and nobody wrote it down yet
 };
 
 // The benchmarks that need a window.

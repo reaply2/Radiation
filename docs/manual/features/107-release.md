@@ -1,7 +1,7 @@
 # Release your map
 group: Windows
 text: Makes one file for players, with everything that your map needs.
-also: Release..., Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Compile and make the pk3, pk3
+also: Release..., Import a picture..., Own loading picture, Levelshot, Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Compile and make the pk3, pk3
 
 ![The four steps of a release.](release-window.png)
 
@@ -44,7 +44,16 @@ If a new objective has no field yet, see [Objectives](objectives).
 
 1. Fly to a place that looks good.
 2. Press **Take the loading picture**. It shows the compiled map, without markers. If something changed, the map is compiled first.
-3. Press **Make the command map**. This is the map from above that players open with G. It also writes into the map which area the picture shows, so that players are drawn in the right place.
+3. Or press **Import a picture...** and choose a PNG, JPG or TGA file of your own. It replaces the loading picture.
+4. Press **Make the command map**. This is the map from above that players open with G. It also writes into the map which area the picture shows, so that players are drawn in the right place.
+
+The game shows the loading picture 4 wide and 3 high. **Imported picture** says what happens to one with another shape. You can change it after the import too:
+
+| Choice | What happens |
+|---|---|
+| Fill | What is too wide or too high is cut off at both sides |
+| Show all of it | Black bars fill the rest |
+| Stretch | It is pulled into shape. Choose it for pictures that were made for the game, which are often square |
 
 ## 4. The file for players
 

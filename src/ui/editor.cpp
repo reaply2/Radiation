@@ -140,12 +140,20 @@ void Editor::save_settings_soon() {
     std::string all = files.settings + files.profiles;
     if (all == last_settings_) return;
     last_settings_ = std::move(all);
-    jobs.submit("Save settings", [this, folder = data_folder, files = std::move(files), &system = jobs](Job&) {
+    settings_job_ = jobs.submit("Save settings", [this, folder = data_folder, files = std::move(files), &system = jobs](Job&) {
         // Two saves can overlap, and the newer one must win.
         static std::mutex mutex;
         const std::lock_guard lock(mutex);
         if (const auto saved = save_settings(folder, files); !saved) system.post_to_main([this, error = saved.error()] { report(error); });
     });
+}
+
+void Editor::save_settings_now() {
+    if (data_folder.empty()) return;
+    if (settings_job_) settings_job_->wait();
+    const SettingsFiles files = write_settings(settings);
+    if (const auto saved = save_settings(data_folder, files); !saved) report(saved.error());
+    last_settings_ = files.settings + files.profiles;
 }
 
 // ---- Game files

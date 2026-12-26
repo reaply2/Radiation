@@ -32,4 +32,10 @@ std::string encode_tga(const Image& image, bool transparent = false);
 std::string encode_jpg(const Image& image);
 Image stretch(const Image& image, int width, int height); // the average of what each new pixel covers
 
+// How a picture gets another shape: its edges are cut off, or it gets black
+// bars, or it is pulled. Nothing of it is transparent afterwards.
+enum class PictureFit { cut, whole, stretch };
+// ratio is width by height as it is shown. The new picture has size by size pixels.
+Image fit_picture(const Image& image, double ratio, int size, PictureFit fit);
+
 } // namespace spline

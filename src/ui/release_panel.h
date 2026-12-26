@@ -5,17 +5,20 @@
 #include "ui/play.h"
 #include "ui/viewport.h"
 
+struct SDL_Window;
+
 namespace spline {
 
 class ReleasePanel {
 public:
-    ReleasePanel(Editor& editor, Play& play, Viewports& views) : editor_(editor), play_(play), views_(views) {}
+    ReleasePanel(Editor& editor, Play& play, Viewports& views, SDL_Window* window) : editor_(editor), play_(play), views_(views), window_(window) {}
 
     void open() { open_ = true, loaded_ = UINT64_MAX; }
     void draw();
     void update(); // once per frame, also while the window is closed
     // Both show the compiled map, so they compile first when something changed.
     void make_loading_picture(); // from the 3D view
+    void import_loading_picture(const std::filesystem::path& file); // as settings.picture_fit says
     void make_command_map();     // from above, and it tells the map which area it shows
     bool waits_for_view() const { return want_package_ || (shooting_ && !play_.busy()); }
     void make_package();         // compiles first
@@ -43,6 +46,8 @@ private:
     Editor& editor_;
     Play& play_;
     Viewports& views_;
+    SDL_Window* window_;
+    std::filesystem::path imported_; // to fit it in another way
     bool open_ = false, waiting_ = false, compiled_ = false, has_loading_ = false, has_map_ = false;
     std::uint64_t loaded_ = UINT64_MAX;
     bool shooting_ = false, started_ = false, want_loading_ = false, want_map_ = false;

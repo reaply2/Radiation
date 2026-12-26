@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "app/attach.h"
+#include "app/window_place.h"
 
 #include "core/log.h"
 #include "core/platform.h"
@@ -47,9 +48,26 @@ Status App::start(const AppOptions& options) {
 #endif
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    const float scale = hidden_ ? 1.0f : std::max(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()), 1.0f);
+    auto settings = options.data_folder.empty() ? Result<Settings>(Settings{}) : load_settings(options.data_folder);
+    const auto place = hidden_ || !settings ? std::nullopt : place_on_screens(settings->window, screens_now());
+    SDL_DisplayID display = SDL_GetPrimaryDisplay();
+    if (place) {
+        const SDL_Rect area{place->x, place->y, place->width, place->height};
+        if (const SDL_DisplayID there = SDL_GetDisplayForRect(&area)) display = there;
+    }
+    const float scale = hidden_ ? 1.0f : std::max(SDL_GetDisplayContentScale(display), 1.0f);
     const SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden_ ? SDL_WINDOW_BORDERLESS : SDL_WINDOW_RESIZABLE);
-    window_ = SDL_CreateWindow("SplineEditor", hidden_ ? width_ : static_cast<int>(static_cast<float>(width_) * scale), hidden_ ? height_ : static_cast<int>(static_cast<float>(height_) * scale), flags);
+    const SDL_PropertiesID wish = SDL_CreateProperties();
+    SDL_SetStringProperty(wish, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "SplineEditor");
+    SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, static_cast<Sint64>(flags));
+    SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, place ? place->width : static_cast<int>(static_cast<float>(width_) * scale));
+    SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, place ? place->height : static_cast<int>(static_cast<float>(height_) * scale));
+    if (place) {
+        SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_X_NUMBER, place->x);
+        SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_Y_NUMBER, place->y);
+    }
+    window_ = SDL_CreateWindowWithProperties(wish);
+    SDL_DestroyProperties(wish);
     if (window_) context_ = SDL_GL_CreateContext(window_);
     if (!context_) return sdl_error("SplineEditor needs OpenGL 4.5, and this graphics driver did not offer it", "Install the newest driver from the maker of your graphics card.");
     auto gpu = load_gl(reinterpret_cast<GlLookup>(SDL_GL_GetProcAddress));
@@ -58,7 +76,6 @@ Status App::start(const AppOptions& options) {
     if (hidden_) SDL_GL_SetSwapInterval(0);
     else if (!SDL_GL_SetSwapInterval(-1)) SDL_GL_SetSwapInterval(1);
 
-    auto settings = options.data_folder.empty() ? Result<Settings>(Settings{}) : load_settings(options.data_folder);
     std::optional<Error> settings_error;
     fs::path data_folder = options.data_folder;
     if (!settings) {
@@ -139,6 +156,7 @@ Status App::start(const AppOptions& options) {
         // Show the window only once it has something in it.
         draw_frame(0, 0.016f);
         SDL_ShowWindow(window_);
+        if (place && place->maximized) SDL_MaximizeWindow(window_);
     }
     last_time_ = SDL_GetTicksNS();
     return {};
@@ -248,11 +266,28 @@ void App::handle(const SDL_Event& event) {
         workbench_->show_drop(false);
         if (!dropped_.empty()) workbench_->drop_files(std::exchange(dropped_, {}));
         break;
+    case SDL_EVENT_WINDOW_MOVED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+    case SDL_EVENT_WINDOW_RESTORED:
+        if (!hidden_ && event.window.windowID == SDL_GetWindowID(window_)) moved_at_ = SDL_GetTicksNS();
+        break;
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         if (!hidden_) apply_theme(static_cast<float>(editor_->settings.text_size), std::max(SDL_GetWindowDisplayScale(window_), 1.0f), {editor_->settings.high_contrast, editor_->settings.safe_colors, editor_->settings.calm});
         break;
     default: break;
     }
+}
+
+void App::remember_window(bool last) {
+    if (hidden_) return;
+    // While somebody drags it, there is an event for each step. The last one counts.
+    if (!last && (moved_at_ == 0 || SDL_GetTicksNS() - moved_at_ < 400'000'000)) return;
+    moved_at_ = 0;
+    read_place(window_, editor_->settings.window);
+    if (!last) return editor_->save_settings_soon();
+    editor_->settings.layout = ImGui::SaveIniSettingsToMemory();
+    editor_->save_settings_now();
 }
 
 void App::step() {
@@ -280,7 +315,8 @@ void App::step() {
     editor_->update();
     update_tools();
     if (const std::uint64_t seen = workbench_->play().version; workbench_->play().update(), seen != workbench_->play().version) redraws_ = 2;
-    if (workbench_->quitting()) stop_ = true;
+    if (workbench_->quitting()) remember_window(true), stop_ = true;
+    else remember_window(false);
     if (minimized || (redraws_ <= 0 && !workbench_->needs_frames())) return;
     --redraws_;
     const std::uint64_t time = SDL_GetTicksNS();

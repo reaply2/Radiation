@@ -1,4 +1,5 @@
 // The real window, but hidden. Skipped where OpenGL 4.5 is missing.
+#include "app/window_place.h"
 #include "build/bot_install.h"
 #include "build/package.h"
 #include "vfs/pk3.h"
@@ -5209,4 +5210,72 @@ TEST_CASE("The Release window writes what the limbo screen says", "[window][rele
     w.app->settle(2);
     CHECK(fields().size() == 1);
     CHECK(w.dir.read("beach.objdata") == "wm_objective_axis_desc nine \"a\"\n");
+}
+
+TEST_CASE("The window opens where it was, if that is still on a screen", "[window][place]") {
+    const std::vector<ScreenArea> two{{0, 0, 1920, 1040}, {-1280, 200, 1280, 984}};
+    const auto place = [&](WindowPlace p) { return place_on_screens(p, two); };
+    CHECK(place({100, 80, 1200, 800, false}) == WindowPlace{100, 80, 1200, 800, false});
+    CHECK(place({-1200, 300, 1000, 700, true}) == WindowPlace{-1200, 300, 1000, 700, true}); // the second screen
+    CHECK_FALSE(place({5000, 80, 1200, 800, false})); // a screen that is gone
+    CHECK_FALSE(place({}));                            // the first start
+    CHECK_FALSE(place({INT_MAX, INT_MAX, INT_MAX, INT_MAX, false}));
+    const auto big = place({0, 0, 3840, 2100, false}); // from a larger screen
+    REQUIRE(big);
+    CHECK((big->width == 1920 && big->height == 1008 && big->y == 32));
+    CHECK(place({100, -300, 1200, 800, false})->y == 32); // the title bar is in reach
+    CHECK_FALSE(place_on_screens({100, 80, 1200, 800, false}, {}));
+
+    // A real window that is never shown.
+    Window w;
+    const std::vector<ScreenArea> screens = screens_now();
+    REQUIRE_FALSE(screens.empty());
+    const WindowPlace wish = *place_on_screens({screens[0].x + 90, screens[0].y + 70, 700, 500, false}, screens);
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_X_NUMBER, wish.x);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_Y_NUMBER, wish.y);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, wish.width);
+    SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, wish.height);
+    SDL_Window* window = SDL_CreateWindowWithProperties(p);
+    SDL_DestroyProperties(p);
+    REQUIRE(window);
+    WindowPlace now;
+    read_place(window, now);
+    CHECK(now == wish); // so it does not creep with each start
+    SDL_DestroyWindow(window);
+}
+
+TEST_CASE("A picture from a file becomes the loading picture", "[window][release]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    ReleasePanel& release = w.app->workbench().release();
+    editor.save(w.dir / "beach.map", true);
+    w.app->settle(5);
+    w.run("file.release");
+    w.app->settle(5);
+    Image picture{800, 400, std::vector<std::uint8_t>(800 * 400 * 4, 255), false};
+    w.dir.write("my picture.png", encode_png(picture));
+    w.dir.write("broken.png", "no picture");
+    const std::filesystem::path made = w.app->workbench().play().output() / "etmain/levelshots/beach.tga";
+    std::filesystem::create_directories(made.parent_path());
+    REQUIRE(save_file(made, "the one before", {.backups = 0}));
+    release.import_loading_picture(w.dir / "broken.png");
+    w.app->settle(5);
+    CHECK(*read_file(made, 100) == "the one before");
+    const auto corner = [&] {
+        w.app->settle(5);
+        const auto data = read_file(made, 1 << 22);
+        REQUIRE(data);
+        const auto image = decode_image(*data);
+        REQUIRE(image);
+        CHECK((image->width == 512 && image->height == 512));
+        return static_cast<int>(image->rgba[0]);
+    };
+    release.import_loading_picture(w.dir / "my picture.png");
+    CHECK(corner() == 255);
+    editor.settings.picture_fit = "whole";
+    release.import_loading_picture(w.dir / "my picture.png");
+    CHECK(corner() == 0);
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/release_picture.png").c_str());
 }

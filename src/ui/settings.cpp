@@ -39,7 +39,8 @@ SettingsFiles write_settings(const Settings& s) {
     const auto spot = [](const Settings::Spot& p) { return json{{"name", p.name}, {"lon", p.lon}, {"lat", p.lat}, {"zoom", p.zoom}}; };
     json spots = json::array();
     for (const Settings::Spot& p : s.world_saved) spots.push_back(spot(p));
-    const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"used_assets", s.used_assets}, {"asset_order", s.asset_order}, {"picture_size", s.picture_size}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
+    const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"used_assets", s.used_assets}, {"asset_order", s.asset_order}, {"picture_size", s.picture_size}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout}, {"picture_fit", s.picture_fit},
+                   {"window", {{"x", s.window.x}, {"y", s.window.y}, {"width", s.window.width}, {"height", s.window.height}, {"maximized", s.window.maximized}}},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
                    {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"script_view", s.script_view}, {"texture", s.texture}, {"solid_texture", s.solid_texture}, {"floor_texture", s.floor_texture},
@@ -83,6 +84,14 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("tags", s.tags);
     get("shortcuts", s.shortcuts);
     get("layout", s.layout);
+    get("picture_fit", s.picture_fit);
+    if (const auto w = in.find("window"); w != in.end() && w->is_object()) {
+        const auto whole = [&](const char* key) {
+            const auto it = w->find(key);
+            return it != w->end() && it->is_number() ? static_cast<int>(std::clamp(it->get<double>(), -1e6, 1e6)) : 0;
+        };
+        s.window = {whole("x"), whole("y"), std::max(whole("width"), 0), std::max(whole("height"), 0), w->value("maximized", json()) == json(true)};
+    }
     get("view_mode", s.view_mode);
     get("four_views", s.four_views);
     get("grid", s.grid);
