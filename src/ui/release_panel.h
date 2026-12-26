@@ -1,5 +1,6 @@
 #pragma once
 // The Release window: texts for the menus, the two pictures, and the pk3.
+#include "build/objdata.h"
 #include "build/package.h"
 #include "ui/play.h"
 #include "ui/viewport.h"
@@ -16,13 +17,21 @@ public:
     // Both show the compiled map, so they compile first when something changed.
     void make_loading_picture(); // from the 3D view
     void make_command_map();     // from above, and it tells the map which area it shows
-    bool waits_for_view() const { return shooting_ && !play_.busy(); }
+    bool waits_for_view() const { return want_package_ || (shooting_ && !play_.busy()); }
     void make_package();         // compiles first
-    bool busy() const { return waiting_ || shooting_ || pictures_ > 0 || job_ != nullptr; }
+    bool busy() const { return waiting_ || shooting_ || pictures_ > 0 || job_ != nullptr || want_package_ || saving_texts_; }
     const PackageResult* result() const { return result_ ? &*result_ : nullptr; }
     std::function<void()> compile; // saves and compiles the map
 
 private:
+    struct TextChange {
+        std::filesystem::path file;
+        ObjectiveField field;
+        std::string text;
+    };
+    void draw_objectives();
+    void set_objective(ObjectiveField field, std::string text);
+    void save_objectives(); // what is waiting, one after the other
     void load();
     void shoot(); // compiles, and takes the wanted pictures when the view is ready
     void take_loading_picture();
@@ -42,6 +51,10 @@ private:
     int calm_ = 0; // frames without anything left to load
     std::optional<View> from_;
     ArenaInfo arena_;
+    ObjectiveTexts objectives_;
+    std::string objectives_wrong_; // why the file cannot be changed
+    std::vector<TextChange> waiting_texts_;
+    bool saving_texts_ = false, want_package_ = false;
     JobPtr job_;
     std::optional<PackageResult> result_;
     std::filesystem::path made_;

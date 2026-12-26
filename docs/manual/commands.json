@@ -696,7 +696,7 @@
   "name": "Sky and sun..."
  },
  {
-  "help": "One pk3 for players: texts, pictures, and only the files that the map needs.",
+  "help": "Makes one pk3 for players: names, objectives, pictures, and only the files that the map needs.",
   "id": "file.release",
   "keys": "",
   "name": "Release..."

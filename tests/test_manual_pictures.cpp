@@ -1317,6 +1317,14 @@ TEST_CASE("Pictures of the panels for the manual", "[.][manual-pictures][panels]
     editor.settings.view_mode = "game";
     w.shot("sky-window");
     bench.sky().shown = false;
+    {
+        const std::filesystem::path map = editor.path();
+        REQUIRE(save_file(map.parent_path() / (path_to_utf8(map.stem()) + ".objdata"), "wm_mapdescription axis \"The Allies want the documents in the old house.*Hold them off until the time is over.\"\nwm_objective_axis_desc 1 \"Do not let the Allies blow up the gate.\"\nwm_objective_axis_desc 2 \"Guard the documents on the upper floor.\"\n"));
+        REQUIRE(editor.script.edit("Objectives", [](Graph& g) {
+            add_script_text(g, "game_manager\n{\n\tspawn\n\t{\n\t\twm_number_of_objectives 2\n\t\t// 1: The gate\n\t\twm_objective_status 1 0 0\n\t\t// 2: The documents\n\t\twm_objective_status 2 0 0\n\t}\n}\n");
+            return Status{};
+        }));
+    }
     w.run("file.release");
     bench.release().make_loading_picture();
     w.app->settle(120);

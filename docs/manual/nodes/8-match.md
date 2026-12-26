@@ -61,7 +61,7 @@ Says how many objectives the map has, from 1 to 8. The game shows that many line
 
 It must come first of all, under **When the map starts** of `game_manager` and before any wait. An objective with a higher number than this does not appear in the list. The editor puts it into the right place when you press **Fix**.
 
-- The texts of the objectives do not stand in the script. You write them in **File > Make a release**, together with the briefing.
+- The texts of the objectives do not stand in the script. You write them in the **Release...** window, together with the briefing.
 - The ready-made objectives count it for you.
 see: wm_objective_status, wm_set_main_objective
 

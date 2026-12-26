@@ -324,11 +324,12 @@ All are saved with the map. Play uses a copy of Omni-bot in the folder of the ed
 
 ## Release your map
 
-**File > Make a release...** puts everything that players need into one pk3 file.
+**Release...**, the orange button beside **Play**, puts everything that players need into one pk3 file.
 
 1. Write the names and texts that players see, the game modes, and the time limit.
-2. Take the picture for the loading screen from where the camera is, and the command map from above. Both show the compiled map with its light, so the editor compiles it first when something changed. The command map also writes the area of the map into it. Without one, the compiler gets an area by itself, because mortar shells need it to fly above the sky.
-3. Press **Compile and make the pk3**. Choose the preset Final first.
+2. Write what the limbo screen tells each team: an overview, and a text for each objective of the script. They go into `<map>.objdata` beside the map.
+3. Take the picture for the loading screen from where the camera is, and the command map from above. Both show the compiled map with its light, so the editor compiles it first when something changed. The command map also writes the area of the map into it. Without one, the compiler gets an area by itself, because mortar shells need it to fly above the sky.
+4. Press **Compile and make the pk3**. Choose the preset Final first.
 
 The file goes into the folder `release` beside your map. The window lists what is in it. It also says what the map asks for but nobody has, and what comes from other people's archives. Files of the game itself are left out. Play it once with a game that has only this file before you give it away.
 

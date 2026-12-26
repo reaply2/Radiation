@@ -58,6 +58,7 @@ private:
     void add_actions();
     void draw_menus();
     void draw_toolbar();
+    void release_button();
     void draw_tools();
     void draw_start(ImVec2 low, ImVec2 high); // what to do with an empty map
     void draw_context_menu();

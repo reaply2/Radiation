@@ -2,6 +2,7 @@
 // running script, and the release.
 #include "build/blend.h"
 #include "build/compile.h"
+#include "build/objdata.h"
 #include "build/package.h"
 #include "map/bsp.h"
 #include "map/io.h"
@@ -289,6 +290,45 @@ TEST_CASE("The log of the game leads back to the script", "[script][trace]") {
     CHECK_FALSE(steps[3].place);
 }
 
+TEST_CASE("The texts of the limbo screen are read and changed as the game reads them", "[package][objdata]") {
+    // As maps have it: comments, a tab, texts in two parts, and words that nobody knows.
+    const std::string file = "// Mine\r\nwm_mapdescription\tallied \"Steal the \" /* and */ \"gold.*Now.\"\r\nWM_objective_axis_desc 2 \"Say \\\"no\\\"\" // two\nsomething 3 \"else\"\nwm_mapdescription nobody \"x\"\nwm_objective_axis_desc 2 \"Stop them\"";
+    const auto texts = read_objdata(file);
+    REQUIRE(texts);
+    CHECK(texts->at({Readers::allies, 0}) == "Steal the gold.*Now.");
+    CHECK(texts->at({Readers::axis, 2}) == "Stop them"); // the last one counts
+    CHECK(texts->at({Readers::spectators, 0}).empty());
+    // One text changes, and the rest stays letter by letter.
+    auto now = change_objdata(file, {Readers::axis, 2}, "Hold\nthe \"bank\"\\");
+    REQUIRE(now);
+    std::string wanted = file;
+    wanted.replace(wanted.rfind("\"Stop them\""), 11, "\"Hold*the 'bank'/\"");
+    CHECK(*now == wanted);
+    now = change_objdata(*now, {Readers::allies, 0}, "Go");
+    now = change_objdata(*now, {Readers::spectators, 0}, "Watch");
+    now = change_objdata(*now, {Readers::allies, 8}, "Last");
+    REQUIRE(now);
+    CHECK(now->find("wm_mapdescription\tallied \"Go\"\r\nWM_") != std::string::npos);
+    CHECK(now->ends_with("\nwm_mapdescription neutral \"Watch\"\nwm_objective_allied_desc 8 \"Last\"\n"));
+    CHECK(read_objdata(*now)->at({Readers::axis, 2}) == "Hold*the 'bank'/");
+    // Nothing to write makes no file. No such objective, and files where the game stops, are not touched.
+    CHECK(change_objdata("", {Readers::axis, 1}, "")->empty());
+    CHECK_FALSE(change_objdata("", {Readers::axis, 9}, "a"));
+    CHECK_FALSE(change_objdata("", {Readers::spectators, 1}, "a"));
+    for (const char* bad : {"wm_mapdescription axis \"open", "wm_mapdescription axis \"new\nline\"", "wm_objective_axis_desc 9 \"a\"", "wm_objective_axis_desc \"1\" \"a\"", "wm_objective_axis_desc 1", "/* open", "wm_mapdescription \"axis\" \"one text\""}) {
+        CAPTURE(bad);
+        CHECK_FALSE(read_objdata(bad));
+        CHECK_FALSE(change_objdata(bad, {Readers::axis, 0}, "a"));
+    }
+    std::mt19937 random(7);
+    for (int i = 0; i < 20000; ++i) {
+        std::string s = file;
+        for (int k = 0; k < 5; ++k) s[random() % s.size()] = "\"\\/*\n 19wa"[random() % 10];
+        s.resize(random() % (s.size() + 1));
+        if (const auto changed = change_objdata(s, {Readers::axis, 1}, "new")) CHECK(read_objdata(*changed)->at({Readers::axis, 1}) == "new");
+    }
+}
+
 TEST_CASE("A release holds what the map needs, and tells what is missing", "[package]") {
     TempDir dir;
     ArenaInfo info = new_arena("beach");
@@ -315,6 +355,7 @@ TEST_CASE("A release holds what the map needs, and tells what is missing", "[pac
     dir.write("home/etmain/maps/beach.bsp", bsp);
     dir.write("home/etmain/maps/beach.script", "game_manager\n{\n}\n");
     dir.write("home/etmain/sound/beach/wave.wav", "RIFF");
+    dir.write("home/etmain/maps/beach.objdata", "wm_mapdescription axis \"Hold the beach\"\n");
     dir.write("game/etmain/pak0.pk3", "");
     PackageRequest r;
     r.name = "beach";
@@ -330,6 +371,7 @@ TEST_CASE("A release holds what the map needs, and tells what is missing", "[pac
     const auto has = [&](const char* name) { return std::any_of((*pk3)->entries().begin(), (*pk3)->entries().end(), [&](const Pk3Entry& e) { return e.name == name; }); };
     CHECK(has("maps/beach.bsp"));
     CHECK(has("maps/beach.script"));
+    CHECK(has("maps/beach.objdata"));
     CHECK(has("scripts/beach.arena"));
     CHECK(has("scripts/spline_beach.shader"));
     CHECK(has("textures/beach/sand.tga"));

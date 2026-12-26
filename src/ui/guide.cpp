@@ -78,7 +78,7 @@ void Guide::draw() {
         ImGui::Separator();
         if (next == std::size(steps)) {
             ImGui::PushTextWrapPos(0);
-            ImGui::TextUnformatted("That is a complete map. For others to play it, make one file of it with File, Make a release.");
+            ImGui::TextUnformatted("That is a complete map. For others to play it, make one file of it with the orange button Release.");
             ImGui::PopTextWrapPos();
             actions_.button("file.release", "Make a release...");
         } else {

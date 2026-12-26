@@ -5168,3 +5168,45 @@ TEST_CASE("The real game stops where the editor says that it does", "[.][reallim
     }
     static_cast<void>(save_file(path_from_utf8(folder) / "told.txt", told, {.backups = 0}));
 }
+
+TEST_CASE("The Release window writes what the limbo screen says", "[window][release]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    TemplateOptions options;
+    options.id = "vehicle", options.name = "Truck", options.place = {0, -200, -64};
+    REQUIRE(editor.add_objective(options));
+    script_settle(w);
+    editor.save(w.dir / "beach.map", true);
+    w.app->settle(5);
+    // Somebody wrote a file by hand before.
+    w.dir.write("beach.objdata", "// Mine\nwm_objective_allied_desc 1 \"Old\"\nother words\n");
+    ReleasePanel& release = w.app->workbench().release();
+    w.run("file.release");
+    w.app->settle(5);
+    const auto fields = [] {
+        std::vector<ImGuiWindow*> out;
+        for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+            const std::string_view name = window->Name;
+            if (window->Active && name.starts_with("Release/") && name.find("##text") != std::string_view::npos) out.push_back(window);
+        }
+        std::sort(out.begin(), out.end(), [](const ImGuiWindow* a, const ImGuiWindow* b) { return a->Pos.y < b->Pos.y; });
+        return out;
+    };
+    const auto middle = [](const ImGuiWindow* window) { return ImVec2{window->Pos.x + window->Size.x / 2, window->Pos.y + window->Size.y / 2}; };
+    REQUIRE(fields().size() == 3); // the briefing, the overview for the Axis, and the one objective
+    w.click(middle(fields()[1]));
+    letters(w, "Hold it.\nNever leave.");
+    w.click(middle(fields()[2])); // the text is saved when one leaves the field
+    letters(w, "Stop the truck");
+    w.click(middle(fields()[0]));
+    for (int i = 0; i < 100 && release.busy(); ++i) w.app->settle(0.05);
+    w.app->settle(0.2);
+    CHECK(w.dir.read("beach.objdata") == "// Mine\nwm_objective_allied_desc 1 \"Old\"\nother words\nwm_mapdescription axis \"Hold it.*Never leave.\"\nwm_objective_axis_desc 1 \"Stop the truck\"\n");
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/release_texts.png").c_str());
+    // A file where the game stops reading is shown as such, and stays as it is.
+    w.dir.write("beach.objdata", "wm_objective_axis_desc nine \"a\"\n");
+    w.run("file.release");
+    w.app->settle(2);
+    CHECK(fields().size() == 1);
+    CHECK(w.dir.read("beach.objdata") == "wm_objective_axis_desc nine \"a\"\n");
+}

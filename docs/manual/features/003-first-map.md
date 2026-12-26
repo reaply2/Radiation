@@ -67,5 +67,5 @@ Press the green **Play** button, or F9. The editor compiles the map and starts t
 
 - Make it pretty: [Textures](texture), [Stairs and ramps](stairs), [Landscape](ground), [The sky](sky).
 - Let things happen: [The Script window](script-window) and its [lessons](lessons).
-- Give it to others: [Release your map](release).
+- Give it to others with the orange **Release...** button: [Release your map](release).
 

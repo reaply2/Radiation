@@ -1,11 +1,11 @@
 # Release your map
 group: Windows
 text: Makes one file for players, with everything that your map needs.
-also: Release..., Make a release..., Take the loading picture, Make the command map, Compile and make the pk3, pk3
+also: Release..., Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Compile and make the pk3, pk3
 
-![The three steps of a release.](release-window.png)
+![The four steps of a release.](release-window.png)
 
-Save the map first. The name of its file is its name in the game. Then choose **File > Release...**.
+Save the map first. The name of its file is its name in the game. Then press the orange **Release...** button beside **Play**. It is also in the **Compile** window and in the menu **File**.
 
 ## 1. What players read
 
@@ -18,7 +18,25 @@ Save the map first. The name of its file is its name in the game. Then choose **
 
 The editor writes these texts into a small file, the arena file, which the menus of the game read. It offers the map for objective matches, stopwatch and last man standing.
 
-## 2. Pictures
+## 2. Objectives in the limbo screen
+
+The limbo screen is where players choose their team and class. It also tells them what to do, on several pages that they turn with arrows. Without these texts it says "No Information Supplied".
+
+| Tab | Who reads it |
+|---|---|
+| Axis, Allies | The players of this team |
+| Spectators | Who has no team yet, and everybody in last man standing |
+
+- **Overview** is the first page: what the match is about.
+- Below it is one field for each objective of your script, with its name. Tell each team what **they** have to do. The Axis stop what the Allies want.
+- Press Enter for a new line.
+- The number beside a field says how many letters are left. The game cuts off what is longer.
+
+A field is saved when you leave it. The texts are in a small file beside your map, such as `hillside.objdata`. You can also write that file by hand: the editor changes only the text that you typed. Compile the map once, and the game has them.
+
+If a new objective has no field yet, see [Objectives](objectives).
+
+## 3. Pictures
 
 ![The loading picture shows what the 3D view shows, as it looks in the game.](release.png)
 
@@ -26,7 +44,7 @@ The editor writes these texts into a small file, the arena file, which the menus
 2. Press **Take the loading picture**. It shows the compiled map, without markers. If something changed, the map is compiled first.
 3. Press **Make the command map**. This is the map from above that players open with G. It also writes into the map which area the picture shows, so that players are drawn in the right place.
 
-## 3. The file for players
+## 4. The file for players
 
 1. Choose the quality **Final** in **Compile > Options**.
 2. Press **Compile and make the pk3**.

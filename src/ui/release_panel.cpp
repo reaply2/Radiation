@@ -9,32 +9,61 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
+#include <tuple>
 
 namespace fs = std::filesystem;
 
 namespace spline {
 namespace {
-fs::path arena_file(const fs::path& map) { return map.parent_path() / (path_to_utf8(map.stem()) + ".arena"); }
+fs::path beside(const fs::path& map, const char* ending) { return map.parent_path() / path_from_utf8(path_to_utf8(map.stem()) + ending); }
+fs::path arena_file(const fs::path& map) { return beside(map, ".arena"); }
+
+// The objectives that the script has, with the names that Add objective wrote there.
+std::vector<std::string> objective_names(const Graph& graph) {
+    std::size_t count = 0;
+    std::array<std::string, max_objective_texts> names;
+    for (const auto& node : graph.nodes) {
+        const GraphNode& n = *node;
+        if (n.kind != NodeKind::action || n.args.empty()) continue;
+        const int number = std::atoi(n.args[0].c_str());
+        if (number < 1 || number > max_objective_texts) continue;
+        if (iequals(n.name, "wm_number_of_objectives")) count = std::max(count, static_cast<std::size_t>(number));
+        if (!iequals(n.name, "wm_objective_status")) continue;
+        const std::string mark = "// " + std::to_string(number) + ": ";
+        for (const std::string& c : n.comments) if (c.starts_with(mark)) names[static_cast<std::size_t>(number) - 1] = c.substr(mark.size());
+    }
+    return {names.begin(), names.begin() + static_cast<std::ptrdiff_t>(count)};
+}
 } // namespace
 
 void ReleasePanel::load() {
     loaded_ = editor_.document_version;
     arena_ = new_arena(name());
     result_.reset();
+    objectives_ = {}, objectives_wrong_.clear();
     if (editor_.path().empty()) return;
     struct Found {
         std::optional<ArenaInfo> arena;
         std::optional<Error> error;
+        ObjectiveTexts objectives;
+        std::string objectives_wrong;
         bool loading = false, map = false;
     };
-    editor_.jobs.submit("Look for the texts of the map", [this, version = loaded_, file = arena_file(editor_.path()), pictures = play_.output() / "etmain" / "levelshots", files = editor_.assets, map = name(), &back = editor_.jobs](Job&) {
+    editor_.jobs.submit("Look for the texts of the map", [this, version = loaded_, file = arena_file(editor_.path()), objdata = beside(editor_.path(), ".objdata"), pictures = play_.output() / "etmain" / "levelshots", files = editor_.assets, map = name(), &back = editor_.jobs](Job&) {
         auto found = std::make_shared<Found>();
         if (const auto text = read_file(file, 1 << 20)) {
             auto arena = parse_arena(*text);
             if (arena) found->arena = std::move(*arena);
             else found->error = arena.error();
         }
+        if (const auto text = read_file(objdata, 1 << 20)) {
+            auto texts = read_objdata(*text);
+            if (texts) found->objectives = std::move(*texts);
+            else found->objectives_wrong = texts.error().text();
+        } else if (text.error().code != ErrorCode::not_found) found->objectives_wrong = text.error().text();
         const auto there = [&](const std::string& picture) {
             std::error_code ec;
             for (const char* ending : {".tga", ".jpg"}) {
@@ -48,6 +77,7 @@ void ReleasePanel::load() {
             if (version != editor_.document_version) return;
             if (found->arena) arena_ = std::move(*found->arena);
             if (found->error) editor_.report(*found->error);
+            if (!saving_texts_) objectives_ = std::move(found->objectives), objectives_wrong_ = std::move(found->objectives_wrong);
             has_loading_ = found->loading, has_map_ = found->map;
         });
     });
@@ -58,6 +88,38 @@ void ReleasePanel::save_arena() {
     arena_.set("map", name());
     editor_.jobs.submit("Save the texts of the map", [this, file = arena_file(editor_.path()), text = write_arena(arena_), &back = editor_.jobs](Job&) {
         if (auto s = save_file(file, text); !s) back.post_to_main([this, e = s.error()] { editor_.report(e); });
+    });
+}
+
+void ReleasePanel::set_objective(ObjectiveField field, std::string text) {
+    if (editor_.path().empty()) return;
+    objectives_.at(field) = text;
+    waiting_texts_.push_back({beside(editor_.path(), ".objdata"), field, std::move(text)});
+    save_objectives();
+}
+
+void ReleasePanel::save_objectives() {
+    if (saving_texts_ || waiting_texts_.empty()) return;
+    saving_texts_ = true;
+    editor_.jobs.submit("Save the texts of the objectives", [this, changes = std::exchange(waiting_texts_, {}), &back = editor_.jobs](Job&) {
+        // Only what was typed is put into the file as it is now, so nobody's own lines are lost.
+        std::optional<Error> error;
+        for (const TextChange& c : changes) {
+            auto old = read_file(c.file, 1 << 20);
+            if (!old && old.error().code != ErrorCode::not_found) {
+                error = old.error();
+                continue;
+            }
+            const std::string before = old ? std::move(*old) : std::string();
+            const auto text = change_objdata(before, c.field, c.text);
+            if (!text) error = text.error();
+            else if (*text != before) if (auto s = save_file(c.file, *text); !s) error = s.error();
+        }
+        back.post_to_main([this, error] {
+            saving_texts_ = false;
+            if (error) editor_.report(*error);
+            save_objectives();
+        });
     });
 }
 
@@ -136,12 +198,16 @@ void ReleasePanel::make_package() {
     if (busy() || play_.busy()) return;
     if (editor_.path().empty()) return editor_.report(Severity::error, "Save the map first. Its file name becomes its name in the game.");
     result_.reset();
-    waiting_ = true, compiled_ = false;
-    save_arena();
-    compile();
+    want_package_ = true;
 }
 
 void ReleasePanel::update() {
+    if (want_package_ && !saving_texts_) {
+        want_package_ = false;
+        waiting_ = true, compiled_ = false;
+        save_arena();
+        return compile();
+    }
     if (shooting_) {
         started_ = started_ || play_.busy() || play_.runs != runs_;
         if (play_.busy()) return;
@@ -192,11 +258,61 @@ void ReleasePanel::update() {
     });
 }
 
+void ReleasePanel::draw_objectives() {
+    const float unit = ImGui::GetFontSize();
+    if (!objectives_wrong_.empty()) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(colors::warning, "%s", objectives_wrong_.c_str());
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (!ImGui::BeginTabBar("objectives")) return;
+    const std::vector<std::string> names = objective_names(editor_.script.graph());
+    for (const auto& [team, tab, help] : {std::tuple(Readers::axis, "Axis", "What Axis players read in the limbo screen, where they choose their team and class."), std::tuple(Readers::allies, "Allies", "What Allied players read in the limbo screen, where they choose their team and class."), std::tuple(Readers::spectators, "Spectators", "What those read who have no team yet, and everybody in last man standing.")}) {
+        const bool shown = ImGui::BeginTabItem(tab);
+        tooltip(help);
+        if (!shown) continue;
+        const auto field = [&](int number, const std::string& label, const char* what, std::size_t most) {
+            const ObjectiveField f{team, number};
+            ImGui::PushID(number);
+            const float top = ImGui::GetCursorPosY();
+            ImGui::PushTextWrapPos(unit * 9.5f);
+            ImGui::TextUnformatted(label.c_str());
+            ImGui::PopTextWrapPos();
+            tooltip(what);
+            std::string value = objectives_.at(f);
+            if (value.size() > most) ImGui::TextColored(colors::warning, "%zu too long", value.size() - most), tooltip("The game cuts the end off.");
+            else ImGui::TextDisabled("%zu left", most - value.size());
+            const float after = ImGui::GetCursorPosY();
+            ImGui::SetCursorPos({unit * 10, top});
+            std::replace(value.begin(), value.end(), '*', '\n');
+            const bool typed = ImGui::InputTextMultiline("##text", &value, {-1, unit * 3.6f}, ImGuiInputTextFlags_WordWrap);
+            const bool done = ImGui::IsItemDeactivatedAfterEdit();
+            if (typed) std::replace(value.begin(), value.end(), '\n', '*'), objectives_.at(f) = std::move(value);
+            if (done) set_objective(f, objectives_.at(f));
+            ImGui::SetCursorPosY(std::max(after, ImGui::GetCursorPosY()));
+            ImGui::PopID();
+        };
+        field(0, "Overview", "What the match is about. It is the first page of the objectives.", max_overview_text);
+        if (team != Readers::spectators) {
+            for (int n = 1; n <= max_objective_texts; ++n) {
+                const auto i = static_cast<std::size_t>(n) - 1;
+                const bool in_script = i < names.size();
+                if (!in_script && objectives_.at({team, n}).empty()) continue;
+                field(n, std::to_string(n) + ". " + (in_script ? names[i].empty() ? "Objective" : names[i] : "Not in the script"), in_script ? "What this team has to do here. Players turn the pages with the arrows." : "The game does not show it, because the script has fewer objectives (wm_number_of_objectives).", max_objective_text);
+            }
+            if (names.empty()) ImGui::TextDisabled("The script has no objectives yet. Each one gets a field here.");
+        }
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+}
+
 void ReleasePanel::draw() {
     if (!open_) return;
     if (loaded_ != editor_.document_version) load();
     const float unit = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize({unit * 40, unit * 38}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({unit * 42, unit * 46}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_FirstUseEver, {0.5f, 0.5f});
     if (ImGui::Begin("Release", &open_, ImGuiWindowFlags_NoDocking)) {
         if (editor_.path().empty()) {
@@ -226,7 +342,10 @@ void ReleasePanel::draw() {
         field("When Allies win", "alliedwintext", "The end of the story.");
         if (changed) save_arena();
 
-        ImGui::SeparatorText("2. Pictures");
+        ImGui::SeparatorText("2. Objectives in the limbo screen");
+        draw_objectives();
+
+        ImGui::SeparatorText("3. Pictures");
         ImGui::BeginDisabled(busy() || play_.busy());
         if (ImGui::Button("Take the loading picture")) make_loading_picture();
         tooltip("What the 3D view shows now, as it looks in the game: with the compiled light, and without markers. Move the camera to a good place first. It compiles the map when something changed.");
@@ -239,7 +358,7 @@ void ReleasePanel::draw() {
         ImGui::EndDisabled();
         if (shooting_) ImGui::TextDisabled("Compiling the map for the picture...");
 
-        ImGui::SeparatorText("3. The file for players");
+        ImGui::SeparatorText("4. The file for players");
         ImGui::BeginDisabled(busy() || play_.busy());
         if (ImGui::Button("Compile and make the pk3")) make_package();
         ImGui::EndDisabled();

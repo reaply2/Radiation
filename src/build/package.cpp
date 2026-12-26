@@ -288,6 +288,7 @@ Result<PackageResult> make_package(const PackageRequest& r, Job* job) {
         if (!c.file(file)) continue;
         if (const auto it = c.files.find(file); it != c.files.end()) c.words(std::string(it->second), file);
     }
+    if (!c.files.contains(base + ".objdata")) out.notes.push_back("The limbo screen says nothing about the objectives. Write the texts in the Release window, below \"Objectives in the limbo screen\".");
     c.files[base + ".bsp"] = std::move(*bsp);
     // The names in the map are surfaces, and words from its entities.
     for (const std::string& name : *names) {

@@ -21,7 +21,7 @@ target_link_libraries(spline_script PUBLIC spline_map PRIVATE nlohmann_json::nlo
 add_library(spline_bots STATIC bots/bot_files.cpp bots/bot_script.cpp bots/goals.cpp bots/nav_generate.cpp bots/nav_world.cpp bots/routes.cpp bots/suggest.cpp bots/team_base.cpp bots/balance.cpp bots/way.cpp)
 target_link_libraries(spline_bots PUBLIC spline_script PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(spline_build STATIC build/blend.cpp build/bot_install.cpp build/compile.cpp build/compile_log.cpp build/launch.cpp build/package.cpp build/place_fetch.cpp)
+add_library(spline_build STATIC build/blend.cpp build/bot_install.cpp build/compile.cpp build/compile_log.cpp build/launch.cpp build/objdata.cpp build/package.cpp build/place_fetch.cpp)
 target_link_libraries(spline_build PUBLIC spline_bots PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(spline_mcp_lib STATIC

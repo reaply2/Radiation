@@ -256,7 +256,7 @@ void Workbench::add_actions() {
     editor_.on_prefabs = [this] { browser_.assets_changed(); };
     editor_.on_prefab_saved = [this](const std::string& name) { prefab_picture_ = name; }; // pictures can only be made while a frame is drawn
     actions_.add({"window.sky", "Sky and sun...", "The light that comes from the sky: how bright, which colour, and where the sun stands.", 0, 0, [this] { sky_.shown = !sky_.shown; }, {}, [this] { return sky_.shown; }});
-    actions_.add({"file.release", "Release...", "One pk3 for players: texts, pictures, and only the files that the map needs.", 0, 0, [this] { release_.open(); }, {}, {}});
+    actions_.add({"file.release", "Release...", "Makes one pk3 for players: names, objectives, pictures, and only the files that the map needs.", 0, 0, [this] { release_.open(); }, {}, {}});
     ImGuiKey key = ImGuiKey_1;
     for (const auto& [mode, help] : modes) {
         const std::string id = draw_mode_id(mode);
@@ -454,6 +454,15 @@ void Workbench::draw_menus() {
     ImGui::EndMainMenuBar();
 }
 
+void Workbench::release_button() {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.66f, 0.34f, 0.06f, 1});
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.76f, 0.41f, 0.10f, 1});
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.84f, 0.47f, 0.14f, 1});
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1, 1, 1, 1});
+    actions_.button("file.release", "Release...");
+    ImGui::PopStyleColor(4);
+}
+
 void Workbench::draw_toolbar() {
     const float unit = ImGui::GetFontSize();
     ImGui::SetCursorPos({ImGui::GetCursorPosX() + unit * 0.3f, ImGui::GetCursorPosY() + unit * 0.2f});
@@ -463,6 +472,8 @@ void Workbench::draw_toolbar() {
     if (play_.busy()) actions_.button("play.cancel", "Stop");
     else actions_.button("play.play", "Play");
     ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    release_button();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(unit * 9);
     const DrawMode mode = draw_mode_from(editor_.settings.view_mode);
@@ -1129,6 +1140,8 @@ void Workbench::draw_compile() {
         actions_.button(id, name);
         ImGui::SameLine();
     }
+    release_button();
+    ImGui::SameLine();
     if (play_.busy()) {
         actions_.button("play.cancel", "Stop");
         ImGui::SameLine();
