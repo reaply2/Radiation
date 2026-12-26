@@ -3520,7 +3520,7 @@ TEST_CASE("F1 opens the page of what is in hand, and the manual lists every comm
         CHECK(std::filesystem::exists(opened));
     };
     for (const auto& [tool, expected] : {std::pair("tool.select", "select"), std::pair("tool.rotate", "rotate"), std::pair("tool.faces", "faces"), std::pair("tool.points", "corners"), std::pair("tool.cut", "cut"), std::pair("tool.paint", "texture"),
-                                         std::pair("tool.opening", "door"), std::pair("tool.room", "room"), std::pair("tool.block", "block"), std::pair("tool.ramp", "stairs"), std::pair("tool.stairs", "stairs"), std::pair("tool.cone", "round-shapes"),
+                                         std::pair("tool.opening", "door"), std::pair("tool.room", "room"), std::pair("tool.block", "block"), std::pair("tool.ramp", "stairs"), std::pair("tool.stairs", "stairs"), std::pair("tool.spiral", "spiral-stairs"), std::pair("tool.cone", "round-shapes"),
                                          std::pair("tool.curve", "round-shapes"), std::pair("tool.path", "path"), std::pair("tool.terrain", "ground"), std::pair("tool.site", "buildable"), std::pair("place.light", "things")}) {
         ImGui::SetWindowFocus("Map");
         w.run(tool);
@@ -4265,4 +4265,92 @@ end
         for (std::size_t at = output.find("SHELL "); at != std::string::npos; at = output.find("SHELL ", at + 1)) std::printf("%s: %s\n", ours ? "after" : "before", output.substr(at, output.find('\n', at) - at).c_str());
         for (const std::string& warning : play.warnings()) std::printf("%s: %s\n", ours ? "after" : "before", warning.c_str());
     }
+}
+
+TEST_CASE("Stairs and spirals are drawn, and make new steps when they are dragged higher", "[window][build][stairs]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    const char* folder = std::getenv("SPLINE_KEEP_PICTURES");
+    editor.settings.block_height = 64, editor.settings.step = 16, editor.settings.stairs_fit = true;
+    const auto steps = [&] {
+        const auto found = find_stairs(editor.document(), editor.selection());
+        REQUIRE(found.size() == 1);
+        CHECK(found[0].as_made);
+        return found[0].count;
+    };
+    const auto press = [&](const char* name) {
+        ImGui::SetWindowFocus("Inspector");
+        w.app->settle(0.1);
+        ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+        REQUIRE(inspector);
+        ImGui::ActivateItemByID(ImHashStr(name, 0, inspector->GetID("stairs")));
+        for (int i = 0; i < 2; ++i) w.app->draw_frame(1, 0.016f);
+        w.app->settle(0.05);
+    };
+    for (const bool round : {false, true}) {
+        w.look({64, -200, 230}, 90, -40);
+        w.run(round ? "tool.spiral" : "tool.stairs");
+        if (folder && round) w.app->settle(0.2), w.keep((std::string(folder) + "/spiral-tool.png").c_str());
+        w.drag(w.at({0, 0, 0}), w.at({128, round ? 128.0 : 64.0, 0}));
+        const int first = steps();
+        CHECK(first == (round ? 8 : 4)); // a turn needs at least 8
+        // The upper dot.
+        const auto lift = [&](double by) {
+            const Aabb box = editor.selection_bounds();
+            const Vec3 top{box.center().x, box.center().y, box.max.z};
+            w.drag(w.at(top), w.at(top + Vec3{0, 0, by}));
+            return editor.selection_bounds().max.z - box.max.z;
+        };
+        const double higher = lift(96);
+        CHECK(higher > 60);
+        CHECK(steps() == static_cast<int>(std::ceil((64 + higher) / 16)));
+        if (folder) w.app->settle(0.2), w.keep((std::string(folder) + (round ? "/spiral.png" : "/stairs-higher.png")).c_str());
+        const int now = steps();
+        press("Steps fit the size"); // off
+        CHECK_FALSE(find_stairs(editor.document(), editor.selection())[0].stairs.fit);
+        w.look({294, -366, 300}, 120, -22);
+        CHECK(lift(96) > 60);
+        CHECK(steps() == now);
+        press("Steps fit the size");
+        CHECK(steps() == static_cast<int>(std::ceil(editor.selection_bounds().max.z / 16 - 1e-6)));
+        for (int i = 0; i < 4; ++i) editor.undo();
+        CHECK(steps() == first);
+        editor.undo();
+        CHECK(editor.selection().empty());
+    }
+}
+
+// Compiles stairs and spirals with the textures of the game and looks at them.
+TEST_CASE("Spirals can be compiled", "[.][realstairs]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES");
+    if (!game || !folder) SKIP("SPLINE_GAME and SPLINE_KEEP_PICTURES are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    editor.settings.profiles[0].home_path = path_from_utf8(folder) / "home";
+    editor.new_map();
+    REQUIRE(w.app->settle(60));
+    editor.settings.room_height = 400;
+    editor.ready_room();
+    REQUIRE(editor.edit("Stairs", [&](MapEdit& e) -> Status {
+        Stairs s;
+        s.spiral = true;
+        for (const int i : {0, 1, 2}) {
+            const double x = -160 + i * 130;
+            s.box = {{x, 0, 0}, {x + 120, 120, 150}};
+            s.degrees = i == 1 ? 540 : 300, s.pole = i != 2, s.solid = i == 0, s.right = i == 2;
+            if (i == 1) s.box.max.z = 180;
+            if (const auto id = add_stairs(editor.document(), e, s, "egypt_walls_sd/stucco03"); !id) return id.error();
+        }
+        return {};
+    }));
+    w.app->workbench().actions().run("play.compile");
+    Play& play = w.app->workbench().play();
+    for (int i = 0; i < 30 && play.busy(); ++i) w.app->settle(10);
+    REQUIRE(play.good());
+    w.look({30, -170, 160}, 90, -22);
+    editor.select({});
+    w.run("view.game");
+    w.app->settle(5);
+    w.keep((std::string(folder) + "/spirals.png").c_str());
 }

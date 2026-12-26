@@ -4,6 +4,7 @@
 #include "map/blocker.h"
 #include "map/links.h"
 #include "map/site.h"
+#include "map/stairs.h"
 #include "render/camera.h"
 #include "ui/actions.h"
 #include "ui/bot_tools.h"
@@ -16,7 +17,7 @@
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, blocker, vehicle, roadblock, cargo };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, spiral, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, blocker, vehicle, roadblock, cargo };
 
 struct ToolInfo {
     Tool tool;
@@ -57,6 +58,9 @@ public:
     TerrainTool terrain;
     VehicleTool vehicle;
     VehicleExtra vehicle_extra; // roadblocks, and gold to steal
+    // The stairs among what is selected, for the switch above the map and in the Inspector.
+    const std::vector<FoundStairs>& stairs();
+    void set_stairs_fit(bool fit);
     void block_selection(); // an invisible block around what is selected
     void change_vehicle(const Vehicle& changed); // the tool with the way of this one
     void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
@@ -177,6 +181,8 @@ private:
     std::vector<Grip> grips_;
     std::vector<std::size_t> chosen_grips_;
     std::uint64_t grips_version_ = UINT64_MAX;
+    std::vector<FoundStairs> stairs_;
+    std::array<std::uint64_t, 3> stairs_state_{UINT64_MAX, UINT64_MAX, UINT64_MAX};
     int grip_mode_ = 0, grips_mode_ = 0; // corners, edges, sides
 
     bool several_ = false;      // the tool stays after use

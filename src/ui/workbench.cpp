@@ -337,6 +337,7 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::blocker: return "invisible";
     case Tool::ramp:
     case Tool::stairs: return "stairs";
+    case Tool::spiral: return "spiral-stairs";
     case Tool::cylinder:
     case Tool::cone:
     case Tool::arch:
@@ -557,6 +558,7 @@ void Workbench::draw_tools() {
     tool(Tool::block, "Block");
     tool(Tool::opening, "Door");
     tool(Tool::stairs, "Stairs");
+    tool(Tool::spiral, "Spiral");
     tool(Tool::ramp, "Ramp");
     tool(Tool::cylinder, "Cylinder");
     tool(Tool::cone, "Cone");

@@ -2,6 +2,7 @@
 #include "core/platform.h"
 #include "map/brush_geometry.h"
 #include "map/building.h"
+#include "map/stairs.h"
 #include "map/check.h"
 #include "map/io.h"
 #include "mcp/server.h"
@@ -372,6 +373,14 @@ public:
                 }
                 Result<std::vector<ObjectId>> ids = std::vector<ObjectId>{};
                 bool found = false;
+                if (shape == "stairs" || shape == "spiral_stairs") {
+                    Stairs stairs;
+                    stairs.spiral = shape != "stairs", stairs.box = box, stairs.heading = heading;
+                    stairs.step = std::clamp(op.value("step", stairs.step), 1.0, 64.0);
+                    stairs.degrees = std::clamp(std::abs(op.value("degrees", stairs.degrees)), 45.0, 3600.0), stairs.right = op.value("degrees", 360.0) < 0;
+                    const auto id = add_stairs(map_, edit_, stairs, texture);
+                    return id ? made(op, *id) : Status(id.error());
+                }
                 for (std::size_t i = 0; i < std::size(shape_names); ++i) {
                     if (shape != shape_names[i]) continue;
                     ShapeSpec spec;
@@ -680,6 +689,7 @@ std::vector<Tool> map_tools() {
                       1024);
     std::vector<std::string> shapes(std::begin(shape_names), std::end(shape_names));
     shapes.insert(shapes.end(), std::begin(curve_names), std::end(curve_names));
+    shapes.push_back("spiral_stairs");
     json shape = text("");
     shape["enum"] = shapes;
     json edits = list("Applied in order, all or nothing, as one undo step",
@@ -689,7 +699,7 @@ std::vector<Tool> map_tools() {
                               {"sides", sides}, {"detail", flag("Make a detail brush")}, {"layer", integer("0 is the base layer", 0, 100000)},
                               {"shape", shape}, {"heading", choice("Where ramps and stairs go up, or what an arch faces. East is +X, north is +Y", {"east", "north", "west", "south"})},
                               {"side_count", integer("Of round shapes, 16 when left out", 3, 64)}, {"thickness", number("Of walls, 16 when left out")}, {"step", number("Height of a stair. Players climb at most 18")},
-                              {"floor", text("Texture")}, {"ceiling", text("Texture")}, {"caps", flag("Close the ends of a curve")}, {"axis", choice("", {"x", "y", "z"})}, {"degrees", number("Counterclockwise when the axis points at you")},
+                              {"floor", text("Texture")}, {"ceiling", text("Texture")}, {"caps", flag("Close the ends of a curve")}, {"axis", choice("", {"x", "y", "z"})}, {"degrees", number("Counterclockwise when the axis points at you. For spiral_stairs: how far they turn on the way up, 360 when left out, below 0 to the right")},
                               {"center", vector("The middle of the objects when left out")}, {"end", choice("Which end of the axis moves", {"low", "high"})}, {"distance", number("resize: how far that end moves along the axis. split: of the plane from the origin")},
                               {"normal", vector("Points to the front of the plane")}, {"keep", choice("both when left out", {"both", "front", "back"})}, {"lock_textures", flag("Textures move along. True when left out")}},
                              {"op"}),

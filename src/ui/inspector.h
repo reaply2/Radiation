@@ -26,6 +26,7 @@ private:
     // Of a brush, a patch or an unknown block. Null when it is gone.
     const Primitive* primitive(ObjectId id) const;
     void draw_placement();
+    void draw_stairs(const FoundStairs& found);
     void draw_entity(ObjectId id);
     void draw_key(const EntityClass* known, const std::string& key, const std::string& value);
     void draw_surfaces();
@@ -57,6 +58,7 @@ private:
         std::size_t blockers = 0;       // invisible blocks in the selection
         std::optional<Blocks> stops;    // the same for all of them
         std::optional<BuildingSite> site;
+        std::optional<FoundStairs> stairs; // when only these are selected
         std::optional<Vehicle> vehicle; // that the first one belongs to
         std::optional<VehicleSettings> settings;
     };

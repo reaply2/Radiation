@@ -26,6 +26,7 @@ constexpr ToolInfo tools[] = {
     {Tool::block, "tool.block", "Block", "Drag on the ground for its base.", "1 3 5 1 9 3 5 5 1 3,1 3 1 7 5 9 5 5,5 9 9 7 9 3", ImGuiKey_B},
     {Tool::ramp, "tool.ramp", "Ramp", "Drag in the direction that goes up.", "1 8 9 8 9 2 1 8", 0},
     {Tool::stairs, "tool.stairs", "Stairs", "Drag in the direction that goes up.", "1 9 1 7 3 7 3 5 5 5 5 3 7 3 7 1 9 1 9 9 1 9", 0},
+    {Tool::spiral, "tool.spiral", "Spiral stairs", "Steps around a pole. Drag on the ground for the size of the circle.", "4.5 9 4.5 1 5.5 1 5.5 9 4.5 9,5.5 8 9 7 9 8 5.5 9,4.5 6.5 1 5.5 1 4.5 4.5 5.5,5.5 4 9 3 9 4 5.5 5,4.5 2.5 1 1.5 1 0.5 4.5 1.5", 0},
     {Tool::cylinder, "tool.cylinder", "Cylinder", "Drag on the ground for its base.", "1 2 5 1 9 2 5 3 1 2,1 2 1 8 5 9 9 8 9 2", 0},
     {Tool::cone, "tool.cone", "Cone", "Drag on the ground for its base.", "5 1 1 8 5 9 9 8 5 1", 0},
     {Tool::arch, "tool.arch", "Arch", "Drag along the wall that it stands in.", "1 9 1 4 3 1 7 1 9 4 9 9 7 9 7 5 6 3 4 3 3 5 3 9 1 9", 0},
@@ -50,7 +51,7 @@ const ToolInfo& info(Tool tool) {
     return *std::find_if(std::begin(tools), std::end(tools), [&](const ToolInfo& t) { return t.tool == tool; });
 }
 
-bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::ball || t == Tool::curve || t == Tool::blocker; }
+bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::spiral || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::ball || t == Tool::curve || t == Tool::blocker; }
 
 ShapeKind kind_of(Tool t) {
     switch (t) {
@@ -814,7 +815,7 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
     const Settings& s = editor_.settings;
     Vec3 a = start_, b = now_;
     if (one_click) {
-        const double side = tool_ == Tool::room ? 384 : 128;
+        const double side = tool_ == Tool::room ? 384 : tool_ == Tool::spiral ? 192 : 128;
         a = snap(start_ - Vec3{side / 2, side / 2, 0});
         if (!pane.flat()) a.z = start_.z;
         b = a + Vec3{side, side, 0};
@@ -836,6 +837,16 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
             made_ = {*id};
             return editor_.active_layer > 0 ? e.set_layer(made_, editor_.active_layer) : Status();
         }
+        if (tool_ == Tool::stairs || tool_ == Tool::spiral) {
+            Stairs stairs;
+            stairs.spiral = tool_ == Tool::spiral;
+            stairs.box = box, stairs.heading = heading, stairs.step = s.step, stairs.fit = s.stairs_fit;
+            stairs.degrees = s.spiral_degrees, stairs.middle = s.spiral_middle, stairs.pole = s.spiral_pole, stairs.right = s.spiral_right;
+            const auto id = add_stairs(editor_.document(), e, stairs, main);
+            if (!id) return id.error();
+            made_ = {*id};
+            return editor_.active_layer > 0 ? e.set_layer(made_, editor_.active_layer) : Status();
+        }
         ShapeSpec spec;
         spec.kind = tool_ == Tool::ball && rock_ ? ShapeKind::rock : kind_of(tool_);
         spec.seed = static_cast<unsigned>(std::llround(start_.x * 7 + start_.y * 131 + start_.z * 17) & 0xffffff) + 1;
@@ -851,6 +862,26 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
         return {};
     });
     box_ = box;
+}
+
+const std::vector<FoundStairs>& Tools::stairs() {
+    // While something is dragged, the ones from before stay, so that no button jumps.
+    const std::array<std::uint64_t, 3> now{editor_.selection_version, editor_.document_version, editor_.live_active() ? stairs_state_[2] : editor_.document().history().state()};
+    if (now != stairs_state_) stairs_state_ = now, stairs_ = find_stairs(editor_.document(), editor_.selection());
+    return stairs_;
+}
+
+void Tools::set_stairs_fit(bool fit) {
+    const std::vector<FoundStairs> all = stairs();
+    editor_.edit(fit ? "Steps fit the size" : "Steps are stretched", [&](MapEdit& e) -> Status {
+        for (FoundStairs f : all) {
+            f.stairs.fit = fit;
+            // Steps that were stretched too high become new ones at once.
+            const bool make_new = fit && f.as_made && f.count != f.stairs.steps();
+            if (auto s = change_stairs(editor_.document(), e, f.entity, f.stairs, make_new); !s) return s;
+        }
+        return {};
+    });
 }
 
 void Tools::tell_about_sky() {
@@ -1896,6 +1927,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     case Tool::entity: text = "Click where it should stand. Shift+click places several"; break;
     case Tool::path: text = "Click the next point. Enter or Escape ends the path"; break;
     case Tool::blocker: text = "Drag on the ground, or click for a standard size. The check marks above say what it stops. Shift keeps the tool"; break;
+    case Tool::spiral: text = "Drag on the ground for the circle, or click for a standard size. The first step is where you begin to drag"; break;
     case Tool::stairs:
     case Tool::ramp: text = "Drag on the ground in the direction that goes up, or click for a standard size"; break;
     default: text = "Drag on the ground, or click for a standard size. Shift keeps the tool"; break;
@@ -1964,6 +1996,14 @@ void Tools::draw_options() {
     case Tool::select:
     case Tool::rotate: {
         ImGui::SameLine(0, unit);
+        if (tool_ == Tool::select && !stairs().empty()) {
+            // First in the row, so that it is never cut off.
+            const std::vector<FoundStairs> all = stairs();
+            bool fit = std::all_of(all.begin(), all.end(), [](const FoundStairs& f) { return f.stairs.fit; });
+            if (ImGui::Checkbox("Steps fit the size", &fit)) set_stairs_fit(fit);
+            tooltip("When these stairs become higher or lower, new steps are made, as many as they need. Without it the steps are stretched. The height of a step is in the Inspector.");
+            ImGui::SameLine(0, unit);
+        }
         ImGui::BeginDisabled(editor_.selection().empty());
         if (ImGui::Button("Turn left")) editor_.turn({0, 0, 1}, 90);
         ImGui::SameLine();
@@ -2085,11 +2125,30 @@ void Tools::draw_options() {
     case Tool::cylinder:
     case Tool::cone:
     case Tool::stairs:
+    case Tool::spiral:
     case Tool::arch:
     case Tool::ball:
     case Tool::curve:
         number("Height", s.block_height, 1, 4096, "How high new ones are. Drag the upper dot to change it later.");
-        if (tool_ == Tool::stairs) number("Step", s.step, 1, 64, "Height of one step. Players climb at most 18.");
+        if (tool_ == Tool::stairs || tool_ == Tool::spiral) number("Step", s.step, 1, 64, "How high one step is at most. The number of steps follows from it. Players climb at most 18.");
+        if (tool_ == Tool::spiral) {
+            number("Turn", s.spiral_degrees, 45, 3600, "Degrees from the first step to the last. 360 is once around, 720 is twice.");
+            number("Middle", s.spiral_middle, 0, 1024, "How wide the pole or the hole in the middle is.");
+            ImGui::SameLine();
+            save |= ImGui::Checkbox("Pole", &s.spiral_pole);
+            tooltip("Without it the middle stays open.");
+            int right = s.spiral_right;
+            choice("Left", right, 0);
+            tooltip("It turns to the left on the way up.");
+            choice("Right", right, 1);
+            tooltip("It turns to the right on the way up.");
+            if (right != static_cast<int>(s.spiral_right)) s.spiral_right = right != 0, save = true;
+        }
+        if (tool_ == Tool::stairs || tool_ == Tool::spiral) {
+            ImGui::SameLine(0, unit);
+            save |= ImGui::Checkbox("Steps fit the size", &s.stairs_fit);
+            tooltip("When you scale these stairs later, new steps are made, as many as the new height needs. Without it the steps are stretched.");
+        }
         if (tool_ == Tool::arch) number("Thickness", s.wall, 1, 256, "Of the arch");
         if (tool_ == Tool::ball) {
             int rock = rock_;

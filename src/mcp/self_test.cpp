@@ -344,7 +344,7 @@ const std::vector<Entry>& entries() {
              const json entities = b.entities(id);
              const auto by_class = [&](const char* name) { return *std::find_if(entities.begin(), entities.end(), [&](const json& e) { return e["classname"] == name; }); };
              check(by_class("func_door")["keys"]["targetname"] == by_class("trigger_multiple")["keys"]["target"], "the trigger does not start the door");
-             for (const char* shape : {"ramp", "stairs", "cylinder", "cone", "arch", "ball", "rock", "curved_sheet", "curved_pipe", "curved_corner", "curved_half", "curved_cone"})
+             for (const char* shape : {"ramp", "stairs", "spiral_stairs", "cylinder", "cone", "arch", "ball", "rock", "curved_sheet", "curved_pipe", "curved_corner", "curved_half", "curved_cone"})
                  b.edit(id, {{{"op", "add_shape"}, {"shape", shape}, {"min", {0, 1000, 0}}, {"max", {128, 1128, 128}}, {"texture", "a/b"}, {"heading", "north"}}});
              b.failure("apply_edits", {{"document_id", id}, {"edits", {{{"op", "carve"}, {"ids", {made[0]["id"]}}, {"min", {5000, 0, 0}}, {"max", {5008, 8, 8}}}}}});
          }},

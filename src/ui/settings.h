@@ -45,6 +45,9 @@ struct Settings {
     std::string texture = "egypt_walls_sd/stucco03", floor_texture = "egypt_floor_sd/floor_c06", ceiling_texture = "egypt_walls_sd/stucco02";
     double wall = 16, step = 16, room_height = 192, block_height = 128;
     double blocker_height = 128; // of invisible blocks
+    bool stairs_fit = true;      // new stairs make new steps when they are scaled
+    double spiral_degrees = 360, spiral_middle = 32;
+    bool spiral_pole = true, spiral_right = false;
     bool block_players = true, block_bullets = false, block_grenades = false;
     int sides = 16;
     std::string preset = "Quick look";   // for compiling

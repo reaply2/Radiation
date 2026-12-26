@@ -197,7 +197,7 @@ bool Maker::show() {
         fine = editor_.live("Scale", [&](MapEdit& e) {
             // The foot stays on the floor.
             const Vec3 middle{size_.center().x, size_.center().y, size_.min.z};
-            return e.transform(from_, Transform::scale(factor, middle), editor_.settings.texture_lock);
+            return scale(editor_.document(), e, from_, Transform::scale(factor, middle), editor_.settings.texture_lock);
         });
         made_ = from_;
         break;

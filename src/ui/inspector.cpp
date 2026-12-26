@@ -120,6 +120,9 @@ void Inspector::summarize() {
     if (editor_.selection().empty() && editor_.faces().empty()) now_.stats = count_objects(map);
     now_.entities = editor_.selected_entities();
     if (!editor_.selection().empty()) now_.site = building_site(editor_.document(), editor_.selection()[0]);
+    if (editor_.selection().size() == 1) {
+        if (auto found = find_stairs(editor_.document(), editor_.selection()); !found.empty()) now_.stairs = found[0];
+    }
     if (!editor_.selection().empty()) now_.vehicle = find_vehicle(map, editor_.selection()[0]);
     if (now_.vehicle) now_.settings = vehicle_settings(*now_.vehicle, editor_.script.graph()), now_.script = editor_.script.version;
     std::vector<bool> used(map.shaders.size());
@@ -191,7 +194,7 @@ void Inspector::draw_placement() {
             ImGui::SetNextItemWidth(width);
             ImGui::PushID(i);
             ImGui::PushID(name);
-            double v = value[i];
+            double v = std::abs(value[i]) < 1e-6 ? 0 : value[i];
             const bool changed = live_field("##v", v, static_cast<float>(std::max(editor_.settings.grid_size / 8, 0.125)));
             if (ImGui::IsItemActivated()) base_ = value;
             if (changed) change(i, v);
@@ -619,6 +622,56 @@ void Inspector::draw_surfaces() {
     draw_uv(std::min(ImGui::GetContentRegionAvail().x, unit * 15));
 }
 
+void Inspector::draw_stairs(const FoundStairs& found) {
+    const float unit = ImGui::GetFontSize();
+    Stairs s = found.stairs;
+    ImGui::SeparatorText(s.spiral ? "Spiral stairs" : "Stairs");
+    ImGui::PushID("stairs");
+    const auto apply = [&](const char* what, bool make_new) {
+        editor_.edit(what, [&](MapEdit& e) { return change_stairs(editor_.document(), e, found.entity, s, make_new); });
+    };
+    if (!found.as_made) {
+        ImGui::TextWrapped("Somebody changed the steps by hand, so they stay as they are when you scale them.");
+        if (ImGui::Button("Make the steps new")) apply("Make the steps new", true);
+        tooltip("Throws away what was changed by hand.");
+        ImGui::PopID();
+        return;
+    }
+    const double rise = s.box.size().z / std::max(found.count, 1);
+    if (ImGui::Checkbox("Steps fit the size", &s.fit)) apply(s.fit ? "Steps fit the size" : "Steps are stretched", s.fit);
+    tooltip("When you make them higher or lower, new steps are made, as many as they need. Without it the steps are stretched.");
+    ImGui::TextDisabled("%d steps, each %.4g high and %.4g deep", found.count, rise, s.depth() * s.steps() / std::max(found.count, 1));
+    if (found.stairs.fit) {
+        const auto number = [&](const char* name, double& value, double low, double high, const char* help) {
+            // What is typed counts at the end, so that not every digit makes new steps.
+            ImGui::SetNextItemWidth(unit * 6);
+            double v = value;
+            ImGui::InputDouble(name, &v, 0, 0, "%.6g");
+            if (ImGui::IsItemDeactivatedAfterEdit() && std::isfinite(v)) value = std::clamp(v, low, high), apply("Change stairs", true);
+            tooltip(help);
+        };
+        number("Highest step", s.step, 1, 64, "How high one step is at most. Players climb at most 18.");
+        if (s.spiral) {
+            number("Turn in degrees", s.degrees, 45, 3600, "From the first step to the last. 360 is once around, 720 is twice.");
+            number("Width of the middle", s.middle, 0, 4096, "Of the pole, or of the hole when there is none.");
+            number("Thickness of a step", s.thickness, 1, 1024, "It is never thinner than one step is high, so that no gap shows.");
+            if (ImGui::Checkbox("Pole in the middle", &s.pole)) apply("Change stairs", true);
+            if (ImGui::Checkbox("Turns right on the way up", &s.right)) apply("Change stairs", true);
+            ImGui::BeginDisabled(s.degrees > 360);
+            if (ImGui::Checkbox("Solid below", &s.solid)) apply("Change stairs", true);
+            ImGui::EndDisabled();
+            tooltip("Every step goes down to the ground. Only for up to one turn.");
+        }
+    }
+    if (rise > 18.01) ImGui::TextColored(colors::warning, "Players cannot climb steps this high.");
+    if (const double room = s.headroom(); s.spiral && s.degrees > 360 && room < player_headroom) {
+        ImGui::PushTextWrapPos();
+        ImGui::TextColored(colors::warning, "Only %.4g units between two turns. Players need %.4g. Make it higher, or turn less.", std::max(room, 0.0), player_headroom);
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopID();
+}
+
 void Inspector::draw() {
     summarize();
     if (editor_.selection().empty()) {
@@ -631,6 +684,7 @@ void Inspector::draw() {
     if (editor_.selection().size() == 1) ImGui::SeparatorText(to_text(editor_.selection()[0], doc).c_str());
     else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
     draw_placement();
+    if (now_.stairs) draw_stairs(*now_.stairs);
     if (now_.blockers > 0) {
         ImGui::SeparatorText(now_.blockers == 1 ? "Invisible block" : (std::to_string(now_.blockers) + " invisible blocks").c_str());
         ImGui::TextDisabled(now_.stops ? "Stops" : "They stop different things. A click makes them the same.");

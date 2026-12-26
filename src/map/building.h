@@ -40,7 +40,7 @@ Result<std::vector<ObjectId>> hollow_out(MapDocument& document, MapEdit& edit, s
 Result<ObjectId> join(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids);
 
 // Moves one side of the box around the objects. Rooms get longer walls instead
-// of thicker ones. All other shapes are scaled.
+// of thicker ones. Stairs get more steps, see stairs.h. All other shapes are scaled.
 Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, int axis, bool upper, double offset, bool lock);
 
 // Turns brushes into an entity such as a door, or back into world geometry with "worldspawn".

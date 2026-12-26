@@ -402,6 +402,12 @@
   "name": "Stairs"
  },
  {
+  "help": "Steps around a pole. Drag on the ground for the size of the circle.",
+  "id": "tool.spiral",
+  "keys": "",
+  "name": "Spiral stairs"
+ },
+ {
   "help": "Drag on the ground for its base.",
   "id": "tool.cylinder",
   "keys": "",

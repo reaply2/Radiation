@@ -1,5 +1,6 @@
 #include "map/solid.h"
 #include "map/building.h"
+#include "map/stairs.h"
 
 #include "core/platform.h"
 #include "map/scene.h"
@@ -370,7 +371,7 @@ Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> id
     Vec3 factor{1, 1, 1}, fixed = box.min;
     factor[axis] = wanted / size;
     if (!upper) fixed = box.max;
-    return edit.transform(ids, Transform::scale(factor, fixed), lock);
+    return scale(document, edit, ids, Transform::scale(factor, fixed), lock);
 }
 
 Result<ObjectId> make_entity(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, std::string_view classname) {

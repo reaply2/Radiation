@@ -623,6 +623,17 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     w.map("stairs-drag");
     w.mouse(w.at({300, 290, 0}), SDL_BUTTON_LEFT, false);
     w.map("stairs");
+    const auto keep_stairs = editor.selection();
+    REQUIRE(editor.edit("Higher", [&](MapEdit& e) { return resize(editor.document(), e, keep_stairs, 2, true, 64, true); }));
+    w.map("stairs-higher");
+    editor.new_map();
+    w.app->settle(5);
+    w.block("Floor", {{-512, -512, -16}, {1024, 512, 0}}, "egypt_floor_sd/floor_c06");
+    w.look({260, 210, 190}, 215, -27);
+    w.run("tool.spiral");
+    editor.settings.block_height = 160;
+    w.drag(w.at({0, 0, 0}), w.at({192, 192, 0}));
+    w.map("spiral");
     editor.new_map();
     w.app->settle(5);
     w.block("Floor", {{-512, -512, -16}, {1024, 512, 0}}, "egypt_floor_sd/floor_c06");
