@@ -135,7 +135,7 @@ Result<BspMap> parse_bsp(std::string_view data) {
         if (shader_number < 0 || shader_number >= static_cast<std::int64_t>(shader.count)) continue;
         constexpr std::int32_t sky = 0x4, no_draw = 0x80; // surfaceflags.h
         const std::int32_t kind = in.number(shader.at(static_cast<std::size_t>(shader_number)) + 64);
-        made.sky = (kind & sky) != 0, made.shader = static_cast<std::uint32_t>(shader_number);
+        made.sky = (kind & sky) != 0, made.curved = type == 2, made.shader = static_cast<std::uint32_t>(shader_number);
         if ((kind & no_draw) && !made.sky) continue;
         if (first_vertex < 0 || vertices <= 0 || first_vertex + vertices > static_cast<std::int64_t>(vertex.count)) continue;
         const auto read = [&](std::int64_t i) {

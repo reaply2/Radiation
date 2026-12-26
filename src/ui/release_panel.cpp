@@ -2,6 +2,7 @@
 
 #include "core/file_io.h"
 #include "core/platform.h"
+#include "map/sky_flight.h"
 #include "ui/theme.h"
 
 #include <SDL3/SDL.h>
@@ -110,24 +111,22 @@ void ReleasePanel::take_loading_picture() {
 void ReleasePanel::take_command_map() {
     const Aabb box = editor_.scene().bounds();
     if (box.empty()) return editor_.report(Severity::error, "The map is empty.");
-    const Vec3 middle = box.center();
-    const double side = std::ceil(std::max(box.max.x - box.min.x, box.max.y - box.min.y) * 1.04 / 2 / 64) * 64, x = std::round(middle.x / 64) * 64, y = std::round(middle.y / 64) * 64;
+    const MapArea area = area_around(box);
     FlatCamera above;
-    above.center = {x, y, middle.z};
+    above.center = {(area.left + area.right) / 2, (area.top + area.bottom) / 2, box.center().z};
     constexpr int size = 1024;
-    above.units_per_pixel = side * 2 / size;
+    above.units_per_pixel = (area.right - area.left) / size;
     DrawOptions o = views_.options(0);
     o.mode = DrawMode::game;
     o.sky = false;
     save_picture(name() + "_cc", views_.picture(above.view(size, size), o), command_map_shader(name()));
     has_map_ = true;
     // The upper left and the lower right corner. CG_ParseServerinfo and friends turn places into dots with them.
-    const auto pair = [](double a, double b) { return std::to_string(static_cast<long>(a)) + " " + std::to_string(static_cast<long>(b)); };
-    const std::string low = pair(x - side, y + side), high = pair(x + side, y - side);
+    const auto [low, high] = keys_of(area);
     const Entity& world = editor_.document().content().entities.front();
     const std::string *old_low = world.find("mapcoordsmins"), *old_high = world.find("mapcoordsmaxs");
     if (old_low && *old_low == low && old_high && *old_high == high) return;
-    editor_.edit("Set area of command map", [&](MapEdit& e) -> Status {
+    editor_.edit("Set area of command map", [&, low = low, high = high](MapEdit& e) -> Status {
         if (auto s = e.set_key(world.id, "mapcoordsmins", low); !s) return s;
         return e.set_key(world.id, "mapcoordsmaxs", high);
     });

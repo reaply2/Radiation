@@ -4,6 +4,7 @@
 #include "script/script.h"
 
 #include "map/check.h"
+#include "map/sky_flight.h"
 
 #include "build/compile.h"
 #include "core/file_io.h"
@@ -75,6 +76,24 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
     fs::create_directories(maps, ec);
     if (ec) return Error{ErrorCode::access_denied, "the folder for maps cannot be made: " + ec.message(), path_to_utf8(maps), "Choose another home folder in the game settings."};
     if (auto status = copy_changed(bsp, maps / (name + ".bsp"), 1); !status) return status.error();
+    std::vector<std::string> warnings;
+    // How high the sky is. With one beside the map file, that one is used.
+    const std::string heights = name + "_tracemap.tga";
+    if (const fs::path own = source_map.empty() ? fs::path() : source_map.parent_path() / (path_to_utf8(source_map.stem()) + "_tracemap.tga"); !own.empty() && fs::is_regular_file(own, ec)) {
+        if (auto status = copy_changed(own, maps / heights, 1); !status) return status.error();
+    } else if (const auto data = read_file(bsp, 512ull << 20)) {
+        if (const auto seen = read_sky_heights(*data)) {
+            const std::string picture = write_tracemap(*seen);
+            if (const auto old = read_file(maps / heights, 1 << 20); !old || *old != picture) {
+                if (auto status = save_file(maps / heights, picture, {.backups = 1}); !status) return status.error();
+            }
+            if (seen->covered * 50 > seen->open && profile.kind == GameKind::etlegacy) {
+                char place[96];
+                std::snprintf(place, sizeof place, "%.0f %.0f %.0f", seen->cover.x, seen->cover.y, seen->cover.z);
+                warnings.push_back("Something solid is above the sky, for example at " + std::string(place) + ". Mortar shells that fly there vanish in ET: Legacy. Delete what is above the sky, or make the sky the highest thing there.");
+            }
+        } else if (seen.error().code != ErrorCode::corrupt) warnings.push_back("Mortars may lose their shells at the sky: " + seen.error().text());
+    }
     // Light that does not fit into the map is beside it.
     for (fs::directory_iterator at(work / name, ec), end; !ec && at != end; at.increment(ec)) {
         std::error_code own;
@@ -105,7 +124,6 @@ Result<std::vector<std::string>> install_map(const fs::path& bsp, const std::str
     const fs::path arena = output / "etmain" / "scripts" / (name + ".arena");
     const fs::path own_arena = source_map.empty() ? fs::path() : source_map.parent_path() / (path_to_utf8(source_map.stem()) + ".arena");
     const bool has_own = !own_arena.empty() && fs::is_regular_file(own_arena, ec);
-    std::vector<std::string> warnings;
     GameProfile seen = profile;
     seen.home_path = output;
     seen.extra_folders.clear();

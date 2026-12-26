@@ -1,5 +1,6 @@
 #include "map/check.h"
 #include "map/site.h"
+#include "map/sky_flight.h"
 #include "map/blocker.h"
 #include "map/solid.h"
 
@@ -90,6 +91,7 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
     // The same function ends the game with "No spawnpoints found".
     if (catalogue && spawn != 0 && !area) add(Severity::error, spawn, "The map has no spawn area (team_WOLF_objective). The game stops when a player joins.", Fix::add_spawn_area);
     if (catalogue && spawn != 0 && !has_view(map)) add(Severity::error, spawn, "The map has no view for spectators and for the end of a round (info_player_intermission). The game stops when it needs one.", Fix::add_view);
+    Aabb whole;
     std::vector<Aabb> clips; // made by hand, to stop players at a model
     std::unordered_multimap<std::uint64_t, const Brush*> solids;
     solids.reserve(stats.brushes);
@@ -145,6 +147,7 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             }
             if (!shape.usable()) continue;
             const Vec3 size = shape.bounds.size();
+            whole.add(shape.bounds.min), whole.add(shape.bounds.max);
             if (const auto stops = blocks_of(map, *p); stops && stops->players) clips.push_back(shape.bounds);
             else if (stops) {
                 if (std::string why = bullet_wall_problem(entity, *brush, game); !why.empty()) add(Severity::warning, p->id, std::move(why));
@@ -156,6 +159,11 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             if (!twice) solids.emplace(key, brush);
             else add(Severity::warning, p->id, "Another brush has exactly the same shape and place.", Fix::remove_object);
         }
+    }
+    // G_RunMissile in g_missile.c deletes a shell that leaves this area above the sky.
+    if (const auto flight = map.entities.empty() ? std::nullopt : area_of(map.entities[0]); flight && !whole.empty()) {
+        if (!flight->valid()) add(Severity::warning, map.entities[0].id, "mapcoordsmins must be the upper left corner of the map and mapcoordsmaxs the lower right one. Now mortar shells vanish at the sky. Take the picture of the command map again in the Release window.");
+        else if (whole.min.x < flight->left - 64 || whole.max.x > flight->right + 64 || whole.min.y < flight->bottom - 64 || whole.max.y > flight->top + 64) add(Severity::info, map.entities[0].id, "The map is larger than its command map. Mortar shells vanish outside of it. Take the picture of the command map again in the Release window.");
     }
     std::size_t soft = 0;
     for (const Entity& entity : map.entities) {

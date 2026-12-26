@@ -8,6 +8,7 @@
 #include "map/prefab.h"
 #include "map/scene.h"
 #include "map/sky.h"
+#include "map/sky_flight.h"
 #include "map/terrain.h"
 #include "script/trace.h"
 #include "model_builder.h"
@@ -133,6 +134,11 @@ TEST_CASE("The compiled ground can be read with its light, portals and visibilit
     spawn.id = r.map.next_id++;
     for (const auto& [k, v] : {std::pair("classname", "team_CTF_bluespawn"), std::pair("origin", "512 512 64"), std::pair("spawnflags", "2")}) spawn.keys.push_back({k, v, {}, {}, {}});
     r.map.entities.push_back(spawn);
+    // A roof above a part of the sky.
+    auto roof = std::make_shared<Primitive>();
+    roof->id = r.map.next_id++;
+    roof->data = make_box({0, 0, 900}, {256, 1024, 916}, r.map.shaders.intern("test/rock"));
+    r.map.entities[0].primitives.push_back(roof);
     r.name = "ground";
     r.compiler = compiler;
     r.profile.base_path = dir / "game";
@@ -169,6 +175,33 @@ TEST_CASE("The compiled ground can be read with its light, portals and visibilit
         REQUIRE(text);
         CHECK(parse_portals(*text));
     }
+    // The way of a mortar shell above the sky.
+    const auto area = area_of(r.map.entities[0]);
+    REQUIRE(area);
+    CHECK(area->valid());
+    CHECK(area->right - area->left == area->top - area->bottom);
+    CHECK((area->left < 0 && area->right > 1024 && area->bottom < 0 && area->top > 1024));
+    const auto heights = read_sky_heights(*data);
+    REQUIRE(heights);
+    const auto cell = [&](double x, double y) { return static_cast<std::size_t>(std::lround((area->top - y) / (area->top - area->bottom) * 256) * 256 + std::lround((x - area->left) / (area->right - area->left) * 256)); };
+    CHECK(heights->sky[cell(512, 512)] == Catch::Approx(512).margin(1));
+    CHECK(heights->ground[cell(512, 512)] == Catch::Approx(0).margin(1));
+    CHECK(heights->sky[cell(area->left + 4, 512)] == SkyHeights::none);
+    CHECK(heights->covered > heights->open / 6);
+    CHECK(heights->covered < heights->open / 3);
+    CHECK(heights->cover.z == Catch::Approx(900));
+    // Read as BG_LoadTraceMap in bg_tracemap.c does.
+    const std::string picture_of = write_tracemap(*heights);
+    REQUIRE(picture_of.size() == 18 + 256 * 256 * 4 + 26);
+    CHECK(static_cast<int>(picture_of[2]) == 2);
+    CHECK(static_cast<int>(picture_of[16]) == 32);
+    std::int32_t numbers[6];
+    std::memcpy(numbers, picture_of.data() + 18, sizeof numbers);
+    const std::size_t from = 18 + ((255 - cell(512, 512) / 256) * 256 + cell(512, 512) % 256) * 4;
+    const float seen = static_cast<float>(numbers[4]) + static_cast<float>(static_cast<unsigned char>(picture_of[from])) * static_cast<float>(numbers[5] - numbers[4]) / 254;
+    CHECK(seen <= 512.01f);
+    CHECK(seen > 500);
+    CHECK(static_cast<unsigned char>(picture_of[from + 3]) == 255);
     // Damaged ones never crash.
     std::mt19937 random(7);
     for (int i = 0; i < 300; ++i) {
@@ -180,6 +213,7 @@ TEST_CASE("The compiled ground can be read with its light, portals and visibilit
         if (random() % 4 == 0) bad.resize(random() % bad.size());
         if (const auto read = parse_bsp(bad)) {
             static_cast<void>(read->cluster_at({1, 2, 3}));
+            if (i % 5 == 0) static_cast<void>(read_sky_heights(bad));
             static_cast<void>(read->light_at({1, 2, 3}));
             for (const int c : {-1, 0, 1, 100000}) static_cast<void>(read->visible_indices(c));
         }
@@ -415,4 +449,39 @@ TEST_CASE("The light of a sky can be changed", "[sky]") {
     MapEdit edit(g.document, "Reset");
     REQUIRE(reset_sky_light(edit, "test/sky"));
     CHECK(sky_lights(g.document.content()).empty());
+}
+
+TEST_CASE("The compiler gets an area for the map unless it has one", "[build]") {
+    MapDocument document;
+    MapContent map = document.content();
+    REQUIRE_FALSE(add_map_area(map)); // nothing in it
+    auto box = std::make_shared<Primitive>();
+    box->id = map.next_id++;
+    box->data = make_box({-100, 0, 0}, {900, 300, 64}, map.shaders.intern("test/wall"));
+    map.entities[0].primitives.push_back(box);
+    REQUIRE(add_map_area(map));
+    CHECK(*map.entities[0].find("mapcoordsmins") == "-192 704");
+    CHECK(*map.entities[0].find("mapcoordsmaxs") == "960 -448");
+    CHECK_FALSE(add_map_area(map));
+    // One that is upside down is no area.
+    for (KeyValue& kv : map.entities[0].keys) if (kv.key == "mapcoordsmins") kv.value = "-192 -704";
+    CHECK(add_map_area(map));
+}
+
+// Tells what a shell meets above the sky of any compiled map.
+TEST_CASE("The sky of a given map", "[.][skyof]") {
+    const char* file = std::getenv("SPLINE_BSP");
+    if (!file) SKIP("SPLINE_BSP is not set.");
+    const auto data = read_file(path_from_utf8(file), 1 << 29);
+    REQUIRE(data);
+    const auto start = std::chrono::steady_clock::now();
+    const auto heights = read_sky_heights(*data);
+    INFO((heights ? std::string() : heights.error().text()));
+    REQUIRE(heights);
+    const auto range = [](const std::vector<float>& all) {
+        float low = SkyHeights::none, high = -SkyHeights::none;
+        for (const float v : all) if (v != SkyHeights::none) low = std::min(low, v), high = std::max(high, v);
+        return std::to_string(low) + " to " + std::to_string(high);
+    };
+    std::printf("open %zu, covered %zu near %g %g %g, sky %s, ground %s, %lld ms\n", heights->open, heights->covered, heights->cover.x, heights->cover.y, heights->cover.z, range(heights->sky).c_str(), range(heights->ground).c_str(), static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
 }

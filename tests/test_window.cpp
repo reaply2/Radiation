@@ -4172,3 +4172,97 @@ TEST_CASE("The World tab with the real map", "[.][realworld]") {
     look("salzburg_hills", {13.0470, 47.7985}, 13, WorldLayer::streets, true);
     look("salzburg_satellite", {13.0470, 47.7985}, 13, WorldLayer::satellite, true);
 }
+
+// Shells of the real game: with the area that the game takes when a map says nothing,
+// with the one that the editor adds, and below a roof that is above the sky.
+TEST_CASE("Shells fly over the sky of the real game", "[.][realmortar]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    for (const bool ours : {false, true}) {
+        Window w(game);
+        Editor& editor = w.app->editor();
+        Play& play = w.app->workbench().play();
+        const std::filesystem::path home = path_from_utf8(folder) / (ours ? "after" : "before");
+        GameProfile& profile = editor.settings.profiles[0];
+        REQUIRE(profile.kind == GameKind::etlegacy);
+        profile.home_path = home;
+        editor.new_map();
+        REQUIRE(w.app->settle(60));
+        REQUIRE(editor.edit("Field", [&](MapEdit& e) -> Status {
+            const ShaderId wall = e.shader("egypt_floor_sd/stonefloor03"), sky = e.shader("skies/sd_siwa");
+            const ObjectId world = editor.document().content().entities[0].id;
+            const auto box = [&](Vec3 low, Vec3 high, ShaderId with) { return e.add_primitive(world, make_box(low, high, with)); };
+            for (const auto& made : {box({-2048, -2048, -16}, {2048, 2048, 0}, wall), box({-2048, -2048, 512}, {2048, 2048, 528}, sky), box({-2064, -2048, 0}, {-2048, 2048, 512}, wall), box({2048, -2048, 0}, {2064, 2048, 512}, wall),
+                                     box({-2048, -2064, 0}, {2048, -2048, 512}, wall), box({-2048, 2048, 0}, {2048, 2064, 512}, wall), box({0, 700, 1800}, {600, 1300, 1816}, wall)}) if (!made) return made.error();
+            const auto point = [&](const char* what, const char* name, const char* target, const char* origin) -> Status {
+                const auto id = e.add_entity(what);
+                if (!id) return id.error();
+                for (const auto& [k, v] : {std::pair("targetname", name), std::pair("target", target), std::pair("origin", origin)}) {
+                    if (*v) if (auto s = e.set_key(*id, k, v); !s) return s;
+                }
+                return {};
+            };
+            for (const auto& [n, y] : {std::pair("free", "0"), std::pair("roof", "1000")}) {
+                if (auto s = point("shooter_mortar", (std::string("shoot_") + n).c_str(), (std::string("top_") + n).c_str(), (std::string("-1500 ") + y + " 32").c_str()); !s) return s;
+                if (auto s = point("info_notnull", (std::string("top_") + n).c_str(), "", (std::string("0 ") + y + " 400").c_str()); !s) return s;
+            }
+            const auto manager = e.add_entity("script_multiplayer");
+            if (!manager) return manager.error();
+            if (auto s = e.set_key(*manager, "scriptname", "game_manager"); !s) return s;
+            if (auto s = e.set_key(*manager, "origin", "0 0 64"); !s) return s;
+            if (ours) return {};
+            if (auto s = e.set_key(world, "mapcoordsmins", "-128 128"); !s) return s; // SP_worldspawn in g_spawn.c
+            return e.set_key(world, "mapcoordsmaxs", "128 -128");
+        }));
+        w.app->workbench().actions().run("play.compile");
+        for (int i = 0; i < 30 && play.busy(); ++i) w.app->settle(10);
+        REQUIRE(play.good());
+        CHECK(std::filesystem::exists(home / "etmain" / "maps" / "untitled_tracemap.tga"));
+        REQUIRE(save_file(home / "etmain" / "maps" / "untitled.script", "game_manager\n{\n\tspawn\n\t{\n\t\twait 3000\n\t\talertentity shoot_free\n\t\talertentity shoot_roof\n\t}\n}\n", {.backups = 0}));
+        std::error_code ec;
+        std::filesystem::create_directories(home / "legacy", ec);
+        REQUIRE(save_file(home / "legacy" / "shells.lua", R"(local seen, ended, lifted = {}, 0, false
+function et_RunFrame(time)
+  -- The shells turn in a place above the sky, where no entity of a map can be.
+  for i = 64, 1021 do
+    local name = not lifted and et.gentity_get(i, "inuse") and et.gentity_get(i, "targetname")
+    if name == "top_free" then et.gentity_set(i, "s.origin", {0, 0, 1500}) end
+    if name == "top_roof" then et.gentity_set(i, "s.origin", {0, 1000, 1500}) end
+  end
+  lifted = true
+  for i = 64, 1021 do
+    local shell = et.gentity_get(i, "inuse") and et.gentity_get(i, "s.weapon") == 17 and et.gentity_get(i, "classname") ~= "shooter_mortar"
+    local s = seen[i]
+    if shell and et.gentity_get(i, "s.eType") ~= 0 then
+      local p = et.gentity_get(i, "r.currentOrigin")
+      if not s then s = { y = p[2] < 500 and "free" or "roof", top = 0 }; seen[i] = s end
+      s.x, s.z = p[1], p[3]
+      if p[3] > s.top then s.top = p[3] end
+    elseif s then
+      et.G_Print(string.format("SHELL %s %s x %.0f z %.0f top %.0f\n", s.y, shell and "exploded" or "vanished", s.x, s.z, s.top))
+      seen[i] = nil
+      ended = ended + 1
+      if ended == 2 then et.G_Print("SHELLS DONE\n") end
+    end
+  end
+end
+)", {.backups = 0}));
+        profile.executable = path_from_utf8(server);
+        auto command = launch_command(profile, "untitled", home, editor.settings.play);
+        REQUIRE(command);
+        command->hidden = true;
+        auto& a = command->arguments;
+        a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "developer", "1", "+set", "lua_modules", "shells.lua", "+set", "logfile", "2"});
+        std::string output;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+        while (output.find("SHELLS DONE") == std::string::npos && std::chrono::steady_clock::now() < end) {
+            output.clear();
+            static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end || output.find("SHELLS DONE") != std::string::npos; }));
+        }
+        INFO(output);
+        CHECK(output.find(ours ? "SHELL free exploded" : "SHELL free vanished") != std::string::npos);
+        CHECK(output.find("SHELL roof vanished") != std::string::npos);
+        for (std::size_t at = output.find("SHELL "); at != std::string::npos; at = output.find("SHELL ", at + 1)) std::printf("%s: %s\n", ours ? "after" : "before", output.substr(at, output.find('\n', at) - at).c_str());
+        for (const std::string& warning : play.warnings()) std::printf("%s: %s\n", ours ? "after" : "before", warning.c_str());
+    }
+}

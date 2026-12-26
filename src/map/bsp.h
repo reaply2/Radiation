@@ -21,6 +21,7 @@ struct BspSurface {
     std::uint32_t first = 0, count = 0; // in indices
     bool moves = false;                 // of a door and the like, always drawn
     bool sky = false;
+    bool curved = false;                // a patch
     std::uint32_t shader = 0;           // in shaders
 };
 struct BspMap {

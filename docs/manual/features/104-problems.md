@@ -26,6 +26,7 @@ Look here before you play, and each time that something looks strange in the gam
 | Cannot be seen in the game | Its texture is one that the game does not draw, such as sky or caulk on a door |
 | A name that leads nowhere | A button starts something that does not exist |
 | Crates outside of their area | Engineers could not build there |
+| The map is larger than its command map | Mortar shells vanish over the new part. See [Mortars](mortars) |
 | Missing files | Textures and models that nobody can find. They are at the end of the list |
 
 ## Something is in the editor, but not in the game?
