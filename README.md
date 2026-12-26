@@ -97,7 +97,7 @@ You need GCC 13 or newer, or Clang 17 or newer, and CMake 3.28 or newer. On Ubun
 
 ```sh
 sudo apt install build-essential git cmake ninja-build pkg-config curl zip unzip tar python3-venv \
-  autoconf autoconf-archive automake libtool \
+  autoconf autoconf-archive automake libtool libltdl-dev \
   libx11-dev libxext-dev libxft-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
   libwayland-dev libxkbcommon-dev libegl1-mesa-dev libibus-1.0-dev
 git clone https://github.com/reaply2/Radiation.git
