@@ -317,6 +317,33 @@ void own_game(const TempDir& dir) {
         for (const double y : {-52.0, 40.0}) add_box(m, rust, {-9, y, -21}, {9, y + 12, 21}), add_box(m, rust, {-21, y, -9}, {21, y + 12, 9}), add_box(m, rust, {-16, y, -16}, {16, y + 12, 16});
         add_box(m, dark, {-3, -40, -3}, {3, 40, 3});
     });
+    // A machine gun with its sandbags, cabinets, and the case of a command post, closed and open
+    model("models/mapobjects/weapons/mg42b.md3", [&](Model& m) {
+        add_box(m, dark, {-3, -3, 0}, {3, 3, 40});
+        add_box(m, dark, {-20, -14, 0}, {20, -10, 4}), add_box(m, dark, {-20, 10, 0}, {20, 14, 4}), add_box(m, dark, {-4, -14, 0}, {4, 14, 5});
+    });
+    model("models/multiplayer/mg42/mg42.md3", [&](Model& m) {
+        add_box(m, metal, {-14, -3, -4}, {14, 3, 4}), add_box(m, metal, {14, -1.5, -1}, {38, 1.5, 2}), add_box(m, dark, {-35, -2, -6}, {-14, 2, 2}), add_box(m, wood, {-6, 3, -4}, {6, 9, 3});
+    });
+    model("models/mapobjects/miltary_trim/sandbag1_45.md3", [&](Model& m) {
+        for (int row = 0; row < 3; ++row) for (int i = 0; i < 4; ++i) {
+            const double x = -56 + i * 27 + (row % 2) * 4, z = row * 11;
+            add_box(m, wood, {x, -10 + std::abs(i - 1.5) * 6, z}, {x + 25, 8 + std::abs(i - 1.5) * 6, z + 10});
+        }
+    });
+    for (const char* cabinet : {"stand_health", "stand_ammo"}) model(std::string("models/mapobjects/supplystands/") + cabinet + ".md3", [&](Model& m) {
+        const bool health = std::string(cabinet) == "stand_health";
+        add_box(m, health ? wood : metal, {-6, -18, 0}, {7, 18, 58});
+        for (const double z : {8.0, 24.0, 40.0}) add_box(m, health ? rust : dark, {7, -12, z}, {9, 12, z + 10});
+    });
+    for (const char* kind : {"neutralclosed", "axisclosed", "alliedclosed"}) model(std::string("models/mapobjects/radios_sd/compost") + kind + ".md3", [&](Model& m) {
+        add_box(m, wood, {-28, -12, 0}, {28, 12, 66}), add_box(m, dark, {-1, -13, 2}, {1, -12, 64}), add_box(m, metal, {-6, -14, 30}, {6, -12, 38});
+    });
+    for (const char* kind : {"axisopened", "alliedopened"}) model(std::string("models/mapobjects/radios_sd/compost") + kind + ".md3", [&](Model& m) {
+        add_box(m, wood, {-28, 6, 0}, {28, 12, 66}), add_box(m, wood, {-28, -10, 0}, {28, 6, 24});
+        add_box(m, metal, {-22, -8, 24}, {4, 6, 46}), add_box(m, dark, {8, -6, 24}, {22, 6, 38});
+        add_box(m, dark, {-44, -12, 0}, {-28, -8, 66}), add_box(m, dark, {28, -12, 0}, {44, -8, 66});
+    });
     model("models/mapobjects/tanks_sd/churchhill.md3", tank(false));
     model("models/mapobjects/tanks_sd/churchhill_broken.md3", tank(true));
     model("models/mapobjects/tank_sm/churchhill_broken.md3", tank(true));
@@ -685,6 +712,43 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
         editor.select({});
         if (!axis) w.map("team-base");
     }
+    // A base with everything
+    {
+        const auto before = editor.document().history().state();
+        const BaseSpec usual = quick.base;
+        editor.select({});
+        w.look({0, -390, 250}, 90, -32);
+        w.run("tool.base");
+        quick.base.axis = true, quick.base.cabinets = true, quick.base.post = true, quick.base.nests = 2;
+        w.click(w.at({0, 40, 0}));
+        for (int i = 0; i < 100 && quick.busy(); ++i) w.app->settle(0.1);
+        w.rest();
+        editor.select({});
+        w.map("team-base-with");
+        quick.base = usual;
+        while (editor.document().history().state() != before && editor.document().history().can_undo()) w.run("edit.undo");
+    }
+    // A command post at a wall, and guns
+    w.look({-700, 60, 170}, 90, -18);
+    w.run("tool.command_post");
+    quick.post.who = Builders::both;
+    w.mouse(w.at({-700, 400, 60}));
+    w.map("command-post");
+    w.look({-130, -330, 210}, 62, -32);
+    w.run("tool.mg_nest");
+    w.start_drag(w.at({0, -80, 0}), w.at({80, 120, 0}));
+    w.map("mg42-nest-1");
+    w.mouse(w.at({80, 120, 0}), SDL_BUTTON_LEFT, false);
+    w.rest();
+    w.run("edit.undo");
+    w.run("tool.mg_nest");
+    quick.nest.ready = false;
+    w.drag(w.at({0, -80, 0}), w.at({80, 120, 0}));
+    w.rest();
+    editor.select({});
+    w.map("mg42-nest-2");
+    w.run("edit.undo");
+    editor.select({});
     w.look({-450, -190, 100}, -90, -14);
     w.run("tool.supplies");
     w.mouse(w.at({-450, -400, 50}));

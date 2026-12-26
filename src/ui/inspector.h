@@ -28,6 +28,9 @@ private:
     void draw_placement();
     void draw_stairs(const FoundStairs& found);
     void draw_fence(const FoundFence& found);
+    void draw_post(const FoundPost& found);
+    void draw_base(const FoundBase& found);
+    std::string post_name_, base_name_; // while they are typed
     void draw_entity(ObjectId id);
     void draw_key(const EntityClass* known, const std::string& key, const std::string& value);
     void draw_surfaces();
@@ -61,6 +64,8 @@ private:
         std::optional<BuildingSite> site;
         std::optional<FoundStairs> stairs; // when only these are selected
         std::optional<FoundFence> fence;
+        std::optional<FoundPost> post;  // that the first one belongs to
+        std::optional<FoundBase> base;
         std::optional<Vehicle> vehicle; // that the first one belongs to
         std::optional<VehicleSettings> settings;
     };

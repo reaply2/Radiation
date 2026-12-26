@@ -820,7 +820,8 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
             for (const KeyValue& kv : entity.keys) {
                 const auto it = renamed.find(kv.value);
                 const bool rename = it != renamed.end() && (kv.key == "targetname" || is_link(kv.key));
-                if (const auto group = kv.key == "_group" ? new_groups.find(kv.value) : new_groups.end(); group != new_groups.end()) {
+                if (kv.key == "_base" && !new_groups.contains(kv.value)) continue; // the base itself was not copied
+                if (const auto group = kv.key == "_group" || kv.key == "_base" ? new_groups.find(kv.value) : new_groups.end(); group != new_groups.end()) {
                     if (auto s = set_key(owner, kv.key, group->second); !s) return s.error();
                     continue;
                 }

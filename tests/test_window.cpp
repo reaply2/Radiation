@@ -3532,7 +3532,7 @@ TEST_CASE("F1 opens the page of what is in hand, and the manual lists every comm
     };
     for (const auto& [tool, expected] : {std::pair("tool.select", "select"), std::pair("tool.rotate", "rotate"), std::pair("tool.faces", "faces"), std::pair("tool.points", "corners"), std::pair("tool.cut", "cut"), std::pair("tool.paint", "texture"),
                                          std::pair("tool.opening", "door"), std::pair("tool.room", "room"), std::pair("tool.block", "block"), std::pair("tool.ramp", "stairs"), std::pair("tool.stairs", "stairs"), std::pair("tool.spiral", "spiral-stairs"), std::pair("tool.cone", "round-shapes"),
-                                         std::pair("tool.curve", "round-shapes"), std::pair("tool.path", "path"), std::pair("tool.terrain", "ground"), std::pair("tool.site", "buildable"), std::pair("tool.base", "team-base"), std::pair("tool.supplies", "cabinets"), std::pair("tool.fence", "fence"), std::pair("place.light", "things")}) {
+                                         std::pair("tool.curve", "round-shapes"), std::pair("tool.path", "path"), std::pair("tool.terrain", "ground"), std::pair("tool.site", "buildable"), std::pair("tool.base", "team-base"), std::pair("tool.supplies", "cabinets"), std::pair("tool.command_post", "objective-post"), std::pair("tool.mg_nest", "mg42-nest"), std::pair("tool.fence", "fence"), std::pair("place.light", "things")}) {
         ImGui::SetWindowFocus("Map");
         w.run(tool);
         w.app->settle(5);
@@ -4482,6 +4482,114 @@ TEST_CASE("Bases, cabinets and fences take few clicks", "[window][build][quick]"
     CHECK(find_stairs(editor.document(), editor.selection())[0].stairs.railing);
 }
 
+TEST_CASE("Command posts and nests are placed with a click and change later", "[window][quick]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    const char* folder = std::getenv("SPLINE_KEEP_PICTURES");
+    const auto keep = [&](const char* name) { if (folder) w.app->settle(0.2), w.keep((std::string(folder) + "/" + name + ".png").c_str()); };
+    const auto count = [&](std::string_view kind) {
+        const auto& all = editor.document().content().entities;
+        return std::count_if(all.begin(), all.end(), [&](const Entity& e) { return e.classname() == kind; });
+    };
+    REQUIRE(editor.edit("Room", [&](MapEdit& e) -> Status {
+        ShapeSpec s;
+        s.kind = ShapeKind::room, s.wall = 16;
+        s.box = {{-600, -400, 0}, {600, 400, 192}};
+        const auto made = add_shape(editor.document(), e, s, {"test/wall", "", ""});
+        return made ? Status() : Status(made.error());
+    }));
+    w.app->settle(0.2);
+    Tools& tools = w.app->workbench().views().tools();
+    const auto post = [&] { return find_post(editor.document(), editor.script.graph(), editor.selection().empty() ? 0 : editor.selection()[0]); };
+    const auto press = [&](const char* section, const char* name) {
+        ImGui::SetWindowFocus("Inspector");
+        w.app->settle(0.1);
+        ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+        REQUIRE(inspector);
+        ImGui::ActivateItemByID(ImHashStr(name, 0, inspector->GetID(section)));
+        for (int i = 0; i < 2; ++i) w.app->draw_frame(1, 0.016f);
+        w.app->settle(0.1);
+    };
+    w.look({0, -200, 100}, 90, -10);
+    w.run("tool.command_post");
+
+    tools.quick.post.who = Builders::axis;
+    w.mouse(w.at({0, 400, 60}));
+    keep("post-tool");
+    w.click(w.at({0, 400, 60}));
+    REQUIRE(post());
+    CHECK(post()->spec.who == Builders::axis);
+    CHECK(post()->spec.yaw == 270);
+    CHECK(post()->spec.place.y == 380);
+    CHECK(count("func_constructible") == 1);
+    CHECK(tools.tool() == Tool::select);
+    keep("post");
+    const std::size_t nodes = editor.script.graph().nodes.size();
+    CHECK(nodes > 0);
+    // The Inspector changes who can build it.
+    press("post", "Both teams");
+    REQUIRE(post());
+    CHECK(post()->spec.who == Builders::both);
+    CHECK(count("func_constructible") == 2);
+    CHECK(editor.script.graph().nodes.size() > nodes);
+    keep("post-both");
+    editor.undo();
+    CHECK(count("func_constructible") == 1);
+    CHECK(editor.script.graph().nodes.size() == nodes);
+    editor.undo();
+    CHECK(count("func_constructible") == 0);
+    // A gun that shoots to where the mouse was dragged
+    w.look({0, -390, 180}, 90, -35);
+    w.run("tool.mg_nest");
+    w.drag(w.at({-100, -100, 0}), w.at({60, -100, 0}));
+    REQUIRE(post());
+    CHECK(post()->spec.ready);
+    CHECK(post()->spec.yaw == 0);
+    CHECK(count("misc_mg42") == 1);
+    CHECK(count("func_constructible") == 0);
+    keep("nest");
+    press("post", "Engineers build it first");
+    REQUIRE(post());
+    CHECK_FALSE(post()->spec.ready);
+    CHECK(count("func_constructible") == 2);
+    CHECK(count("misc_constructiblemarker") == 1);
+    keep("nest-build");
+    // A base with everything, that changes its team later
+    editor.undo(), editor.undo();
+    CHECK(count("misc_mg42") == 0);
+    w.look({-300, -390, 180}, 90, -35);
+    w.run("tool.base");
+    auto& base = tools.quick.base;
+    base.axis = true, base.count = 6, base.cabinets = base.post = true, base.nests = 1;
+    keep("base-tool");
+    w.click(w.at({-300, -60, 0}));
+    for (int i = 0; i < 50 && tools.quick.busy(); ++i) w.app->settle(0.1);
+    CHECK(count("team_CTF_redspawn") == 6);
+    CHECK(count("misc_cabinet_health") == 1);
+    CHECK(count("func_constructible") == 1);
+    CHECK(count("misc_mg42") == 1);
+    w.look({-500, -390, 180}, 50, -28);
+    keep("base-all");
+    press("base", "Allies");
+    CHECK(count("team_CTF_redspawn") == 0);
+    CHECK(count("team_CTF_bluespawn") == 6);
+    CHECK(editor.selection().size() == 7);
+    keep("base-allies");
+    editor.undo();
+    CHECK(count("team_CTF_redspawn") == 6);
+    editor.undo();
+    CHECK(count("misc_mg42") + count("team_CTF_redspawn") + count("func_constructible") == 0);
+    base.capture = true;
+    w.look({-300, -390, 180}, 90, -35);
+    w.run("tool.base");
+    w.click(w.at({-300, -60, 0}));
+    for (int i = 0; i < 50 && tools.quick.busy(); ++i) w.app->settle(0.1);
+    CHECK(count("team_WOLF_checkpoint") == 1);
+    CHECK(count("team_CTF_bluespawn") == 6);
+    CHECK(count("func_constructible") == 2);
+    keep("base-capture");
+}
+
 TEST_CASE("The real game loads bases, cabinets, fences and small detail", "[.][realquick]") {
     const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
     if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
@@ -4599,6 +4707,119 @@ end
     CHECK(output.find("THING trigger_ammo 2") != std::string::npos);
     for (std::size_t at = output.find("AREA "); at != std::string::npos; at = output.find("AREA ", at + 1)) std::printf("%s\n", output.substr(at, output.find('\n', at) - at).c_str());
     for (std::size_t at = output.find("THING "); at != std::string::npos; at = output.find("THING ", at + 1)) std::printf("%s\n", output.substr(at, output.find('\n', at) - at).c_str());
+}
+
+TEST_CASE("The real game builds and destroys command posts and nests", "[.][realposts]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "home";
+    GameProfile& profile = editor.settings.profiles[0];
+    profile.home_path = home;
+    editor.new_map();
+    REQUIRE(w.app->settle(60));
+    REQUIRE(editor.edit_both("Hall", [&](MapEdit& e, Graph& g) -> Status {
+        ShapeSpec s;
+        s.kind = ShapeKind::room, s.box = {{-1400, -700, 0}, {1400, 700, 320}};
+        if (const auto made = add_shape(editor.document(), e, s, {"egypt_walls_sd/stucco03", "egypt_floor_sd/floor_c06", ""}); !made) return made.error();
+        for (const double x : {-1000.0, -300.0, 300.0, 1000.0}) {
+            const auto light = add_point_entity(e, *editor.catalogue, "light", {x, 0, 280});
+            if (!light) return light.error();
+            if (auto k = e.set_key(*light, "light", "3000"); !k) return k;
+        }
+        for (const bool axis : {true, false}) {
+            BaseSpec base;
+            base.axis = axis, base.place = {axis ? -1100.0 : 1100.0, 0, 0};
+            base.cabinets = base.post = true, base.nests = 1, base.capture = !axis;
+            const auto plan = plan_base(NavWorld::build(editor.document().content(), surface_by_name), editor.document().content(), base);
+            if (!plan) return plan.error();
+            if (!plan->missing.empty()) return Error{ErrorCode::internal, plan->missing, "", ""};
+            if (const auto made = add_whole_base(editor.document(), e, *editor.catalogue, g, base, *plan); !made) return made.error();
+        }
+        PostSpec p;
+        p.kind = PostKind::nest, p.ready = false, p.name = "Church Nest", p.who = Builders::axis, p.place = {-100, -350, 0}, p.yaw = 30;
+        if (const auto made = add_post(p, editor.document(), e, *editor.catalogue, g); !made) return made.error();
+        p.who = Builders::both, p.name = "Market Nest", p.place = {-100, 350, 0}, p.yaw = 0;
+        if (const auto made = add_post(p, editor.document(), e, *editor.catalogue, g); !made) return made.error();
+        // Without players: the script builds it, as an engineer would.
+        add_script_text(g, "game_manager\n{\n\ttrigger try\n\t{\n\t\twait 4000\n\t\tconstruct church_nest_1\n\t\tconstruct command_post_1\n\t\tconstruct market_nest_1\n\t}\n}\nhelper\n{\n\tspawn\n\t{\n\t\twait 1000\n\t\ttrigger game_manager try\n\t}\n}\n");
+        const auto helper = e.add_entity("info_notnull");
+        if (!helper) return helper.error();
+        if (auto k = e.set_key(*helper, "origin", "0 0 64"); !k) return k;
+        return e.set_key(*helper, "scriptname", "helper");
+    }));
+    script_settle(w);
+    for (const GraphProblem& p : editor.script.checked().problems) std::printf("PROBLEM %s %s\n", p.message.c_str(), p.hint.c_str());
+    w.run("play.compile");
+    for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+    INFO(play.verdict());
+    REQUIRE(play.good());
+    for (const std::string& warning : play.warnings()) std::printf("WARNING %s\n", warning.c_str());
+    editor.select({});
+    w.run("view.game");
+    for (const auto& [name, at, yaw, pitch] : {std::tuple("nests", Vec3{250, -150, 130}, 205.0, -14.0), std::tuple("behind", Vec3{-330, -480, 120}, 35.0, -16.0), std::tuple("axis-base", Vec3{-500, -500, 220}, 145.0, -18.0), std::tuple("allied-base", Vec3{500, 500, 220}, -35.0, -18.0)}) {
+        w.look(at, yaw, pitch);
+        w.app->settle(5);
+        w.keep((std::string(folder) + "/" + name + ".png").c_str());
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(home / "legacy", ec);
+    REQUIRE(save_file(home / "legacy" / "posts.lua", R"(local frames = 0
+local function show(when)
+  for i = 64, 1021 do
+    if et.gentity_get(i, "inuse") then
+      local c = et.gentity_get(i, "classname") or "?"
+      local n = et.gentity_get(i, "targetname") or ""
+      if c:find("misc_mg42") or c == "func_constructible" or n:find("_closed") or n:find("_open") or n:find("_materials") then
+        et.G_Print(string.format("%s %s %s %s state %d linked %s health %d frame %d damage %s\n", when, c, n, et.gentity_get(i, "scriptName") or "", et.gentity_get(i, "entstate"), tostring(et.gentity_get(i, "r.linked")), et.gentity_get(i, "health"), et.gentity_get(i, "s.frame"), tostring(et.gentity_get(i, "takedamage"))))
+      end
+    end
+  end
+end
+local function hurt(class, name, mod)
+  for i = 64, 1021 do
+    if et.gentity_get(i, "inuse") and et.gentity_get(i, "classname") == class and et.gentity_get(i, "targetname") == name then
+      et.G_Damage(i, 1022, 1022, 1000, 0, mod or 0)
+      return
+    end
+  end
+end
+function et_RunFrame(time)
+  frames = frames + 1
+  if frames == 40 then show("START") end
+  if frames == 200 then show("BUILT") hurt("misc_mg42base", "mg_nest_1_gun") hurt("misc_mg42base", "church_nest_1_gun") end
+  if frames == 210 then show("SHOT") hurt("func_constructible", "church_nest_1", et.MOD_SATCHEL) hurt("func_constructible", "command_post_1", et.MOD_SATCHEL) end
+  if frames == 260 then show("GONE") et.G_Print("POSTS DONE\n") end
+end
+)", {.backups = 0}));
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "lua_modules", "posts.lua", "+set", "logfile", "2", "+set", "g_scriptDebug", "1", "+set", "developer", "1"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    // The first start in a new folder only writes its settings and ends.
+    while (output.find("POSTS DONE") == std::string::npos && std::chrono::steady_clock::now() < end) {
+        output.clear();
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end || output.find("POSTS DONE") != std::string::npos; }));
+    }
+    static_cast<void>(save_file(path_from_utf8(folder) / "server.txt", output, {.backups = 0}));
+    CHECK(output.find("POSTS DONE") != std::string::npos);
+    const auto says = [&](const char* text) { return output.find(text) != std::string::npos; };
+    CHECK(says("START misc_mg42 mg_nest_1_gun  state 0 linked"));
+    CHECK(says("START misc_mg42 church_nest_1_gun  state 1 linked"));
+    CHECK(says("BUILT misc_mg42 church_nest_1_gun  state 0 linked"));
+    CHECK(says("BUILT misc_mg42 market_nest_1_gun  state 0 linked"));
+    CHECK(says("BUILT misc_gamemodel command_post_1_axis_open  state 0 linked"));
+    CHECK(says("SHOT misc_mg42 mg_nest_1_gun  state 0 linked 1 health 0 frame 2")); // broken, to repair with pliers
+    CHECK(says("GONE misc_mg42 church_nest_1_gun  state 1 linked 0 health 0 frame 0 damage 1")); // whole again for the next time
+    CHECK(says("GONE misc_gamemodel church_nest_1_materials  state 0 linked"));
+    CHECK(says("GONE misc_gamemodel command_post_1_closed  state 0 linked"));
+
 }
 
 TEST_CASE("Small detail leaves whole maps closed", "[.][realclosed]") {

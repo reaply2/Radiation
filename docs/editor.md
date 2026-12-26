@@ -100,6 +100,8 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Fence | | Click corner after corner. Enter makes it, Backspace takes the last point back |
 | Team base | | Click in the middle of the base |
 | Health and ammo | | Click a wall, or the floor beside one |
+| Command post | | Click a wall, or the floor beside one. Who can build it is above the map |
+| MG42 nest | | Press on the floor, drag to where it shoots, let go |
 | Cylinder, Cone, Arch, Curve | | Drag on the ground. Curve makes pipes, corners and smooth sheets |
 | Paint | U | Click a side. Alt+click takes the texture from a side |
 | Corners | P | Drag corners, edges or sides. On a curve, its points |

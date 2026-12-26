@@ -129,6 +129,10 @@ Status rename_group(MapEdit& edit, std::string_view name, std::string_view wante
             if (auto s = edit.set_key(part, group_key, fresh); !s) return s;
         }
     }
+    // What belongs to a base knows it by the name of its group, see team_base.h.
+    std::vector<ObjectId> linked;
+    for (const Entity& e : edit.document().content().entities) if (const std::string* base = e.find("_base"); base && *base == name) linked.push_back(e.id);
+    for (const ObjectId id : linked) if (auto s = edit.set_key(id, "_base", fresh); !s) return s;
     return {};
 }
 

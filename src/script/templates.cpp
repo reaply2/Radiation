@@ -1,4 +1,5 @@
 #include "script/templates.h"
+#include "script/post.h"
 
 #include "script/vehicle.h"
 #include "map/site.h"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <numbers>
 
 namespace spline {
 namespace {
@@ -77,7 +79,7 @@ const std::vector<TemplateInfo>& script_templates() {
         {"dynamite", "Blow up a wall", "The attackers plant dynamite to destroy it. It counts for winning.", "Old Wall", true, true},
         {"documents", "Steal documents", "The attackers carry something from one place to another. It counts for winning.", "Secret Documents", false, true},
         {"bridge", "Build a bridge", "Engineers of the attackers build it, and the others can blow it up again.", "Bridge", true, true},
-        {"command_post", "Command post", "Engineers of either team build it. Their team then loads its special weapons faster.", "Command Post", false, false},
+        {"command_post", "Command post", "Engineers build it, and their team then loads its special weapons faster. You choose which team can build it.", "Command Post", false, false},
         {"flag", "Capture a flag", "Who touches the flag gets the spawn points around it.", "Forward Flag", false, true},
         {"vehicle", "Escort a vehicle", "It drives on while an attacker is beside it. It counts for winning.", "Truck", true, true},
     };
@@ -354,53 +356,41 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
         script(text + "}\n");
         out.next += "In the game only the crates are there at first, until somebody builds it. The area around it is where engineers can work.";
     } else if (options.id == "command_post") {
-        // Two constructions with one name, one for each team, see
-        // Think_SetupObjectiveInfo in g_trigger.c.
-        const Aabb box = box_of(at(-16, -32, 0), at(16, 32, 48));
-        for (const int team : {0, 1}) {
-            if (auto s = solid("func_constructible", box, options.texture, {{"targetname", base}, {"scriptname", base + (team ? "_allies" : "_axis")}, {"spawnflags", team ? "8" : "4"}, {"constructible_class", "2"}}); !s) return s.error();
-        }
-        if (auto s = solid("trigger_objective_info", around(box, 64), "common/trigger", {{"target", base}, {"targetname", base + "_area"}, {"scriptname", base + "_area"}, {"track", "the " + name}, {"shortname", name}, {"spawnflags", "67"}, {"score", "5"}}); !s) return s.error();
-        if (auto s = materials(at(0, 0, 0), "neutral"); !s) return s.error();
-        for (const int team : {0, 1}) {
-            words["own"] = std::to_string(team), words["Own"] = teams[team], words["part"] = team ? "allies" : "axis";
-            script(R"(@x@_@part@
-{
-	built final
-	{
-		setstate @x@_materials invisible
-		sethqstatus @own@ 1
-		wm_announce "@Own@ @name@ is ready. Charge speed is up!"
-	}
-
-	death
-	{
-		setstate @x@_materials default
-		sethqstatus @own@ 0
-		wm_announce "@Own@ @name@ is destroyed!"
-	}
-}
-)");
-        }
-        out.next += "In the game only the crates are there until an engineer builds it. Both teams have a brush of their own in the same place.";
+        PostSpec post;
+        // Its front looks at the viewer.
+        post.name = name, post.who = options.builders, post.place = options.place, post.yaw = std::atan2(-forward.y, -forward.x) * 180 / std::numbers::pi;
+        post.can_be_destroyed = options.can_be_destroyed, post.seconds = options.seconds;
+        const auto made = add_post(post, document, edit, catalogue, graph);
+        if (!made) return made.error();
+        out.objects.insert(out.objects.end(), made->objects.begin(), made->objects.end());
+        out.events.insert(out.events.end(), made->events.begin(), made->events.end());
+        out.base = made->base;
+        out.next += "It is a closed case until an engineer opens it. Select it to change who can build it.";
     } else if (options.id == "flag") {
         // SPAWNPOINT 1 switches the spawn points that it targets, see checkpoint_spawntouch in g_team.c.
         if (auto s = point("team_WOLF_checkpoint", at(0, 0, 0), {{"targetname", base}, {"scriptname", base}, {"spawnflags", "1"}, {"target", base + "_spawns"}}); !s) return s.error();
         if (auto s = point("team_WOLF_objective", at(0, 0, 64), {{"targetname", base + "_area"}, {"scriptname", base + "_area"}, {"description", name}, {"spawnflags", defenders ? "2" : "1"}}); !s) return s.error();
         const double yaw = options.heading == Heading::east ? 0 : options.heading == Heading::north ? 90 : options.heading == Heading::west ? 180 : 270;
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < options.spawns.size(); ++i) {
+            // One after the other, so that both teams are spread over all of it.
+            const int team = static_cast<int>(i % 2);
+            const Vec3 p = options.spawns[i].first + Vec3{0, 0, 24};
+            if (auto s = point(team ? "team_CTF_bluespawn" : "team_CTF_redspawn", {p.x, p.y, std::ceil(p.z)}, {{"targetname", base + "_spawns"}, {"spawnflags", team == defenders ? "2" : "0"}}, options.spawns[i].second); !s) return s.error();
+        }
+        for (int i = 0; i < (options.spawns.empty() ? 4 : 0); ++i) {
             for (const int team : {0, 1}) {
                 // The defenders own it at first.
                 if (auto s = point(team ? "team_CTF_bluespawn" : "team_CTF_redspawn", at(-96 - 64 * (i / 2), (team ? 48 : -48) + (team ? 64 : -64) * (i % 2), 32), {{"targetname", base + "_spawns"}, {"spawnflags", team == defenders ? "2" : "0"}}, yaw); !s) return s.error();
             }
         }
-        if (auto s = numbered(false); !s) return s.error();
+        if (options.listed) if (auto s = numbered(false); !s) return s.error();
         const std::string owner = base + "_owner"; // 0 Axis, 1 Allies
         graph.variables.push_back({owner, base, 0, "0 Axis, 1 Allies"});
         words["owner"] = "$" + owner;
         script("@x@\n{\n\tspawn\n\t{\n\t\t// Who has it at first: 0 Axis, 1 Allies\n\t\taccum @owner@ set @defend@\n\t}\n}\n");
         for (const int team : {defenders, attackers}) {
-            words["own"] = std::to_string(team), words["other"] = std::to_string(1 - team), words["Own"] = teams[team], words["event"] = team ? "allied_capture" : "axis_capture";
+            words["status"] = options.listed ? "\t\twm_objective_status " + words["n"] + " " + std::to_string(team) + " 1\n\t\twm_objective_status " + words["n"] + " " + std::to_string(1 - team) + " 2\n" : "";
+            words["own"] = std::to_string(team), words["Own"] = teams[team], words["event"] = team ? "allied_capture" : "axis_capture";
             script(R"(@x@
 {
 	trigger @event@
@@ -408,9 +398,7 @@ Result<TemplateResult> add_template(const TemplateOptions& options, MapDocument&
 		accum @owner@ abort_if_equal @own@
 		accum @owner@ set @own@
 		wm_announce "@Own@ captured the @name@!"
-		wm_objective_status @n@ @own@ 1
-		wm_objective_status @n@ @other@ 2
-		alertentity @x@_area
+@status@		alertentity @x@_area
 		setautospawn "@name@" @own@
 	}
 }

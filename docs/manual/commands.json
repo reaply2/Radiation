@@ -504,6 +504,18 @@
   "name": "Health and ammo"
  },
  {
+  "help": "Engineers build it, and the special weapons of their team load faster. You choose which team. Click a wall, or the floor beside one.",
+  "id": "tool.command_post",
+  "keys": "",
+  "name": "Command post"
+ },
+ {
+  "help": "A machine gun behind sandbags, ready to use or built by engineers first. Click on the floor and drag to where it shoots.",
+  "id": "tool.mg_nest",
+  "keys": "",
+  "name": "MG42 nest"
+ },
+ {
   "help": "A fence, a wall or a railing along a line. Click corner after corner. The posts stand on the ground.",
   "id": "tool.fence",
   "keys": "",

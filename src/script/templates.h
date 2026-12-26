@@ -3,6 +3,7 @@
 #include "map/site.h"
 #include "map/vehicle.h"
 #include "script/graph.h"
+#include "script/post.h"
 
 #include <optional>
 #include <span>
@@ -39,6 +40,8 @@ struct TemplateOptions {
     bool escorted = true;        // it stands still while nobody is near
     Floor floor;
     bool can_be_destroyed = true;
+    Builders builders = Builders::both; // of a command post
+    std::vector<std::pair<Vec3, double>> spawns; // around a flag: feet and yaw, for both teams in turns. Four for each without them
     double seconds = 0;          // how long building takes, 0 for the usual time
     Extent extent;               // how large models are, when somebody knows
 };

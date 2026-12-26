@@ -31,8 +31,73 @@ void turned_box(const PaneInput& pane, ImDrawList* list, Vec3 at, double yaw, co
 
 } // namespace
 
+bool draw_builders(Builders& who, bool with_both) {
+    const auto one = [&](const char* name, Builders b, ImVec4 color) {
+        const bool on = who == b;
+        if (on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, color), ImGui::PushStyleColor(ImGuiCol_ButtonHovered, color), ImGui::PushStyleColor(ImGuiCol_ButtonActive, color);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        }
+        const bool pressed = ImGui::Button(name);
+        if (on) ImGui::PopStyleColor(4);
+        if (pressed) who = b;
+        return pressed && !on;
+    };
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
+    bool changed = one("Axis", Builders::axis, ImVec4(0.72f, 0.22f, 0.19f, 1));
+    ImGui::SameLine();
+    changed |= one("Allies", Builders::allies, ImVec4(0.20f, 0.42f, 0.78f, 1));
+    if (with_both) ImGui::SameLine(), changed |= one("Both teams", Builders::both, ImVec4(0.45f, 0.38f, 0.62f, 1));
+    ImGui::PopStyleVar();
+    return changed;
+}
+
+bool draw_post_settings(PostSpec& spec, bool in_row) {
+    const float unit = ImGui::GetFontSize();
+    bool changed = false;
+    const auto next = [&] { if (in_row) ImGui::SameLine(0, unit); };
+    const bool nest = spec.kind == PostKind::nest;
+    if (nest) {
+        if (ImGui::RadioButton("Ready to use", spec.ready) && !spec.ready) spec.ready = changed = true;
+        tooltip("The gun is there from the start. Enough bullets or a grenade break it. Then it smokes, and an engineer of any team repairs it with the pliers.");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Engineers build it first", !spec.ready) && spec.ready) spec.ready = false, changed = true;
+        tooltip("At the start there are only crates. An engineer builds the gun and its sandbags there.");
+        next();
+    }
+    if (!nest || !spec.ready) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Built by");
+        ImGui::SameLine();
+        changed |= draw_builders(spec.who, true);
+        next();
+        changed |= ImGui::Checkbox("Can be blown up", &spec.can_be_destroyed);
+        tooltip(nest ? "A satchel or dynamite of the other team takes the whole nest away. Then it can be built again." : "A covert ops of the other team destroys it with a satchel, an engineer with dynamite. Then it can be built again.");
+        next();
+    }
+    if (nest) {
+        changed |= ImGui::Checkbox("Sandbags", &spec.sandbags);
+        tooltip("Two walls in front of the gun. They stop bullets.");
+        next();
+        auto arc = static_cast<float>(spec.arc);
+        ImGui::SetNextItemWidth(unit * 7);
+        // One change when the mouse lets go, and not one for each picture.
+        static float held = 0;
+        static bool holding = false;
+        if (holding) arc = held;
+        ImGui::SliderFloat("Turns to each side", &arc, 45, 180, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp);
+        holding = ImGui::IsItemActive(), held = arc;
+        if (ImGui::IsItemDeactivatedAfterEdit() || (in_row && ImGui::IsItemEdited())) spec.arc = std::round(arc), changed = true;
+        tooltip("How far the gun can turn from where it looks. The game allows 45 at least.");
+    }
+    return changed;
+}
+
 void QuickTools::start(What what) {
     what_ = what;
+    aim_from_.reset();
+    post.kind = PostKind::command_post, nest.kind = PostKind::nest;
+
     fence.corners.clear();
     line_ready_ = false;
     fence.ground = editor_.settings.fence_ground, fence.fit = editor_.settings.fence_fit;
@@ -46,6 +111,7 @@ void QuickTools::start(What what) {
 void QuickTools::leave() { fence.corners.clear(), line_ready_ = false; }
 
 bool QuickTools::cancel() {
+    if (aim_from_) return aim_from_.reset(), true;
     if (what_ != What::fence || fence.corners.empty()) return false;
     leave();
     return true;
@@ -76,14 +142,13 @@ bool QuickTools::finish() {
     return true;
 }
 
-std::optional<CabinetSpec> QuickTools::spot(const PaneInput& pane) const {
-    CabinetSpec out = supplies;
+std::optional<QuickTools::Spot> QuickTools::spot(const PaneInput& pane, double away) const {
+    Spot out;
     const auto floor = editor_.road_floor();
     const auto at_wall = [&](Vec3 p, Vec3 normal) {
         normal = normalized(Vec3{normal.x, normal.y, 0});
-        // The cabinets are 13 deep, and their middle is their origin.
-        const Vec3 q = p + normal * 8;
-        const auto z = floor(q.x + normal.x * 8, q.y + normal.y * 8, p.z + 8);
+        const Vec3 q = p + normal * away;
+        const auto z = floor(q.x + normal.x * away, q.y + normal.y * away, p.z + 8);
         if (!z) return false;
         out.floor = {q.x, q.y, *z}, out.yaw = std::atan2(normal.y, normal.x) * 180 / std::numbers::pi;
         return true;
@@ -127,6 +192,35 @@ std::optional<CabinetSpec> QuickTools::spot(const PaneInput& pane) const {
     return out;
 }
 
+// Where the button went down, and it shoots to where the mouse is now.
+std::optional<QuickTools::Spot> QuickTools::gun_spot(const PaneInput& pane) const {
+    const auto mouse = ground_under(editor_, pane, aim_from_ ? aim_from_->z : 0, 65536);
+    if (!aim_from_) return mouse ? std::optional(Spot{*mouse, std::round(view_yaw / 15) * 15}) : std::nullopt;
+    Spot out{*aim_from_, std::round(view_yaw / 15) * 15};
+    if (!mouse) return out;
+    const Vec3 d = *mouse - *aim_from_;
+    if (std::hypot(d.x, d.y) >= 32) out.yaw = std::round(std::atan2(d.y, d.x) * 180 / std::numbers::pi / 5) * 5;
+    return out;
+}
+
+void QuickTools::make_post(PostSpec spec, const Spot& at) {
+    spec.place = at.floor, spec.yaw = at.yaw;
+    std::vector<ObjectId> made;
+    if (!editor_.edit_both(usual_name(spec.kind), [&](MapEdit& e, Graph& g) -> Status {
+            auto result = add_post(spec, editor_.document(), e, *editor_.catalogue, g);
+            if (!result) return result.error();
+            made = std::move(result->objects);
+            return editor_.active_layer > 0 ? e.set_layer(made, editor_.active_layer) : Status();
+        })) return;
+    editor_.select(made);
+    const std::string who = spec.who == Builders::both ? "both teams" : std::string("the ") + to_string(spec.who);
+    if (spec.kind == PostKind::command_post) editor_.report(Severity::info, "Engineers of " + who + " can open it now. While it stands, special weapons of its team load faster. The Inspector on the right changes who can build it.");
+    else if (spec.ready) editor_.report(Severity::info, "The gun is ready from the start. When it is shot to pieces, engineers repair it. The Inspector on the right changes that.");
+    else editor_.report(Severity::info, "At the start there are only the crates. Engineers of " + who + " build the gun there. The Inspector on the right changes who.");
+    post.name.clear(), nest.name.clear();
+    if (on_done) on_done();
+}
+
 const FenceLine& QuickTools::line(std::optional<Vec3> mouse) const {
     const std::pair now{editor_.document_version, editor_.document().history().state()};
     if (now != ground_state_) ground_state_ = now, ground_ = ground_of(editor_.document().content()), line_ready_ = false;
@@ -141,14 +235,25 @@ const FenceLine& QuickTools::line(std::optional<Vec3> mouse) const {
 void QuickTools::input(const PaneInput& pane) {
     const ImGuiIO& io = ImGui::GetIO();
     if (what_ == What::fence && !fence.corners.empty() && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Backspace) && pane.hovered) step_back();
+    if (aim_from_) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) return;
+        const auto at = gun_spot(pane);
+        aim_from_.reset();
+        if (at) make_post(nest, *at);
+        return;
+    }
     if (!pane.hovered || io.KeyAlt || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+
     const auto no_place = [&] { editor_.report(Severity::info, pane.flat() ? "Click in the 3D view or in the view from above." : "Click on the ground."); };
     if (what_ == What::supplies) {
-        const auto s = spot(pane);
+        // The cabinets are 13 deep, and their middle is their origin.
+        const auto s = spot(pane, 8);
         if (!s) return no_place();
+        CabinetSpec spec = supplies;
+        spec.floor = s->floor, spec.yaw = s->yaw;
         std::vector<ObjectId> made;
         if (!editor_.edit("Health and ammo", [&](MapEdit& e) -> Status {
-                auto ids = add_cabinets(editor_.document(), e, *editor_.catalogue, *s);
+                auto ids = add_cabinets(editor_.document(), e, *editor_.catalogue, spec);
                 if (!ids) return ids.error();
                 made = std::move(*ids);
                 return editor_.active_layer > 0 ? e.set_layer(made, editor_.active_layer) : Status();
@@ -158,8 +263,13 @@ void QuickTools::input(const PaneInput& pane) {
         if (on_done) on_done();
         return;
     }
+    if (what_ == What::post) {
+        const auto s = spot(pane, 20);
+        return s ? make_post(post, *s) : no_place();
+    }
     const auto at = ground_under(editor_, pane, fence.corners.empty() || what_ != What::fence ? 0 : fence.corners.back().z, 65536);
     if (!at) return no_place();
+    if (what_ == What::nest) return void(aim_from_ = *at);
     if (what_ == What::fence) {
         if (!fence.corners.empty() && length(*at - fence.corners.back()) < 12) {
             finish(); // a double click ends it
@@ -182,19 +292,22 @@ void QuickTools::input(const PaneInput& pane) {
             if (!*plan) return editor_.report(plan->error());
             if (state != std::pair{editor_.document_version, editor_.document().history().state()}) return editor_.report(Severity::warning, "The map changed meanwhile, so no base was made. Click again.");
             std::vector<ObjectId> made;
-            if (!editor_.edit("Team base", [&](MapEdit& e) -> Status {
-                    auto ids = add_base(editor_.document(), e, *editor_.catalogue, spec, **plan);
+            if (!editor_.edit_both("Team base", [&](MapEdit& e, Graph& g) -> Status {
+                    auto ids = add_whole_base(editor_.document(), e, *editor_.catalogue, g, spec, **plan);
                     if (!ids) return ids.error();
                     made = std::move(*ids);
                     return editor_.active_layer > 0 ? e.set_layer(made, editor_.active_layer) : Status();
                 })) return;
             editor_.select(made);
-            const auto count = (*plan)->feet.size();
-            const std::string text = std::to_string(count) + (count == 1 ? " spawn point" : " spawn points") + " for the " + (spec.axis ? "Axis" : "Allies") + ", with their area.";
-            if (static_cast<int>(count) < spec.count) editor_.report(Severity::warning, text + " There was no room for the other " + std::to_string(spec.count - static_cast<int>(count)) + ".");
-            else editor_.report(Severity::info, text);
+            const int count = static_cast<int>((*plan)->feet.size()) / (spec.capture ? 2 : 1);
+            const std::string text = std::to_string(count) + (count == 1 ? " spawn point" : " spawn points") + (spec.capture ? " for each team. Whoever touches the flag starts here, first the " : " for the ") + (spec.axis ? "Axis" : "Allies") + (spec.capture ? "." : ", with their area. The Inspector on the right changes the team.");
+            const int wanted = spec.capture ? std::min(spec.count, most_in_base / 2) : spec.count;
+            std::string lacks;
+            if (count < wanted) lacks = " There was no room for the other " + std::to_string(wanted - count) + ".";
+            if (!(*plan)->missing.empty()) lacks += " There was no good place for " + (*plan)->missing + ". Place it by hand.";
+            editor_.report(lacks.empty() ? Severity::info : Severity::warning, text + lacks);
             base.name.clear();
-            base.axis = !spec.axis; // the other team is next
+            if (!spec.capture) base.axis = !spec.axis; // the other team is next
             if (what_ == What::base && on_done) on_done();
         });
     });
@@ -205,16 +318,45 @@ void QuickTools::draw(const PaneInput& pane, ImDrawList* list) {
     const Vec3 lift{0, 0, 4};
     if (what_ == What::supplies) {
         if (!pane.hovered) return;
-        const auto s = spot(pane);
+        const auto s = spot(pane, 8);
         if (!s) return;
-        const bool both = s->health && s->ammo;
+        const bool both = supplies.health && supplies.ammo;
         const double half = both ? 43 : 19;
         turned_box(pane, list, s->floor, s->yaw, {{-6.6, -half, 0}, {6.6, half, 58}}, orange);
         turned_box(pane, list, s->floor + lift, s->yaw, {{8, -half, 0}, {42, half, 1}}, IM_COL32(120, 220, 120, 255));
         return;
     }
+    const auto color_of = [](Builders who) { return who == Builders::axis ? IM_COL32(235, 90, 80, 255) : who == Builders::allies ? IM_COL32(90, 150, 245, 255) : IM_COL32(190, 160, 250, 255); };
+    if (what_ == What::post) {
+        if (!pane.hovered) return;
+        const auto s = spot(pane, 20);
+        if (!s) return;
+        turned_box(pane, list, s->floor, s->yaw, {{-18, -66, 0}, {18, 66, 104}}, color_of(post.who));
+        turned_box(pane, list, s->floor + lift, s->yaw, {{20, -66, 0}, {96, 66, 1}}, IM_COL32(120, 220, 120, 255)); // where engineers stand
+        return;
+    }
+    if (what_ == What::nest) {
+        if (!pane.hovered && !aim_from_) return;
+        const auto s = gun_spot(pane);
+        if (!s) return;
+        const ImU32 color = nest.ready ? orange : color_of(nest.who);
+        const auto to = [&](double turn, double away) { const double a = (s->yaw + turn) * std::numbers::pi / 180; return s->floor + lift + Vec3{std::cos(a), std::sin(a), 0} * away; };
+        if (nest.sandbags) bold_line(pane, list, to(0, 52), to(110, 84), color, 3), bold_line(pane, list, to(0, 52), to(-110, 84), color, 3);
+        turned_box(pane, list, s->floor, s->yaw, {{-8, -8, 0}, {32, 8, 52}}, color);
+        // What it can reach
+        Vec3 last = to(-nest.arc, 200);
+        draw_map_line(pane, list, s->floor + lift, last, color, 1.5f);
+        for (int i = 1; i <= 16; ++i) {
+            const Vec3 p = to(-nest.arc + nest.arc * i / 8, 200);
+            draw_map_line(pane, list, last, p, color, 1.5f), last = p;
+        }
+        draw_map_line(pane, list, last, s->floor + lift, color, 1.5f);
+        if (!nest.ready) turned_box(pane, list, s->floor, s->yaw, {{-116, -32, 0}, {-52, 32, 40}}, IM_COL32(120, 220, 120, 255)); // the crates
+        return;
+    }
     std::optional<Vec3> mouse;
-    if (pane.hovered) mouse = ground_under(editor_, pane, fence.corners.empty() ? 0 : fence.corners.back().z, 65536);
+    if (pane.hovered)
+ mouse = ground_under(editor_, pane, fence.corners.empty() ? 0 : fence.corners.back().z, 65536);
     if (what_ == What::base) {
         if (!mouse) return;
         const double side = std::ceil(std::sqrt(std::clamp(base.count, 1, most_in_base))) * 28;
@@ -243,6 +385,8 @@ void QuickTools::draw(const PaneInput& pane, ImDrawList* list) {
 
 std::string QuickTools::hint() const {
     if (what_ == What::supplies) return "Click a wall, or the floor beside one. Players get health and ammunition in front of it";
+    if (what_ == What::post) return "Click a wall, or the floor beside one. Engineers build the command post there";
+    if (what_ == What::nest) return aim_from_ ? "Let go when it points to where it shoots. Escape drops it" : "Click on the floor. Hold the button and drag to where the gun shoots";
     if (what_ == What::base) return job_ ? "Looking for free floor and the way out..." : "Click on the floor, in the middle of the base";
     if (fence.corners.empty()) return "Click where it begins";
     return "Click the next corner. Enter makes it, Backspace takes the last point back, Escape drops the line";
@@ -260,11 +404,32 @@ void QuickTools::draw_options() {
         ImGui::EndDisabled();
     };
     if (what_ == What::base) {
-        int team = base.axis ? 0 : 1;
-        ImGui::RadioButton("Axis", &team, 0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("For the");
         ImGui::SameLine();
-        ImGui::RadioButton("Allies", &team, 1);
-        base.axis = team == 0;
+        Builders team = base.axis ? Builders::axis : Builders::allies;
+        draw_builders(team, false);
+        base.axis = team == Builders::axis;
+        ImGui::SameLine(0, unit);
+        if (ImGui::Button("With...")) ImGui::OpenPopup("With##base");
+        tooltip("What else comes with the base: cabinets, a command post, MG42 nests or a flag.");
+        if (ImGui::BeginPopup("With##base")) {
+            ImGui::Checkbox("Health and ammo", &base.cabinets);
+            tooltip("Two cabinets at the closest wall.");
+            ImGui::Checkbox("Command post", &base.post);
+            tooltip("At a wall. Only engineers of this team can build it.");
+            ImGui::SetNextItemWidth(unit * 6);
+            ImGui::SliderInt("MG42 nests at the way out", &base.nests, 0, 2, "%d", ImGuiSliderFlags_AlwaysClamp);
+            tooltip("They are ready to use and look away from the base.");
+            ImGui::Separator();
+            ImGui::Checkbox("The other team can capture it", &base.capture);
+            tooltip("A flag stands in the middle. Who touches it gets the base, so there are spawn points for both teams. The team that you chose has it at first.");
+            ImGui::EndPopup();
+        }
+        const int with = base.cabinets + base.post + (base.nests > 0) + base.capture;
+        ImGui::SameLine();
+        if (with) ImGui::Text("%d more", with);
+        else ImGui::TextDisabled("nothing else");
         ImGui::SameLine(0, unit);
         ImGui::SetNextItemWidth(unit * 8);
         ImGui::SliderInt("Players", &base.count, 1, most_in_base, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -274,7 +439,15 @@ void QuickTools::draw_options() {
         tooltip("Each player looks where one leaves the base. Without it, all look the same way as the camera does now.");
         ImGui::SameLine(0, unit);
         ImGui::SetNextItemWidth(unit * 9);
-        ImGui::InputTextWithHint("Name for players", base.axis ? "Axis Base" : "Allied Base", &base.name);
+        ImGui::InputTextWithHint("Name for players", base.capture ? "Forward Base" : base.axis ? "Axis Base" : "Allied Base", &base.name);
+        return;
+    }
+    if (what_ == What::post || what_ == What::nest) {
+        PostSpec& spec = what_ == What::nest ? nest : post;
+        draw_post_settings(spec, true);
+        ImGui::SameLine(0, unit);
+        ImGui::SetNextItemWidth(unit * 9);
+        ImGui::InputTextWithHint("Name for players", usual_name(spec.kind), &spec.name);
         return;
     }
     if (what_ == What::supplies) {

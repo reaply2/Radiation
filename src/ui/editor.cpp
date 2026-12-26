@@ -227,6 +227,24 @@ void Editor::mount() {
 void Editor::load_model(const std::string& name) {
     if (!assets || !requested_models_.insert(name).second) return;
     jobs.submit("Load model", [this, name, files = assets, &system = jobs](Job&) {
+        if (name == "editor/mg42") {
+            // Its tripod and its barrel are two things in the game, 24 below and above the origin.
+            Model whole;
+            for (const auto& [part, up] : {std::pair("models/mapobjects/weapons/mg42b.md3", -24.0f), std::pair("models/multiplayer/mg42/mg42.md3", 24.0f)}) {
+                const std::string found = model_file(*files->vfs, part);
+                const auto bytes = found.empty() ? Result<std::string>(Error{}) : files->vfs->read(found);
+                auto model = bytes ? parse_model(*bytes) : Result<Model>(bytes.error());
+                if (!model) return; // then it is a box
+                dress_model(*files->vfs, found, *model);
+                for (Model::Surface& s : model->surfaces) {
+                    for (Model::Vertex& v : s.vertices) v.position[2] += up;
+                    whole.surfaces.push_back(std::move(s));
+                }
+                whole.bounds.add(model->bounds.min + Vec3{0, 0, up}), whole.bounds.add(model->bounds.max + Vec3{0, 0, up});
+            }
+            system.post_to_main([this, name, shared = std::make_shared<const Model>(std::move(whole))] { scene_changed(scene_.set_model(name, shared)); });
+            return;
+        }
         const std::string file = model_file(*files->vfs, name);
         if (file.empty()) return; // the list of missing files tells about it
         const auto bytes = files->vfs->read(file);

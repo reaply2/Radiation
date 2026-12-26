@@ -34,6 +34,10 @@ void Editor::set_sizes(Scene& scene) const {
         const float most = std::max({c->color[0], c->color[1], c->color[2]});
         if (most > 0.25f) look.color = c->color;
         look.model = c->model;
+        // Models that the game chooses itself: mg42_spawn, SP_misc_cabinet_health and SP_misc_cabinet_supply in g_misc.c.
+        if (name == "misc_mg42") look.model = "editor/mg42";
+        if (name == "misc_cabinet_health") look.model = "models/mapobjects/supplystands/stand_health.md3";
+        if (name == "misc_cabinet_supply") look.model = "models/mapobjects/supplystands/stand_ammo.md3";
         return look;
     });
 }

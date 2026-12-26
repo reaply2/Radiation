@@ -43,6 +43,8 @@ constexpr ToolInfo tools[] = {
     {Tool::cargo, "tool.cargo", "Gold to steal", "The attackers steal it and carry it to the truck, which only leaves when all of it is in. Click where it lies.", "1 4 3 2 9 2 9 6 7 8 1 8 1 4,1 4 7 4 9 2,7 4 7 8", 0},
     {Tool::base, "tool.base", "Team base", "Spawn points for a whole team, on free floor and with their area. Click in the middle of the base.", "5 0 9 3 9 9 1 9 1 3 5 0,3.5 9 3.5 6 6.5 6 6.5 9,5 2 5 4,4 3 6 3", 0},
     {Tool::supplies, "tool.supplies", "Health and ammo", "Cabinets that give players health and ammunition. Click a wall, or the floor beside one.", "1 1 9 1 9 9 1 9 1 1,5 1 5 9,3 3 3 7,1.8 5 4.2 5,6.3 7 6.3 4 7 3 7.7 4 7.7 7 6.3 7", 0},
+    {Tool::post, "tool.command_post", "Command post", "Engineers build it, and the special weapons of their team load faster. You choose which team. Click a wall, or the floor beside one.", "1 5 9 5 9 9 1 9 1 5,3 5 3 1 6 2.5 3 4,5 7 7 7", 0},
+    {Tool::nest, "tool.mg_nest", "MG42 nest", "A machine gun behind sandbags, ready to use or built by engineers first. Click on the floor and drag to where it shoots.", "1 5 9 3,3 5 5 4 4 9,5 4 7 9,0 9 2 7 4 9,6 9 8 7 10 9", 0},
     {Tool::fence, "tool.fence", "Fence", "A fence, a wall or a railing along a line. Click corner after corner. The posts stand on the ground.", "1 2 1 9,5 2 5 9,9 2 9 9,0 4 10 4,0 7 10 7", 0},
     {Tool::terrain, "tool.terrain", "Ground", "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.", "0 8 2 5 4 7 6 2 8 5 10 4,0 9 10 9", ImGuiKey_M},
     {Tool::site, "tool.site", "Buildable", "Something that engineers build with their pliers. Click the thing, then click where the crates stand.", "1 9 9 9 9 6 1 6 1 9,3 6 3 3 7 3 7 6,5 3 5 1,3 1 7 1", ImGuiKey_K},
@@ -192,13 +194,17 @@ bool draw_blocks(Blocks& blocks, GameKind game) {
     return blocks != was;
 }
 
+namespace {
+bool is_quick(Tool t) { return t == Tool::base || t == Tool::supplies || t == Tool::post || t == Tool::nest || t == Tool::fence; }
+} // namespace
+
 // ---- Choosing
 
 void Tools::choose(Tool tool) {
     if (tool_ == Tool::bots && bots.dragging()) bots.cancel();
     if (tool_ == Tool::terrain && terrain.dragging()) terrain.cancel();
     if (tool_ == Tool::vehicle) vehicle.leave();
-    if (tool_ == Tool::fence) quick.leave();
+    if (is_quick(tool_)) quick.leave();
     if (drag_ != Drag::none) editor_.cancel_live();
     drag_ = Drag::none;
     pressed_ = false;
@@ -212,9 +218,9 @@ void Tools::choose(Tool tool) {
         editor_.select({});
         vehicle.on_done = [this] { choose(Tool::select); };
     }
-    if (tool == Tool::base || tool == Tool::supplies || tool == Tool::fence) {
+    if (is_quick(tool)) {
         quick.view_yaw = view_yaw;
-        quick.start(tool == Tool::base ? QuickTools::What::base : tool == Tool::supplies ? QuickTools::What::supplies : QuickTools::What::fence);
+        quick.start(tool == Tool::base ? QuickTools::What::base : tool == Tool::supplies ? QuickTools::What::supplies : tool == Tool::post ? QuickTools::What::post : tool == Tool::nest ? QuickTools::What::nest : QuickTools::What::fence);
         // A base is ready a moment after the click, when another tool may be in the hand.
         quick.on_done = [this, tool] { if (tool_ == tool) done_with_tool(); };
     }
@@ -293,7 +299,7 @@ void Tools::cancel() {
     if (tool_ == Tool::bots && bots.cancel()) return;
     if (tool_ == Tool::terrain && terrain.cancel()) return;
     if (tool_ == Tool::vehicle && vehicle.dragging()) return vehicle.stop_drag();
-    if (tool_ == Tool::fence && quick.cancel()) return;
+    if (is_quick(tool_) && quick.cancel()) return;
     if (drag_ != Drag::none) {
         stop_drag();
     } else if (line_ready_) {
@@ -606,7 +612,7 @@ void Tools::input(const PaneInput& pane) {
         return;
     }
     if (tool_ == Tool::vehicle) return vehicle.input(pane);
-    if (tool_ == Tool::base || tool_ == Tool::supplies || tool_ == Tool::fence) {
+    if (is_quick(tool_)) {
         quick.view_yaw = view_yaw;
         return quick.input(pane);
     }
@@ -1806,7 +1812,7 @@ void Tools::draw(const PaneInput& pane, ImDrawList* list) {
     draw_links(pane, list);
     if (tool_ == Tool::site) return draw_site(pane, list);
     if (tool_ == Tool::vehicle) return vehicle.draw(pane, list);
-    if (tool_ == Tool::base || tool_ == Tool::supplies || tool_ == Tool::fence) {
+    if (is_quick(tool_)) {
         quick.view_yaw = view_yaw;
         return quick.draw(pane, list);
     }
@@ -1944,7 +1950,7 @@ std::string Tools::hint(const PaneInput& pane) const {
     if (tool_ == Tool::bots) return bots.hint() + camera;
     if (tool_ == Tool::terrain) return terrain.hint() + camera;
     if (tool_ == Tool::vehicle) return vehicle.hint() + camera;
-    if (tool_ == Tool::base || tool_ == Tool::supplies || tool_ == Tool::fence) return quick.hint() + camera;
+    if (is_quick(tool_)) return quick.hint() + camera;
     if (tool_ == Tool::roadblock || tool_ == Tool::cargo) return vehicle_extra.hint() + camera;
     std::string text;
     switch (tool_) {
@@ -2030,6 +2036,8 @@ void Tools::draw_options() {
     case Tool::roadblock:
     case Tool::cargo: vehicle_extra.draw_options(); break;
     case Tool::base:
+    case Tool::post:
+    case Tool::nest:
     case Tool::supplies: quick.draw_options(); break;
     case Tool::fence:
         quick.draw_options();

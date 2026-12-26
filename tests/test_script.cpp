@@ -2051,3 +2051,135 @@ TEST_CASE("A vehicle can be damaged and repaired, stopped by roadblocks and load
         CHECK(bool(block_vehicle({b.map, edit, graph, entities, {}}, v, wall)) == (x > 1000));
     }
 }
+
+TEST_CASE("Command posts and nests have what the game needs, and change later", "[script][building][posts]") {
+    const Catalogue entities = *Catalogue::load(path_from_utf8(SPLINE_DATA) / "catalogue" / "entities.json");
+    const auto any = [](const Built& b) {
+        const auto& all = b.map.content().entities;
+        return find_post(b.map, b.graph, std::find_if(all.begin(), all.end(), [](const Entity& e) { return e.find("_post"); })->id);
+    };
+    const auto entity = [](const Built& b, const std::string& name, std::string_view kind = {}) -> const Entity* {
+        for (const Entity& e : b.map.content().entities) if (const std::string* n = e.find("targetname"); n && *n == name && (kind.empty() || iequals(e.classname(), kind))) return &e;
+        return nullptr;
+    };
+    const auto count = [](const Built& b, std::string_view kind) {
+        const auto& all = b.map.content().entities;
+        return std::count_if(all.begin(), all.end(), [&](const Entity& e) { return iequals(e.classname(), kind); });
+    };
+    const auto blocks = [](const Built& b) {
+        std::set<std::string> out;
+        for (const auto& n : b.graph.nodes) if (n->kind == NodeKind::event) out.insert(n->block);
+        return out;
+    };
+    const auto clean = [](const Built& b) {
+        for (const GameKind game : {GameKind::et260b, GameKind::etlegacy}) {
+            const CompiledGraph c = compile_graph(b.graph, catalogue(), game);
+            const MapNames names = MapNames::from(b.map.content());
+            for (const GraphProblem& p : check_graph(b.graph, c, {&catalogue(), game, &names, {}, {}, {}})) {
+                INFO(p.message << "\n" << c.text);
+                CHECK(p.severity == Severity::info);
+            }
+        }
+    };
+    const auto change = [](Built& b, const std::function<Result<MadePost>(MapEdit&, Graph&)>& f) {
+        MapEdit e(b.map, "Test");
+        Graph g = b.graph;
+        const auto made = f(e, g);
+        INFO((made ? "" : made.error().text()));
+        REQUIRE(made);
+        e.commit();
+        b.graph = std::move(g);
+        return made->objects;
+    };
+    for (const PostKind kind : {PostKind::command_post, PostKind::nest}) for (const Builders who : {Builders::axis, Builders::allies, Builders::both}) {
+        Built b;
+        PostSpec spec;
+        spec.kind = kind, spec.who = who, spec.ready = false, spec.name = "Old \"Mill\"", spec.place = {100, 200, 16}, spec.yaw = 90;
+        const auto ids = change(b, [&](MapEdit& e, Graph& g) { return add_post(spec, b.map, e, entities, g); });
+        clean(b);
+        const bool nest = kind == PostKind::nest;
+        CHECK(count(b, "func_constructible") == (who == Builders::both ? 2 : 1));
+        const Entity* area = entity(b, "old_mill_1_area");
+        REQUIRE(area);
+        CHECK((std::atoi(area->find("spawnflags")->c_str()) & 67) == (who == Builders::both ? 3 : who == Builders::allies ? 2 : 1) + (nest ? 0 : 64));
+        CHECK(blocks(b).size() == (who == Builders::both ? 3 : 2)); // with the manager
+        // What an engineer brings about
+        const std::string base = area->find("target")->c_str();
+        const std::string block = base + (who == Builders::axis ? "_axis" : "_allies");
+        const auto steps = b.run({{1000, block, "buildstart", "final"}, {2000, block, "built", "final"}, {9000, block, "death", ""}});
+        CHECK(has_step(steps, nest ? "setstate " + base + "_gun default" : "sethqstatus 1 1") == (nest || who != Builders::axis));
+        CHECK(has_step(steps, nest ? "repairmg42 " + base + "_gun" : "setstate " + base + "_closed default"));
+        // Everything is found again from any part
+        const auto found = find_post(b.map, b.graph, ids.back());
+        REQUIRE(found);
+        CHECK(found->spec.who == who);
+        CHECK(found->spec.name == "Old Mill");
+        CHECK(found->spec.yaw == 90);
+        CHECK(length(found->spec.place - spec.place) < 0.01);
+        CHECK(found->parts.size() == ids.size());
+        CHECK(found->script);
+        CHECK(found->base == base);
+        // Another team, and back to both
+        for (const Builders next : {Builders::allies, Builders::axis, Builders::both}) {
+            const auto it = any(b);
+            REQUIRE(it);
+            PostSpec wish = it->spec;
+            wish.who = next, wish.name = "New Mill", wish.can_be_destroyed = next != Builders::axis;
+            change(b, [&](MapEdit& e, Graph& g) { return change_post(*it, wish, b.map, e, entities, g); });
+            clean(b);
+            CHECK(count(b, "func_constructible") == (next == Builders::both ? 2 : 1));
+            CHECK(count(b, "trigger_objective_info") == 1);
+            CHECK(blocks(b).size() == (next == Builders::both ? 3 : 2));
+            const auto check = any(b);
+            REQUIRE(check);
+            CHECK(check->spec.who == next);
+            CHECK(check->spec.name == "New Mill");
+            CHECK(check->spec.can_be_destroyed == wish.can_be_destroyed);
+            CHECK(check->base == base);
+        }
+        if (nest) {
+            // Ready from the start: nothing to build, and no script about it.
+            const auto gun = entity(b, base + "_gun", "misc_mg42");
+            REQUIRE(gun);
+            const ObjectId id = gun->id;
+            auto now = find_post(b.map, b.graph, id);
+            PostSpec wish = now->spec;
+            wish.ready = true, wish.arc = 90;
+            change(b, [&](MapEdit& e, Graph& g) { return change_post(*now, wish, b.map, e, entities, g); });
+            clean(b);
+            CHECK(count(b, "func_constructible") + count(b, "trigger_objective_info") + count(b, "misc_constructiblemarker") == 0);
+            CHECK(count(b, "misc_gamemodel") == 2);
+            CHECK(blocks(b) == std::set<std::string>{"game_manager"});
+            now = find_post(b.map, b.graph, id);
+            REQUIRE(now);
+            CHECK(now->spec.ready);
+            CHECK(now->spec.arc == 90);
+            CHECK(now->script);
+        }
+        // A copy has no script until it gets its own.
+        std::vector<ObjectId> all;
+        for (const Entity& e : b.map.content().entities) if (e.find("_post")) all.push_back(e.id);
+        PostSpec again = find_post(b.map, b.graph, all[0])->spec;
+        std::vector<ObjectId> copy;
+        {
+            MapEdit e(b.map, "Copy");
+            const auto made = e.insert(copy_objects(b.map.content(), all), {512, 0, 0});
+            REQUIRE(made);
+            copy = *made;
+            e.commit();
+        }
+        const auto other = find_post(b.map, b.graph, copy[0]);
+        REQUIRE(other);
+        CHECK(other->base.empty());
+        CHECK(other->script == (nest && again.ready));
+        PostSpec wish = other->spec;
+        wish.ready = false, wish.who = who;
+        change(b, [&](MapEdit& e, Graph& g) { return change_post(*other, wish, b.map, e, entities, g); });
+        clean(b);
+        const auto one = find_post(b.map, b.graph, all[0]);
+        CHECK((one && one->base == base));
+        std::set<std::string> gone;
+        for (const Entity& e : b.map.content().entities) if (e.find("_post")) if (const std::string* n = e.find("targetname")) gone.insert(n->substr(0, base.size() + 1));
+        CHECK(gone.size() >= 2);
+    }
+}

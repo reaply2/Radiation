@@ -7,6 +7,7 @@
 #include "ui/theme.h"
 
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <charconv>
@@ -110,7 +111,7 @@ const Primitive* Inspector::primitive(ObjectId id) const {
 
 void Inspector::summarize() {
     const std::uint64_t state = editor_.document().history().state();
-    const bool same = now_.selection == editor_.selection_version && now_.document == editor_.document_version && (!now_.vehicle || now_.script == editor_.script.version);
+    const bool same = now_.selection == editor_.selection_version && now_.document == editor_.document_version && ((!now_.vehicle && !now_.post) || now_.script == editor_.script.version);
     if (same && (now_.state == state || editor_.live_active())) return;
     now_ = {};
     now_.selection = editor_.selection_version;
@@ -126,7 +127,13 @@ void Inspector::summarize() {
     }
     if (!editor_.selection().empty()) now_.vehicle = find_vehicle(map, editor_.selection()[0]);
     if (now_.vehicle) now_.settings = vehicle_settings(*now_.vehicle, editor_.script.graph()), now_.script = editor_.script.version;
+    if (!editor_.selection().empty()) {
+        if ((now_.post = find_post(editor_.document(), editor_.script.graph(), editor_.selection()[0]))) now_.script = editor_.script.version;
+        now_.base = find_base(editor_.document(), editor_.selection()[0]);
+        post_name_ = now_.post ? now_.post->spec.name : "", base_name_ = now_.base ? now_.base->name : "";
+    }
     std::vector<bool> used(map.shaders.size());
+
     const auto use = [&](ShaderId shader) { used[shader] = true; };
     for (const FaceRef& f : editor_.faces()) {
         const Primitive* p = primitive(f.brush);
@@ -460,7 +467,49 @@ void Inspector::draw_uv(float side) {
     if (ImGui::IsItemDeactivated()) editor_.finish_live();
 }
 
+void Inspector::draw_base(const FoundBase& found) {
+    ImGui::SeparatorText("Team base");
+    ImGui::TextDisabled("%d spawn points%s", static_cast<int>(found.points), found.capture ? " for each team, and a flag" : "");
+    if (found.capture) return ImGui::TextWrapped("It belongs to whoever took its flag last. Who has it at first is in the script, in the event \"spawn\" of the flag.");
+    Builders team = found.axis ? Builders::axis : Builders::allies;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("For the");
+    ImGui::SameLine();
+    const bool other = draw_builders(team, false);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11);
+    ImGui::InputText("Name for players##base", &base_name_);
+    const bool named = ImGui::IsItemDeactivatedAfterEdit() && base_name_ != found.name;
+    if (!other && !named) return;
+    const ObjectId part = found.parts[0];
+    if (!editor_.edit_both(other ? "Change the team" : "Rename the base", [&](MapEdit& e, Graph& g) { return change_base(found, team == Builders::axis, base_name_, editor_.document(), e, *editor_.catalogue, g); })) return;
+    if (const auto now = find_base(editor_.document(), part)) editor_.report(Severity::info, "It belongs to the " + std::string(now->axis ? "Axis" : "Allies") + " now, and players read \"" + now->name + "\".");
+    editor_.select(found.parts);
+}
+
+void Inspector::draw_post(const FoundPost& found) {
+    ImGui::SeparatorText(found.spec.kind == PostKind::nest ? "MG42 nest" : "Command post");
+    PostSpec spec = found.spec;
+    bool changed = draw_post_settings(spec, false);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11);
+    ImGui::InputText("Name for players##post", &post_name_);
+    if (ImGui::IsItemDeactivatedAfterEdit() && post_name_ != found.spec.name) spec.name = post_name_, changed = true;
+    if (!found.script) {
+        ImGui::TextColored(colors::warning, "The script says nothing about it yet.");
+        if (ImGui::Button("Make its script")) changed = true;
+        tooltip("A copy needs names and a script of its own. This makes both.");
+    }
+    if (!changed) return;
+    std::vector<ObjectId> made;
+    if (editor_.edit_both("Change the " + ascii_lower(usual_name(found.spec.kind)), [&](MapEdit& e, Graph& g) -> Status {
+            auto result = change_post(found, spec, editor_.document(), e, *editor_.catalogue, g);
+            if (!result) return result.error();
+            made = std::move(result->objects);
+            return {};
+        })) editor_.select(made);
+}
+
 void Inspector::draw_surfaces() {
+
     const auto& content = editor_.document().content();
     const std::vector<FaceRef> faces = now_.faces;
     const std::vector<ShaderId>& shaders = now_.shaders;
@@ -736,7 +785,7 @@ void Inspector::draw() {
     draw_placement();
     if (now_.stairs) draw_stairs(*now_.stairs);
     if (now_.fence) draw_fence(FoundFence(*now_.fence));
-    if (now_.blockers > 0) {
+    if (now_.blockers > 0 && !now_.post) {
         ImGui::SeparatorText(now_.blockers == 1 ? "Invisible block" : (std::to_string(now_.blockers) + " invisible blocks").c_str());
         ImGui::TextDisabled(now_.stops ? "Stops" : "They stop different things. A click makes them the same.");
         Blocks blocks = now_.stops.value_or(Blocks{});
@@ -845,14 +894,16 @@ void Inspector::draw() {
         if (ImGui::Button("Select all of it")) editor_.select(v->objects);
         tooltip("The vehicle with its parts, its area and its way, to move or delete them together.");
     }
-    if (const std::optional<BuildingSite> site = now_.site) {
+    if (const auto base = now_.base) ImGui::PushID("base"), draw_base(*base), ImGui::PopID();
+    if (const auto post = now_.post) ImGui::PushID("post"), draw_post(*post), ImGui::PopID();
+    if (const std::optional<BuildingSite> site = now_.site; site && !(now_.post && now_.post->spec.kind == PostKind::command_post)) {
         ImGui::SeparatorText("Engineers build this");
         const auto at = doc.locate(site->built);
         const std::string* flags = at.found() ? doc.content().entities[at.entity].find("spawnflags") : nullptr;
         ImGui::TextDisabled("%s, by the %s", site->name.c_str(), flags && (std::atoi(flags->c_str()) & 8) ? "Allies" : "Axis");
         if (on_site) {
-            if (ImGui::Button("Build something else instead...")) on_site(*site, Tools::Site::other_thing);
-            tooltip("Then click another block or model in the map. The crates, the area and the script stay.");
+            if (!now_.post && ImGui::Button("Build something else instead...")) on_site(*site, Tools::Site::other_thing);
+            if (!now_.post) tooltip("Then click another block or model in the map. The crates, the area and the script stay.");
             if (!site->crates.empty()) {
                 if (ImGui::Button("Put the crates elsewhere...")) on_site(*site, Tools::Site::move_crates);
                 tooltip("Then click the place. The area where engineers can build moves along.");

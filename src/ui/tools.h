@@ -18,7 +18,7 @@
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, spiral, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, blocker, vehicle, roadblock, cargo, base, supplies, fence };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, spiral, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, blocker, vehicle, roadblock, cargo, base, supplies, post, nest, fence };
 
 struct ToolInfo {
     Tool tool;

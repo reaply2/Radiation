@@ -353,6 +353,8 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::cargo: return "gold";
     case Tool::base: return "team-base";
     case Tool::supplies: return "cabinets";
+    case Tool::post: return "objective-post";
+    case Tool::nest: return "mg42-nest";
     case Tool::fence: return "fence";
     case Tool::site: return "buildable";
     case Tool::bots: return "waypoints";
@@ -586,6 +588,8 @@ void Workbench::draw_tools() {
     heading("Place");
     tool(Tool::base, "Team base");
     tool(Tool::supplies, "Supplies");
+    tool(Tool::post, "Cmd post");
+    tool(Tool::nest, "MG42");
     place("place.allies", "Allies", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,2 9 3 5 7 5 8 9 2 9", "team_CTF_bluespawn");
     place("place.axis", "Axis", "5 1 6 2 6 3 5 4 4 3 4 2 5 1,3 9 2 5 8 5 7 9 3 9", "team_CTF_redspawn");
     place("place.light", "Light", "5 2 7 4 6 6 4 6 3 4 5 2,4 7 6 7,4 8 6 8,5 0 5 1,1 4 2 4,8 4 9 4", "light");
@@ -701,7 +705,14 @@ void Workbench::draw_objective() {
         ImGui::SetNextItemWidth(unit * 18);
         ImGui::InputText("Name for players", &objective_.name);
     }
+    if (chosen->id == "command_post") {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Built by");
+        ImGui::SameLine();
+        draw_builders(objective_.builders, true);
+    }
     if (chosen->teams) {
+
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Who attacks?");
         ImGui::SameLine();

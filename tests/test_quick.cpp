@@ -125,6 +125,81 @@ TEST_CASE("A team base has room for everybody and looks to the way out", "[quick
     CHECK(same->yaw == std::vector<int>(8, 90));
 }
 
+TEST_CASE("A whole base has what was wanted, and can change its team", "[quick][building]") {
+    const Catalogue catalogue = test_catalogue();
+    for (const bool capture : {false, true}) {
+        World w;
+        w.room({0, 0, 0}, {2400, 1200, 256});
+        w.box({900, 0, 0}, {916, 500, 256}), w.box({900, 700, 0}, {916, 1200, 256}); // a wide opening
+        BaseSpec spec;
+        spec.axis = true, spec.place = {400, 600, 0}, spec.count = 12;
+        spec.cabinets = spec.post = true, spec.nests = 2, spec.capture = capture;
+        const auto plan = plan_base(w.nav(), w.document.content(), spec);
+        REQUIRE(plan);
+        INFO(plan->missing);
+        CHECK(plan->missing.empty());
+        CHECK(plan->feet.size() == (capture ? 24 : 12));
+        REQUIRE((plan->cabinets && plan->post));
+        REQUIRE(plan->nests.size() == 2);
+        for (const auto& s : plan->nests) for (const Vec3& p : plan->feet) CHECK(std::hypot(s.at.x - p.x, s.at.y - p.y) >= 90);
+        CHECK(length(plan->cabinets->at - plan->post->at) > 90);
+        Graph graph;
+        std::vector<ObjectId> made;
+        w.edit([&](MapEdit& e) -> Status {
+            auto ids = add_whole_base(w.document, e, catalogue, graph, spec, *plan);
+            if (!ids) return ids.error();
+            made = *ids;
+            return {};
+        });
+        const auto count = [&](std::string_view kind) {
+            const auto& all = w.document.content().entities;
+            return std::count_if(all.begin(), all.end(), [&](const Entity& e) { return e.classname() == kind; });
+        };
+        CHECK(count("team_CTF_redspawn") == 12);
+        CHECK(count("team_CTF_bluespawn") == (capture ? 12 : 0));
+        CHECK(count("team_WOLF_checkpoint") == (capture ? 1 : 0));
+        CHECK(count("misc_mg42") == 2);
+        CHECK(count("func_constructible") == (capture ? 2 : 1));
+        CHECK(count("trigger_heal") == 1);
+        CHECK(has_view(w.document.content()));
+        const auto found = find_base(w.document, made[0]);
+        REQUIRE(found);
+        CHECK(found->capture == capture);
+        CHECK(found->points == 12);
+        const auto change = [&](const FoundBase& base, bool axis, const std::string& name) {
+            MapEdit e(w.document, "Team");
+            const Status s = change_base(base, axis, name, w.document, e, catalogue, graph);
+            if (s) e.commit();
+            return static_cast<bool>(s);
+        };
+        if (capture) {
+            CHECK_FALSE(change(*found, false, ""));
+            continue;
+        }
+        CHECK(found->axis);
+        CHECK(found->name == "Axis Base");
+        REQUIRE(change(*found, false, found->name));
+        CHECK(count("team_CTF_redspawn") == 0);
+        CHECK(count("team_CTF_bluespawn") == 12);
+        const auto now = find_base(w.document, made[0]);
+        REQUIRE(now);
+        CHECK_FALSE(now->axis);
+        CHECK(now->name == "Allied Base");
+        for (const Entity& e : w.document.content().entities) {
+            if (e.classname() == "team_WOLF_objective") CHECK(*e.find("spawnflags") == "2");
+            if (e.classname() == "func_constructible") CHECK(*e.find("spawnflags") == "8"); // the command post came along
+        }
+        // An own name stays.
+        REQUIRE(change(*now, true, "Old Town"));
+        const auto last = find_base(w.document, made[0]);
+        REQUIRE(last);
+        CHECK(last->name == "Old Town");
+        REQUIRE(change(*last, false, last->name));
+        CHECK(find_base(w.document, made[0])->name == "Old Town");
+        for (const Entity& e : w.document.content().entities) if (e.classname() == "func_constructible") CHECK(*e.find("spawnflags") == "8");
+    }
+}
+
 TEST_CASE("Cabinets come with the areas that refill players", "[quick][building]") {
     const Catalogue catalogue = test_catalogue();
     World w;
