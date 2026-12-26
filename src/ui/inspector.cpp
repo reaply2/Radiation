@@ -638,8 +638,11 @@ void Inspector::draw_stairs(const FoundStairs& found) {
         return;
     }
     const double rise = s.box.size().z / std::max(found.count, 1);
-    if (ImGui::Checkbox("Steps fit the size", &s.fit)) apply(s.fit ? "Steps fit the size" : "Steps are stretched", s.fit);
-    tooltip("When you make them higher or lower, new steps are made, as many as they need. Without it the steps are stretched.");
+    if (ImGui::Checkbox("Steps fit the size", &s.fit)) {
+        if (s.fit) s = fitted(found);
+        apply(s.fit ? "Steps fit the size" : "Steps are stretched", s.fit);
+    }
+    tooltip("When you make them higher or lower, steps are added or taken away, and a spiral turns on with them. Without it the steps are stretched.");
     ImGui::TextDisabled("%d steps, each %.4g high and %.4g deep", found.count, rise, s.depth() * s.steps() / std::max(found.count, 1));
     if (found.stairs.fit) {
         const auto number = [&](const char* name, double& value, double low, double high, const char* help) {
@@ -652,7 +655,7 @@ void Inspector::draw_stairs(const FoundStairs& found) {
         };
         number("Highest step", s.step, 1, 64, "How high one step is at most. Players climb at most 18.");
         if (s.spiral) {
-            number("Turn in degrees", s.degrees, 45, 3600, "From the first step to the last. 360 is once around, 720 is twice.");
+            number("Turn in degrees", s.degrees, 45, Stairs::most_degrees, "From the first step to the last. 360 is once around, 720 is twice.");
             number("Width of the middle", s.middle, 0, 4096, "Of the pole, or of the hole when there is none.");
             number("Thickness of a step", s.thickness, 1, 1024, "It is never thinner than one step is high, so that no gap shows.");
             if (ImGui::Checkbox("Pole in the middle", &s.pole)) apply("Change stairs", true);

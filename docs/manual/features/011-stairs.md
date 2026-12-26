@@ -24,7 +24,7 @@ also: Stairs, Ramp
 
 With **Steps fit the size**, drag a white dot or use **Scale**, and the stairs get as many steps as the new height needs. Without it, the steps are stretched, and may become too high for players. You can turn it on and off at any time while the stairs are selected, above the map or in the Inspector. There you can also type how high a step may be.
 
-Stairs from older maps have the switch too, but it is off until you turn it on. If you changed single steps by hand, the editor leaves them alone. **Make the steps new** in the Inspector builds them again.
+Stairs from older maps have the switch too, but it is off until you turn it on. While the switch is on, a click always takes all of the stairs. Turn it off to select single steps. If you changed single steps by hand, the editor leaves them alone. **Make the steps new** in the Inspector builds them again.
 
 ## Good to know
 

@@ -336,7 +336,14 @@ bool has_walls(const MapDocument& document, std::span<const ObjectId> primitives
 
 Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, int axis, bool upper, double offset, bool lock) {
     if (offset == 0) return {};
-    const std::vector<ObjectId> primitives = primitives_of(document.content(), document, ids);
+    // Stairs are never the walls of a room, although the lowest and the highest step of a
+    // spiral look like a floor and a ceiling. They are scaled, and make their steps anew.
+    std::vector<ObjectId> steps, others;
+    for (const ObjectId id : ids) {
+        const auto found = find_stairs(document, std::span(&id, 1));
+        (!found.empty() && (found[0].marked || found[0].as_made) ? steps : others).push_back(id);
+    }
+    const std::vector<ObjectId> primitives = primitives_of(document.content(), document, others);
     const Aabb box = bounds_of(document, ids);
     const double size = box.empty() ? 0 : box.max[axis] - box.min[axis];
     const double wanted = size + (upper ? offset : -offset);
@@ -345,6 +352,11 @@ Status resize(MapDocument& document, MapEdit& edit, std::span<const ObjectId> id
         const double middle = (box.min[axis] + box.max[axis]) / 2;
         Vec3 move;
         move[axis] = offset;
+        if (!steps.empty()) {
+            Vec3 factor{1, 1, 1};
+            factor[axis] = wanted / size;
+            if (auto s = scale(document, edit, steps, Transform::scale(factor, upper ? box.min : box.max), lock); !s) return s;
+        }
         return edit.change(primitives, [&](Primitive& p) -> Status {
             const auto moves = [&](Vec3 q) { return upper ? q[axis] > middle : q[axis] < middle; };
             if (auto* patch = std::get_if<Patch>(&p.data)) {

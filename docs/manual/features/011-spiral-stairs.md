@@ -25,7 +25,12 @@ The editor works out how many steps it needs.
 
 ## Make it larger
 
-With **Steps fit the size**, drag the white dots or use **Scale**, and the spiral is built again in the new size: as many steps as it needs, none too high, and the pole as thick as before. Its textures stay. Without the switch, the steps are only stretched. You can turn the switch on and off at any time, above the map or in the Inspector.
+With **Steps fit the size**, drag the white dots or use **Scale**, and the spiral is built again in the new size. Higher adds steps on top, and the spiral **turns on with them**: twice as high goes around twice as far. Lower takes steps away. Wider leaves the turn as it is, and the pole stays as thick as before.
+
+![The same spiral, dragged to twice the height: twice the steps and two turns.](spiral-higher.png)
+
+A low spiral, whose steps are lower than **Step** allows, makes its steps higher first. Otherwise players could not stand between the turns.
+Its textures stay. Without the switch, the steps are only stretched. You can turn the switch on and off at any time, above the map or in the Inspector.
 
 ## Change it later
 
@@ -39,4 +44,5 @@ Select it. The Inspector shows **Spiral stairs** with the number of steps and al
 - Players are 36 wide. A circle of at least 128 with a middle of 32 lets one walk up, 192 is comfortable.
 - With more than one turn, there must be 80 units between the turns. The Inspector warns you when players would hit their head.
 - For the hole in the floor above, draw a block there and use **Cut out**. See [Cut](cut).
+- While the switch is on, a click always takes the whole spiral. To move or stretch single steps, turn it off and click again on the step.
 - If you change a single step by hand, the editor keeps your work and only stretches the spiral. **Make the steps new** in the Inspector builds it again.

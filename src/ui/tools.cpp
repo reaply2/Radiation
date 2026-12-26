@@ -875,9 +875,10 @@ void Tools::set_stairs_fit(bool fit) {
     const std::vector<FoundStairs> all = stairs();
     editor_.edit(fit ? "Steps fit the size" : "Steps are stretched", [&](MapEdit& e) -> Status {
         for (FoundStairs f : all) {
-            f.stairs.fit = fit;
             // Steps that were stretched too high become new ones at once.
             const bool make_new = fit && f.as_made && f.count != f.stairs.steps();
+            if (fit) f.stairs = fitted(f);
+            f.stairs.fit = fit;
             if (auto s = change_stairs(editor_.document(), e, f.entity, f.stairs, make_new); !s) return s;
         }
         return {};
@@ -2132,7 +2133,7 @@ void Tools::draw_options() {
         number("Height", s.block_height, 1, 4096, "How high new ones are. Drag the upper dot to change it later.");
         if (tool_ == Tool::stairs || tool_ == Tool::spiral) number("Step", s.step, 1, 64, "How high one step is at most. The number of steps follows from it. Players climb at most 18.");
         if (tool_ == Tool::spiral) {
-            number("Turn", s.spiral_degrees, 45, 3600, "Degrees from the first step to the last. 360 is once around, 720 is twice.");
+            number("Turn", s.spiral_degrees, 45, 3600, "Degrees from the first step to the last. 360 is once around, 720 is twice. When you make the stairs higher later, they turn on with each new step.");
             number("Middle", s.spiral_middle, 0, 1024, "How wide the pole or the hole in the middle is.");
             ImGui::SameLine();
             save |= ImGui::Checkbox("Pole", &s.spiral_pole);

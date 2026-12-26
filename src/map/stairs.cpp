@@ -86,7 +86,7 @@ std::vector<Brush> brushes_of(const Stairs& s, int steps, ShaderId shader, FaceF
 
 std::string number(double v) {
     char text[32];
-    std::snprintf(text, sizeof text, "%.6g", v);
+    std::snprintf(text, sizeof text, "%.9g", v);
     return text;
 }
 
@@ -123,7 +123,7 @@ std::optional<Stairs> read(const std::string& text) {
             for (int i = 0; i < 4; ++i) if (word == headings[i]) s.heading = static_cast<Heading>(i);
         } else if (word == "step") real(s.step, 1, 64);
         else if (word == "fit") flag(s.fit);
-        else if (word == "degrees") real(s.degrees, 30, 3600);
+        else if (word == "degrees") real(s.degrees, 1, Stairs::most_degrees);
         else if (word == "middle") real(s.middle, 0, 4096);
         else if (word == "thick") real(s.thickness, 1, 1024);
         else if (word == "pole") flag(s.pole);
@@ -260,6 +260,29 @@ double Stairs::headroom() const {
     return box.size().z * 360 / degrees - std::max(thickness, rise()) - rise();
 }
 
+namespace {
+
+Stairs grown(Stairs s, int count, double height_before) {
+    if (!s.spiral || count < 1) return s;
+    // Steps are lower than they may be where a turn needs more of them. New ones are as low, unless
+    // players could not stand between the turns then: the steps become as high as they may be first.
+    const double one = s.degrees / count, height = s.box.size().z;
+    const bool low = height_before > 0 && static_cast<int>(std::ceil(height_before / std::max(s.step, 1.0) - 1e-6)) < count;
+    const double rise = low ? height_before / count : std::max(s.step, 1.0);
+    int steps = std::clamp(static_cast<int>(std::ceil(height / rise - 1e-6)), 1, most_steps);
+    if (low && rise * 360 / one - std::max(s.thickness, rise) - rise < player_headroom) steps = std::max(count, std::min(static_cast<int>(std::ceil(height / std::max(s.step, 1.0) - 1e-6)), most_steps));
+    s.degrees = std::min(one * steps, Stairs::most_degrees);
+    return s;
+}
+
+} // namespace
+
+Stairs fitted(const FoundStairs& found) {
+    Stairs s = found.stairs;
+    s.fit = true;
+    return found.as_made && found.count != s.steps() ? grown(s, found.count, 0) : s;
+}
+
 std::vector<Brush> make_stairs(const Stairs& stairs, ShaderId shader, FaceFormat format) { return brushes_of(stairs, stairs.steps(), shader, format); }
 
 Result<ObjectId> add_stairs(MapDocument& document, MapEdit& edit, const Stairs& stairs, const std::string& surface) {
@@ -326,7 +349,9 @@ Status scale(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids
                 box.min[i] = eighth(middle - half), box.max[i] = box.min[i] + half * 2;
             } else box.min[i] = eighth(box.min[i]), box.max[i] = eighth(box.max[i]);
         }
+        const double before = s.box.size().z;
         s.box = box;
+        if (std::abs(box.size().z - before) > 0.01) s = grown(s, b.found.count, before);
         if (auto made = rebuild(document, edit, b.found.entity, s, b.look); !made) return made;
     }
     return {};

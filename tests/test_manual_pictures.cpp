@@ -634,6 +634,10 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     editor.settings.block_height = 160;
     w.drag(w.at({0, 0, 0}), w.at({192, 192, 0}));
     w.map("spiral");
+    const auto spiral = editor.selection();
+    REQUIRE(editor.edit("Higher", [&](MapEdit& e) { return resize(editor.document(), e, spiral, 2, true, 160, true); }));
+    w.look({400, 330, 300}, 215, -20);
+    w.map("spiral-higher");
     editor.new_map();
     w.app->settle(5);
     w.block("Floor", {{-512, -512, -16}, {1024, 512, 0}}, "egypt_floor_sd/floor_c06");

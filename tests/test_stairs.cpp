@@ -169,6 +169,7 @@ TEST_CASE("A spiral keeps its pole when it grows, and does not creep", "[stairs]
     REQUIRE(b.stretch({2, 2, 2}));
     const Stairs s = b.found().stairs;
     CHECK(b.found().count == 32);
+    CHECK(s.degrees == 720); // twice as high goes around twice
     CHECK(s.middle == 32);
     CHECK(s.box.size().x == Catch::Approx(384).margin(0.6));
     const Aabb pole = build_shape(*b.parts().back()->brush()).bounds;
@@ -226,4 +227,115 @@ TEST_CASE("A damaged description of stairs does no harm", "[stairs][building]") 
         if (!found.empty()) static_cast<void>(make_stairs(found[0].stairs, 0, FaceFormat::quake));
         REQUIRE(b.stretch({1, 1, i % 2 ? 0.5 : 2}));
     }
+}
+
+TEST_CASE("Stairs of any size stay stairs, however often they are scaled", "[stairs][building]") {
+    std::mt19937 random(11);
+    const auto pick = [&](int low, int high) { return static_cast<double>(low + static_cast<int>(random() % static_cast<unsigned>(high - low + 1))); };
+    int lost = 0;
+    for (int i = 0; i < 300; ++i) {
+        Stairs s = i % 4 ? spiral() : straight();
+        const Vec3 at{pick(-200, 200) * 8, pick(-200, 200) * 8, pick(-20, 20) * 8};
+        s.box = {at, at + Vec3{pick(6, 60) * 8, pick(6, 60) * 8, pick(2, 60) * 8}};
+        s.heading = static_cast<Heading>(random() % 4), s.right = random() % 2, s.pole = random() % 3 != 0;
+        s.degrees = pick(3, 40) * 30, s.middle = pick(0, 12) * 8;
+        Built b(s);
+        for (int k = 0; k < 6; ++k) {
+            const FoundStairs f = b.found();
+            CAPTURE(i, k, write_map(b.document.content()).substr(0, 400), f.count, f.stairs.steps());
+            if (!f.as_made || f.count != f.stairs.steps()) {
+                ++lost;
+                CHECK(f.as_made);
+                CHECK(f.count == f.stairs.steps());
+                break;
+            }
+            const int axis = static_cast<int>(random() % 3);
+            const Aabb box = bounds_of(b.document, std::span(&b.id, 1));
+            const double by = std::max(pick(-8, 12) * 8, 24 - box.size()[axis]);
+            const bool upper = random() % 2;
+            const double exact = (random() % 2 ? by : by * 1.03) * (upper ? 1 : -1);
+            REQUIRE(b.edit([&](MapEdit& e) { return resize(b.document, e, std::span(&b.id, 1), axis, upper, exact, true); }));
+        }
+    }
+    CHECK(lost == 0);
+}
+
+TEST_CASE("A spiral that becomes higher gets more steps and turns on", "[stairs][building]") {
+    Stairs s = spiral();
+    s.box = {{0, 0, 0}, {128, 128, 128}}; // what a click makes
+    Built b(s);
+    const auto places = [&] {
+        std::vector<Vec3> out;
+        for (const PrimitivePtr& p : b.parts()) out.push_back(build_shape(*p->brush()).bounds.center());
+        out.pop_back(); // the pole
+        return out;
+    };
+    const std::vector<Vec3> before = places();
+    REQUIRE(before.size() == 8);
+    double height = 128, turn = 360;
+    for (const double by : {8.0, 56.0, 128.0, -64.0, 512.0, 8.0, 100.0}) {
+        REQUIRE(b.edit([&](MapEdit& e) { return resize(b.document, e, std::span(&b.id, 1), 2, true, by, true); }));
+        height += by;
+        const int steps = static_cast<int>(std::ceil(height / 16));
+        CHECK(b.found().count == steps);
+        turn = b.found().stairs.degrees;
+        CHECK(turn == Catch::Approx(steps * 45));
+        // Each step is above the one from before that lies in the same direction.
+        const std::vector<Vec3> now = places();
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            CHECK(std::abs(now[i].x - before[i % 8].x) < 0.5);
+            CHECK(std::abs(now[i].y - before[i % 8].y) < 0.5);
+        }
+        CHECK(b.found().stairs.headroom() >= (steps > 8 ? 80 : 0));
+    }
+    // Wider does not turn it.
+    REQUIRE(b.edit([&](MapEdit& e) { return resize(b.document, e, std::span(&b.id, 1), 0, true, 64, true); }));
+    CHECK(b.found().stairs.degrees == Catch::Approx(turn));
+    // Stretched first, and then made to fit.
+    REQUIRE(b.edit([&](MapEdit& e) {
+        Stairs off = b.found().stairs;
+        off.fit = false;
+        return change_stairs(b.document, e, b.id, off, false);
+    }));
+    const int count = b.found().count;
+    REQUIRE(b.stretch({1, 1, 2}));
+    CHECK(b.found().count == count);
+    REQUIRE(b.edit([&](MapEdit& e) { return change_stairs(b.document, e, b.id, fitted(b.found())); }));
+    CHECK(b.found().count == count * 2);
+    CHECK(b.found().stairs.degrees == Catch::Approx(turn * 2));
+}
+
+TEST_CASE("A low spiral that becomes higher leaves room between its turns", "[stairs][building]") {
+    Stairs s = spiral();
+    s.box = {{0, 0, 0}, {128, 128, 64}};
+    Built b(s);
+    CHECK(b.found().count == 8); // only 8 high, because a turn needs that many
+    REQUIRE(b.stretch({1, 1, 1.5}));
+    CHECK(b.found().count == 8);
+    REQUIRE(b.stretch({1, 1, 4}));
+    CHECK(b.found().count == 24);
+    CHECK(b.found().stairs.degrees == Catch::Approx(1080));
+    CHECK(b.found().stairs.headroom() >= player_headroom);
+}
+
+TEST_CASE("Stairs in a room that is made higher stay stairs, and the room keeps its walls", "[stairs][building]") {
+    Stairs s = spiral();
+    s.box = {{32, 32, 0}, {288, 288, 128}};
+    s.degrees = 720, s.step = 8;
+    Built b(s);
+    std::vector<ObjectId> all{b.id};
+    REQUIRE(b.edit([&](MapEdit& e) -> Status {
+        const ShaderId shader = e.shader("test/wood");
+        std::vector<std::variant<Brush, Patch, RawBlock>> data{make_box({0, 0, -8}, {320, 320, 0}, shader, b.document.content().brush_format), make_box({0, 0, 128}, {320, 320, 136}, shader, b.document.content().brush_format)};
+        auto made = e.add_primitives(b.document.content().entities[0].id, std::move(data));
+        if (!made) return made.error();
+        all.insert(all.end(), made->begin(), made->end());
+        return {};
+    }));
+    REQUIRE(b.edit([&](MapEdit& e) { return resize(b.document, e, all, 2, true, 144, true); }));
+    CHECK(b.found().as_made);
+    CHECK(b.found().count == 32);
+    const Aabb roof = bounds_of(b.document, std::span(&all[2], 1));
+    CHECK(roof.min.z == 272);
+    CHECK(roof.max.z == 280);
 }

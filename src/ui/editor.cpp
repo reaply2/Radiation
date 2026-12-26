@@ -4,6 +4,7 @@
 #include "core/platform.h"
 #include "core/profile.h"
 #include "map/solid.h"
+#include "map/stairs.h"
 #include "vfs/asset_groups.h"
 #include "map/check.h"
 
@@ -646,7 +647,13 @@ std::optional<ObjectId> Editor::pick(const Ray& ray, bool deeper, bool smallest)
     };
     for (const Hit& hit : hits) {
         const ObjectId id = scene_.objects()[hit.object].id;
-        add(whole(id));
+        const ObjectId all = whole(id);
+        add(all);
+        // Stairs that make their own steps stay one thing. A single step that is pulled larger would only spoil them.
+        if (all != id) {
+            const auto stairs = find_stairs(*document_, std::span(&all, 1));
+            if (!stairs.empty() && stairs[0].marked && stairs[0].as_made && stairs[0].stairs.fit) continue;
+        }
         add(id);
     }
     const bool same_place = ids == last_picks_;

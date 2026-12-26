@@ -23,6 +23,7 @@ struct Stairs {
     double degrees = 360, middle = 32, thickness = 16; // from the first step to the last, width of the pole or hole, of a step
     bool pole = true, right = false, solid = false;    // turns right on the way up. Solid: filled down to the ground
 
+    static constexpr double most_degrees = 11520; // 256 steps of 45
     int steps() const;
     double rise() const { return box.size().z / steps(); }
     double depth() const;     // of one step, for the feet. In the middle of a spiral step
@@ -40,6 +41,9 @@ struct FoundStairs {
     bool as_made = true; // false when somebody changed the steps by hand
     bool marked = true;  // false for straight ones from an older version, without the key
 };
+// With `fit` on, and as many steps as the size needs now. A spiral turns on with
+// each new step, by as much as its other steps do, and loses the turn of those that go.
+Stairs fitted(const FoundStairs& found);
 // These whole objects, as far as they are stairs.
 std::vector<FoundStairs> find_stairs(const MapDocument& document, std::span<const ObjectId> ids);
 // New steps in place of the old ones, with their textures. Without `fit` only the key changes.

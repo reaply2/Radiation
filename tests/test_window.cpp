@@ -4295,6 +4295,12 @@ TEST_CASE("Stairs and spirals are drawn, and make new steps when they are dragge
         w.drag(w.at({0, 0, 0}), w.at({128, round ? 128.0 : 64.0, 0}));
         const int first = steps();
         CHECK(first == (round ? 8 : 4)); // a turn needs at least 8
+        // Another click on the same place does not take a single step.
+        const ObjectId whole = editor.selection()[0];
+        for (int i = 0; i < 3; ++i) {
+            w.click(w.at(round ? Vec3{64, 64, 64} : Vec3{100, 30, 64}));
+            CHECK(editor.selection() == std::vector<ObjectId>{whole});
+        }
         // The upper dot.
         const auto lift = [&](double by) {
             const Aabb box = editor.selection_bounds();
@@ -4305,6 +4311,7 @@ TEST_CASE("Stairs and spirals are drawn, and make new steps when they are dragge
         const double higher = lift(96);
         CHECK(higher > 60);
         CHECK(steps() == static_cast<int>(std::ceil((64 + higher) / 16)));
+        if (round) CHECK(find_stairs(editor.document(), editor.selection())[0].stairs.degrees == steps() * 45);
         if (folder) w.app->settle(0.2), w.keep((std::string(folder) + (round ? "/spiral.png" : "/stairs-higher.png")).c_str());
         const int now = steps();
         press("Steps fit the size"); // off
