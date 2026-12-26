@@ -44,9 +44,24 @@ jobs:
           git remote add origin https://github.com/microsoft/vcpkg.git
           git fetch -q --depth 1 origin "$VCPKG_COMMIT" && git checkout -q FETCH_HEAD
           if [ "$RUNNER_OS" = Windows ]; then ./bootstrap-vcpkg.bat -disableMetrics; else ./bootstrap-vcpkg.sh -disableMetrics; fi
-      - run: cmake --preset ${{ matrix.preset }}
-      - run: cmake --build --preset ${{ matrix.preset }} --parallel
-      - run: ctest --preset ${{ matrix.preset }} --output-on-failure --parallel 4
+      - name: Prepare
+        shell: bash
+        run: mkdir -p out && cmake --preset ${{ matrix.preset }} 2>&1 | tee out/log.txt
+      - name: Build
+        shell: bash
+        run: cmake --build --preset ${{ matrix.preset }} --parallel 2>&1 | tee out/log.txt
+      - name: Test
+        shell: bash
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure --parallel 4 2>&1 | tee out/log.txt
+      # The full log needs an account, and this can be read without one.
+      - name: Say what failed
+        if: failure()
+        shell: bash
+        run: |
+          say() { echo "::error title=$1::$(tail -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r//g;s/\n/%0A/g')"; }
+          { grep -iE "error|fatal|failed|\*\*\*|not found|apt" out/log.txt || true; } | head -40 | say Errors
+          tail -40 out/log.txt | say "End of the log"
+          for log in $(find .vcpkg/buildtrees -name "*-err.log" -size +0 -mmin -30 2>/dev/null | head -3); do tail -30 "$log" | say "$(basename "$log")"; done
       - name: Fuzz the parsers
         if: matrix.fuzz
         run: |
