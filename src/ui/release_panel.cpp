@@ -268,7 +268,7 @@ void ReleasePanel::draw_objectives() {
     }
     if (!ImGui::BeginTabBar("objectives")) return;
     const std::vector<std::string> names = objective_names(editor_.script.graph());
-    for (const auto& [team, tab, help] : {std::tuple(Readers::axis, "Axis", "What Axis players read in the limbo screen, where they choose their team and class."), std::tuple(Readers::allies, "Allies", "What Allied players read in the limbo screen, where they choose their team and class."), std::tuple(Readers::spectators, "Spectators", "What those read who have no team yet, and everybody in last man standing.")}) {
+    for (const auto& [team, tab, help] : {std::tuple(Readers::axis, "Axis", "What Axis players read in the limbo screen, where they choose their team and class."), std::tuple(Readers::allies, "Allies", "What Allied players read in the limbo screen, where they choose their team and class."), std::tuple(Readers::spectators, "Spectators", "What those read who have no team yet. Last man standing has a file of its own, which ends in _lms.objdata.")}) {
         const bool shown = ImGui::BeginTabItem(tab);
         tooltip(help);
         if (!shown) continue;

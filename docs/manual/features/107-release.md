@@ -25,7 +25,7 @@ The limbo screen is where players choose their team and class. It also tells the
 | Tab | Who reads it |
 |---|---|
 | Axis, Allies | The players of this team |
-| Spectators | Who has no team yet, and everybody in last man standing |
+| Spectators | Who has no team yet |
 
 - **Overview** is the first page: what the match is about.
 - Below it is one field for each objective of your script, with its name. Tell each team what **they** have to do. The Axis stop what the Allies want.
@@ -33,6 +33,8 @@ The limbo screen is where players choose their team and class. It also tells the
 - The number beside a field says how many letters are left. The game cuts off what is longer.
 
 A field is saved when you leave it. The texts are in a small file beside your map, such as `hillside.objdata`. You can also write that file by hand: the editor changes only the text that you typed. Compile the map once, and the game has them.
+
+For last man standing the game reads another file, `hillside_lms.objdata`. The window does not write that one. Copy the first file and change it, if you want texts there.
 
 If a new objective has no field yet, see [Objectives](objectives).
 
