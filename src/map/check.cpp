@@ -56,7 +56,7 @@ const char* to_string(Fix fix) {
     return "";
 }
 
-std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits, const Catalogue* catalogue, GameKind game) {
+std::vector<MapProblem> check_map(const MapContent& map, const ScriptLoad& script, const Catalogue* catalogue, GameKind game) {
     std::vector<MapProblem> out;
     const auto add = [&](Severity severity, ObjectId id, std::string message, Fix fix = Fix::none) {
         if (out.size() < 10000) out.push_back({{severity, std::move(message), 0, id}, fix});
@@ -65,14 +65,7 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
         add(Severity::error, map.entities.empty() ? 0 : map.entities[0].id, "The first entity must be the worldspawn.");
     }
     const MapStats stats = count_objects(map);
-    const auto limit = [&](std::size_t count, std::size_t most, const char* what) {
-        if (count > most) {
-            add(Severity::error, 0, "The map has " + std::to_string(count) + " " + what + ", and the game allows " + std::to_string(most) + ".");
-        }
-    };
-    limit(stats.brushes, limits.brushes, "brushes");
-    limit(stats.brush_models, limits.brush_models, "brush models");
-    limit(stats.entities, limits.entities, "entities");
+    for (std::vector<Diagnostic> found : {check_numbers(map_numbers(map, script)), check_keys(map)}) for (Diagnostic& d : found) out.push_back({std::move(d), Fix::none});
 
     std::unordered_set<std::string> names;
     bool axis = false, allies = false, area = false;

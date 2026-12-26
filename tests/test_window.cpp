@@ -5102,3 +5102,65 @@ TEST_CASE("Small detail leaves whole maps closed", "[.][realclosed]") {
         }
     }
 }
+
+TEST_CASE("The real game stops where the editor says that it does", "[.][reallimits]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    struct Case { const char* name; int lights, shapes, relays; const char* stops; };
+    std::string told;
+    for (const Case& c : {Case{"most", 15, 496, 250, ""}, Case{"lights", 16, 0, 0, "G_FindConfigstringIndex: overflow"}, Case{"shapes", 0, 512, 0, "MAX_SUBMODELS exceeded"}, Case{"things", 0, 0, 960, "no free entities"}}) {
+        INFO(c.name);
+        Window w(game);
+        Editor& editor = w.app->editor();
+        Play& play = w.app->workbench().play();
+        const std::filesystem::path home = path_from_utf8(folder) / c.name;
+        GameProfile& profile = editor.settings.profiles[0];
+        profile.home_path = home;
+        editor.new_map();
+        REQUIRE(w.app->settle(60));
+        REQUIRE(editor.edit("Hall", [&](MapEdit& e) -> Status {
+            ShapeSpec s;
+            s.kind = ShapeKind::room, s.box = {{-512, -512, 0}, {512, 512, 256}};
+            if (const auto made = add_shape(editor.document(), e, s, {"egypt_floor_sd/floor_c06", "", ""}); !made) return made.error();
+            for (const auto& [name, at] : {std::pair("info_player_start", Vec3{0, -200, 32}), std::pair("light", Vec3{0, 0, 200})}) if (const auto id = add_point_entity(e, *editor.catalogue, name, at); !id) return id.error();
+            for (int i = 0; i < c.lights; ++i) if (const auto id = add_point_entity(e, *editor.catalogue, "dlight", {-400.0 + i * 40, 0, 100}); !id) return id.error();
+            for (int i = 0; i < c.relays; ++i) if (const auto id = add_point_entity(e, *editor.catalogue, "target_relay", {-400.0 + i % 50 * 16, 200, 100}); !id) return id.error();
+            s.kind = ShapeKind::block;
+            for (int i = 0; i < c.shapes; ++i) {
+                const double x = -480 + i % 32 * 30, y = -480 + i / 32 * 30;
+                s.box = {{x, y, 0}, {x + 8, y + 8, 8}};
+                const auto made = add_shape(editor.document(), e, s, {"egypt_floor_sd/floor_c06", "", ""});
+                if (!made) return made.error();
+                if (const auto id = make_entity(editor.document(), e, *made, "func_static"); !id) return id.error();
+            }
+            return {};
+        }));
+        REQUIRE(w.app->settle(60));
+        const bool warned = std::any_of(editor.problems().begin(), editor.problems().end(), [](const Problem& p) { return p.severity == Severity::error && p.text.find("the limit is") != std::string::npos; });
+        CHECK(warned == (*c.stops != 0));
+        w.run("play.compile");
+        for (int i = 0; i < 60 && play.busy(); ++i) w.app->settle(10);
+        INFO(play.verdict());
+        CHECK(play.good() == (std::string(c.name) != "shapes")); // only this one shows in the compiled map
+        profile.executable = path_from_utf8(server);
+        auto command = launch_command(profile, "untitled", home, editor.settings.play);
+        REQUIRE(command);
+        command->hidden = true;
+        auto& a = command->arguments;
+        a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0"});
+        a.insert(a.end(), {"+csinfo", "+entitylist"});
+        std::string output;
+        const std::string last = *c.stops ? c.stops : "entities not in use";
+        for (int i = 0; i < 4 && output.find(last) == std::string::npos; ++i) { // sometimes it only starts and says nothing
+            output.clear();
+            const auto stop = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+            static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > stop; }));
+        }
+        CHECK(output.find(last) != std::string::npos);
+        static_cast<void>(save_file(path_from_utf8(folder) / (std::string(c.name) + ".txt"), output, {.backups = 0}));
+        if (*c.stops) CHECK(output.find(c.stops) != std::string::npos);
+        else CHECK(output.find("ERROR:") == std::string::npos);
+        for (const MapNumber& n : map_numbers(editor.document().content())) if (n.name.starts_with("Text for") || n.name.starts_with("Things in")) told += std::string(c.name) + " " + n.name + " " + std::to_string(n.count) + "\n";
+    }
+    static_cast<void>(save_file(path_from_utf8(folder) / "told.txt", told, {.backups = 0}));
+}

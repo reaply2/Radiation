@@ -20,4 +20,7 @@ std::vector<MissingAsset> find_missing_assets(const MapContent& map, const Vfs& 
 // such as areas and clip brushes, are left out.
 std::vector<MapProblem> find_unseen(const MapContent& map, const ShaderIndex& shaders);
 
+// Textures with more layers than the game has room for.
+std::vector<MapProblem> find_heavy_shaders(const MapContent& map, const ShaderIndex& shaders);
+
 } // namespace spline

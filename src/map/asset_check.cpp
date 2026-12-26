@@ -92,4 +92,24 @@ std::vector<MapProblem> find_unseen(const MapContent& map, const ShaderIndex& sh
     return out;
 }
 
+std::vector<MapProblem> find_heavy_shaders(const MapContent& map, const ShaderIndex& shaders) {
+    // MAX_SHADER_STAGES in tr_local.h. ParseShader in tr_shader.c of the original
+    // game does not look at it, and ET: Legacy leaves the shader out.
+    constexpr std::size_t most = 8;
+    std::vector<ObjectId> first(map.shaders.size());
+    const auto see = [&](ShaderId id, ObjectId object) { if (!first[id]) first[id] = object; };
+    for (const Entity& e : map.entities) for (const PrimitivePtr& p : e.primitives) {
+        if (p->patch()) see(p->patch()->shader, p->id);
+        else if (p->brush()) for (const Face& face : p->brush()->faces) see(face.shader, p->id);
+    }
+    std::vector<MapProblem> out;
+    for (ShaderId id = 0; id < first.size(); ++id) {
+        if (!first[id]) continue;
+        const auto* entry = shaders.find("textures/" + map.shaders.name(id));
+        if (!entry || entry->def.stages.size() <= most) continue;
+        out.push_back({{Severity::error, "The texture " + map.shaders.name(id) + " has " + std::to_string(entry->def.stages.size()) + " layers in its shader, and the games have room for " + std::to_string(most) + ". The original game can crash. Remove layers from the shader, or choose another texture.", 0, first[id]}, Fix::none});
+    }
+    return out;
+}
+
 } // namespace spline

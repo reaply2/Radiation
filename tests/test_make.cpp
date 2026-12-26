@@ -263,7 +263,7 @@ TEST_CASE("Things of one kind are found, and the kinds cover everything", "[make
     for (int i = 0; i < thing_kinds; ++i) CHECK(std::string(to_string(static_cast<ThingKind>(i))).size() > 3);
     const auto numbers = map_numbers(map);
     CHECK(numbers[0].count == 3);
-    CHECK(std::any_of(numbers.begin(), numbers.end(), [](const MapNumber& n) { return n.limit == 1024 && n.count == 1 && n.name.starts_with("Things"); }));
+    CHECK(std::any_of(numbers.begin(), numbers.end(), [](const MapNumber& n) { return n.stops && n.count == 1 && n.name.starts_with("Things"); }));
 }
 
 TEST_CASE("Balls and rocks are solids of one piece", "[make][shapes]") {

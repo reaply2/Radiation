@@ -774,4 +774,25 @@ private:
 
 std::vector<ScriptProblem> check_script(const Script& script, const ScriptCheck& with) { return Checker(script, with).run(); }
 
+ScriptLoad load_of(const Script& script) {
+    ScriptLoad out;
+    const auto put = [](std::set<std::string>& names, const std::vector<std::string>& args, std::size_t at) {
+        if (at < args.size() && !args[at].empty() && args[at][0] != '*') names.insert(args[at]);
+    };
+    for (const ScriptBlock& block : script.blocks) for (const ScriptHandler& handler : block.handlers) for (const ScriptAction& a : handler.actions) {
+        // G_Script_ScriptParse in g_script.c, and the actions themselves in g_script_actions.c
+        if (iequals(a.name, "playsound")) put(out.sounds, a.args, 0);
+        else if (iequals(a.name, "wm_addteamvoiceannounce") || iequals(a.name, "wm_teamvoiceannounce")) put(out.sounds, a.args, 1);
+        else if (iequals(a.name, "changemodel")) put(out.models, a.args, 0);
+        else if (iequals(a.name, "remapshader")) put(out.shaders, a.args, 0), put(out.shaders, a.args, 1);
+        else if (iequals(a.name, "set") || iequals(a.name, "create")) {
+            for (std::size_t i = 0; i + 1 < a.args.size(); i += 2) {
+                if (iequals(a.args[i], "model2")) put(out.models, a.args, i + 1);
+                if (iequals(a.args[i], "noise")) put(out.sounds, a.args, i + 1);
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace spline

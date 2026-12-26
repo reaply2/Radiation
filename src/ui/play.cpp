@@ -214,6 +214,11 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
                 editor_.report(Severity::error, verdict_);
                 return;
             }
+            if (!result_->too_much.empty()) {
+                verdict_ = "The game would not start this map. " + result_->too_much;
+                editor_.report(Severity::error, verdict_);
+                return;
+            }
             good_ = !result_->leaked;
             // The start of Play here can be outside the rooms. Then the map itself may be fine.
             const auto at_eye = [&](const Vec3& p) { return length(p - eye) < 128; };

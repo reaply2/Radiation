@@ -317,51 +317,6 @@ Result<std::size_t> hide_covered_sides(MapDocument& document, MapEdit& edit, std
     return count;
 }
 
-// ---- Numbers
-
-std::vector<MapNumber> map_numbers(const MapContent& map) {
-    // The limits stand in qfiles.h, q_shared.h and bg_public.h of the original game.
-    MapNumber brushes{"Blocks", "Solid blocks, those of trees and other models not counted.", 0, 16384};
-    MapNumber sides{"Sides of blocks", "All blocks together.", 0, 0x100000};
-    MapNumber curves{"Curves and pieces of ground", "Each is made of many triangles.", 0, 0};
-    MapNumber textures{"Textures", "Different ones, with their shaders.", 0, 1024};
-    MapNumber live{"Things in the running game", "Doors, areas, items, spawn points, moving models and so on. Players, bullets and dropped weapons need a part of the limit too, so stay below 700.", 0, 1024};
-    MapNumber moving{"Shapes that belong to entities", "Doors, areas and everything else made of blocks that is not a part of the world.", 0, 2048};
-    MapNumber lights{"Lights", "They are gone after compiling, and only make it slower.", 0, 0};
-    MapNumber models{"Models that are built in", "Trees, furniture and so on. They become a part of the map.", 0, 0};
-    MapNumber areas{"Objective areas", "Of the kind trigger_objective_info. With more than this the map does not load.", 0, 18};
-    MapNumber spawns{"Places in the spawn list", "Of the kind team_WOLF_objective.", 0, 16};
-    MapNumber text{"Text of all things", "Characters of their keys and values.", 0, 0x40000};
-    std::set<ShaderId> used;
-    for (const Entity& e : map.entities) {
-        const std::string name = ascii_lower(e.classname());
-        bool brush = false;
-        for (const PrimitivePtr& p : e.primitives) {
-            if (const Brush* b = p->brush()) {
-                ++brushes.count, sides.count += b->faces.size(), brush = true;
-                for (const Face& f : b->faces) used.insert(f.shader);
-            } else if (const Patch* q = p->patch()) ++curves.count, used.insert(q->shader), brush = true;
-        }
-        // These are built into the map or thrown away, see q3map2 and SP_light in g_misc.c.
-        if (name == "worldspawn" || name == "func_group" || name == "_decal" || name == "misc_skybox") continue;
-        if (name == "light" || name == "lightjunior") {
-            ++lights.count;
-            continue;
-        }
-        if (name == "misc_model") {
-            ++models.count;
-            continue;
-        }
-        ++live.count;
-        moving.count += brush;
-        areas.count += name == "trigger_objective_info";
-        spawns.count += name == "team_wolf_objective";
-        for (const KeyValue& k : e.keys) text.count += k.key.size() + k.value.size() + 6;
-    }
-    textures.count = used.size();
-    return {brushes, sides, curves, textures, live, moving, areas, spawns, lights, models, text};
-}
-
 // ---- Behaviours
 
 std::span<const BehaviourInfo> behaviours() {

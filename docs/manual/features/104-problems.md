@@ -27,6 +27,7 @@ Look here before you play, and each time that something looks strange in the gam
 | A name that leads nowhere | A button starts something that does not exist |
 | Crates outside of their area | Engineers could not build there |
 | The map is larger than its command map | Mortar shells vanish over the new part. See [Mortars](mortars) |
+| More than the game takes | Too many things, sounds, shapes and so on. All limits are in [What the map holds](numbers) |
 | Missing files | Textures and models that nobody can find. They are at the end of the list |
 
 ## Something is in the editor, but not in the game?

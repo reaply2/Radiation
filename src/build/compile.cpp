@@ -7,6 +7,7 @@
 #include "core/platform.h"
 #include "core/profile.h"
 #include "map/io.h"
+#include "map/limits.h"
 #include "map/sky.h"
 #include "map/sky_flight.h"
 #include "map/blocker.h"
@@ -366,7 +367,17 @@ Result<CompileResult> compile_map(const CompileRequest& r, Job& job, const std::
     bsp.reset();
     output("Map: " + r.name + "\n" + result.plan.reason + "\n");
     result.leaked = before && before->leaked;
-    if (result.plan.need == CompileNeed::nothing) return result;
+    // What only the finished file shows.
+    const auto look_at_result = [&] {
+        if (const auto data = read_file(result.bsp, max_bsp)) for (Diagnostic& d : check_compiled(*data)) {
+            if (result.too_much.empty()) result.too_much = d.message;
+            result.items.push_back({d.severity, std::move(d.message), "", -1, -1, std::nullopt, 0});
+        }
+    };
+    if (result.plan.need == CompileNeed::nothing) {
+        look_at_result();
+        return result;
+    }
     result.leaked = false;
     result.leak_line.clear();
 
@@ -431,6 +442,7 @@ Result<CompileResult> compile_map(const CompileRequest& r, Job& job, const std::
         if (const auto text = read_file(file(".lin"), 16u << 20)) result.leak_line = read_leak_line(*text);
     }
     if (!fs::exists(result.bsp, ec)) return Error{ErrorCode::internal, "the compiler ended without making a map.", path_to_utf8(result.bsp), "Look at the compile log for the reason."};
+    look_at_result();
     json line = json::array();
     for (const Vec3& p : result.leak_line) line.push_back({p.x, p.y, p.z});
     const json note{{"structure", now.structure}, {"entities", now.entities}, {"options", now.options}, {"spots", now.spots}, {"leaked", result.leaked}, {"leak_line", line}, {"bsp_size", fs::file_size(result.bsp, ec)}};

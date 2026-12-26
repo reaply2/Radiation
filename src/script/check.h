@@ -1,5 +1,6 @@
 #pragma once
 // Finds mistakes in a map script before the game does.
+#include "map/limits.h"
 #include "script/catalogue.h"
 
 #include <functional>
@@ -86,6 +87,8 @@ struct ScriptCheck {
 bool word_in(GameKind game, std::string_view action, std::string_view word);
 
 std::vector<ScriptProblem> check_script(const Script& script, const ScriptCheck& with);
+// The sounds, models and pictures in a script that count for the limits of the game.
+ScriptLoad load_of(const Script& script);
 
 // Can this action pause the event it stands in?
 bool can_wait(const ActionInfo& info, const ScriptAction& action);

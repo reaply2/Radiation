@@ -61,6 +61,7 @@ CompilePlan plan_compile(const CompileState& now, const CompileState* before, co
 struct CompileResult {
     CompilePlan plan;
     bool leaked = false;
+    std::string too_much; // why the game would not load it, or empty
     std::vector<Vec3> leak_line;
     std::vector<LogItem> items; // with the objects they are about
     std::vector<std::string> commands;

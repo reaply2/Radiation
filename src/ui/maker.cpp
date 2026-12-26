@@ -947,22 +947,24 @@ void Maker::draw_recipes() {
 
 void Maker::draw_numbers() {
     const float unit = ImGui::GetFontSize();
-    const std::uint64_t state = editor_.document().history().state() * 31 + editor_.document_version;
-    if (state != numbers_state_) numbers_state_ = state, numbers_ = map_numbers(editor_.document().content());
+    const std::uint64_t state = editor_.document().history().state() * 31 + editor_.document_version + editor_.script.checked().version * 1009;
+    if (state != numbers_state_) numbers_state_ = state, numbers_ = map_numbers(editor_.document().content(), load_of(editor_.script.checked().compiled.script));
     for (const MapNumber& n : numbers_) {
+        std::string help = n.help;
+        if (!n.over.empty()) help += " Above the limit: " + n.over;
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(n.name.c_str());
-        tooltip(n.help.c_str());
-        ImGui::SameLine(unit * 14);
+        tooltip(help.c_str());
+        ImGui::SameLine(unit * 18);
         if (n.limit) {
             const float part = static_cast<float>(n.count) / static_cast<float>(n.limit);
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, part > 1 ? colors::bad : part > 0.75f ? colors::warning : ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, part > 1 ? colors::bad : part > 0.75f || (n.advice && n.count > n.advice) ? colors::warning : ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
             ImGui::ProgressBar(std::min(part, 1.0f), {unit * 11, 0}, (std::to_string(n.count) + " of " + std::to_string(n.limit)).c_str());
             ImGui::PopStyleColor();
         } else ImGui::Text("%zu", n.count);
-        tooltip(n.help.c_str());
+        tooltip(help.c_str());
     }
-    ImGui::TextDisabled("The limits are those of the original game.");
+    ImGui::TextDisabled("Both games have these limits. Hold the mouse over a line to read more.");
 }
 
 void Maker::check_balance_now() {

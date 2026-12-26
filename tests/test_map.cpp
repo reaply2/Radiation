@@ -11,6 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 using namespace spline;
 namespace fs = std::filesystem;
@@ -212,8 +213,87 @@ TEST_CASE("Generated maps are valid and repeatable", "[map]") {
 TEST_CASE("The checks find common mistakes", "[map]") {
     MapContent map = parse("{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"target_relay\"\n\"target\" \"nobody\"\n}\n{\n\"targetname\" \"x\"\n}\n");
     CHECK(check_map(map).size() == 2);
-    CHECK(check_map(map, {.entities = 2}).size() == 3);
     CHECK(check_map(MapContent{}).size() == 1);
+}
+
+TEST_CASE("What a map holds is compared with the limits of the games", "[map][limits]") {
+    const auto count = [](const MapContent& map, std::string_view name, const ScriptLoad& load = {}) {
+        const auto all = map_numbers(map, load);
+        const auto it = std::find_if(all.begin(), all.end(), [&](const MapNumber& n) { return n.name.starts_with(name); });
+        REQUIRE(it != all.end());
+        return *it;
+    };
+    const auto many = [](std::string_view keys, int n, bool each = false) {
+        std::string text = "{\n\"classname\" \"worldspawn\"\n}\n";
+        for (int i = 0; i < n; ++i) text += "{\n" + std::string(keys) + "\n" + (each ? "\"noise\" \"sound/own/s" + std::to_string(i) + ".wav\"\n\"model2\" \"models/own/m" + std::to_string(i) + ".md3\"\n" : "") + "}\n";
+        return parse(text);
+    };
+    const auto errors = [](const MapContent& map) {
+        std::vector<MapProblem> out;
+        for (const MapProblem& p : check_map(map)) if (p.severity == Severity::error) out.push_back(p);
+        return out;
+    };
+    // Exactly as many as fit, and one more.
+    const struct { const char *keys, *name; int most; bool each; } cases[] = {
+        {"\"classname\" \"dlight\"", "Lights that move", 15, false},
+        {"\"classname\" \"trigger_objective_info\"", "Objective areas", 18, false},
+        {"\"classname\" \"team_WOLF_objective\"", "Places in the spawn list", 16, false},
+        {"\"classname\" \"info_limbo_camera\"", "Cameras", 32, false},
+        {"\"classname\" \"info_train_spline_main\"", "Pieces of curved paths", 512, false},
+        {"\"classname\" \"misc_gamemodel\"\n\"model\" \"models/a.md3\"", "Models that only players see", 1024, false},
+        {"\"classname\" \"target_relay\"", "Things in the running game", 950, false},
+        {"\"classname\" \"target_speaker\"", "Different sounds", 251, true}, // four are of the game
+    };
+    for (const auto& c : cases) {
+        INFO(c.name);
+        CHECK(errors(many(c.keys, c.most, c.each)).empty());
+        const MapContent over = many(c.keys, c.most + 1, c.each);
+        const auto found = errors(over);
+        REQUIRE(found.size() == 1);
+        CHECK(found[0].message.starts_with(c.name));
+        CHECK(found[0].object == over.entities.back().id);
+    }
+    // What the game frees at once, or never gets, does not count as running.
+    for (const char* gone : {"light", "misc_model", "func_group", "info_null", "path_corner_2", "misc_gamemodel"}) {
+        INFO(gone);
+        CHECK(count(many("\"classname\" \"" + std::string(gone) + "\"", 3), "Things in the running").count == 0);
+    }
+    CHECK(count(many("\"classname\" \"misc_gamemodel\"\n\"targetname\" \"a\"", 3), "Things in the running").count == 3);
+    // Doors of one kind share their sounds, and names of the script count too.
+    CHECK(count(many("\"classname\" \"func_door\"\n\"type\" \"1\"", 5), "Different sounds").count == 4 + 11);
+    ScriptLoad load;
+    load.sounds = {"sound/a.wav", "sound/b.wav"}, load.shaders = {"a", "b"}, load.models = {"models/x.md3"};
+    CHECK(count(many("\"classname\" \"target_speaker\"\n\"noise\" \"sound/a.wav\"", 2), "Different sounds", load).count == 4 + 2);
+    CHECK(count(many("", 0), "Pictures", load).count == 2);
+    // One thing with too many settings, too much text, or one that is too long
+    std::string keys = "\"classname\" \"target_relay\"";
+    for (int i = 0; i < 62; ++i) keys += "\n\"k" + std::to_string(i) + "\" \"1\"";
+    CHECK(errors(many(keys, 1)).empty());
+    CHECK(errors(many(keys + "\n\"last\" \"1\"", 1)).size() == 1);
+    CHECK(errors(many("\"classname\" \"target_relay\"\n\"message\" \"" + std::string(1023, 'a') + "\"", 1)).empty());
+    CHECK(errors(many("\"classname\" \"target_relay\"\n\"message\" \"" + std::string(1024, 'a') + "\"", 1)).size() == 1);
+    CHECK(errors(many("\"classname\" \"target_relay\"\n\"a\" \"" + std::string(1000, 'a') + "\"\n\"b\" \"" + std::string(1020, 'a') + "\"", 1)).size() == 1);
+}
+
+TEST_CASE("A compiled map with too much for the game is noticed", "[map][limits]") {
+    const auto bsp = [](std::int32_t models, std::int32_t lights) {
+        std::string data(144, '\0');
+        data.replace(0, 4, "IBSP");
+        const auto lump = [&](int i, std::int32_t size) { std::memcpy(data.data() + 8 + i * 8 + 4, &size, 4); };
+        lump(7, models * 40), lump(14, lights * 128 * 128 * 3);
+        data.resize(144 + static_cast<std::size_t>(std::max(models * 40, lights * 128 * 128 * 3)));
+        return data;
+    };
+    CHECK(check_compiled(bsp(512, 256)).empty());
+    CHECK(check_compiled(bsp(513, 0)).size() == 1);
+    CHECK(check_compiled(bsp(1, 257)).size() == 1);
+    CHECK(check_compiled("").empty());
+    CHECK(check_compiled(bsp(513, 0).substr(0, 100)).empty());
+    std::string lie = bsp(1, 0);
+    lie.resize(144); // the parts lie outside of the file
+    const std::int32_t huge = 0x7fffffff;
+    std::memcpy(lie.data() + 8 + 7 * 8 + 4, &huge, 4);
+    CHECK(check_compiled(lie).empty());
 }
 
 TEST_CASE("Map files save safely", "[map][save]") {

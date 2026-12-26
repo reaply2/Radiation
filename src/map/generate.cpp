@@ -84,6 +84,7 @@ MapContent generate_test_map(const TestMapSpec& spec) {
         }
         add_block(world, std::move(patch));
     }
+    std::size_t live = brush_entities;
     for (std::size_t i = 0; i < others; ++i) {
         if (i < brush_entities) {
             Entity& entity = add_entity("func_static");
@@ -92,7 +93,9 @@ MapContent generate_test_map(const TestMapSpec& spec) {
             continue;
         }
         const char* const classes[] = {"light", "info_player_deathmatch", "target_relay", "misc_gamemodel"};
-        const int kind = pick(4);
+        // No more in the running game than a server likes, see limits.h. The others are lights.
+        const int kind = pick(4) * (live < 380);
+        live += kind != 0 && kind != 3;
         Entity& entity = add_entity(classes[kind]);
         const Vec3 at = place(i * 5) + Vec3{256, 256, 400};
         entity.keys.push_back({"origin", std::to_string(static_cast<int>(at.x)) + " " + std::to_string(static_cast<int>(at.y)) + " " + std::to_string(static_cast<int>(at.z)), {}, {}, {}});

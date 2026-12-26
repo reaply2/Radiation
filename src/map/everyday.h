@@ -2,6 +2,7 @@
 // Small jobs that every mapper has: find and replace, things of one kind,
 // sides that nobody sees, and how much the map holds.
 #include "map/building.h"
+#include "map/limits.h"
 #include "map/site.h"
 
 namespace spline {
@@ -34,12 +35,6 @@ std::vector<ObjectId> all_alike(const MapDocument& document, std::span<const Obj
 // Gives sides that other solid blocks cover completely the texture that is not
 // drawn. `solid` says whether nobody can look through a texture. Counts the sides.
 Result<std::size_t> hide_covered_sides(MapDocument& document, MapEdit& edit, std::span<const ObjectId> ids, const std::function<bool(const std::string&)>& solid);
-
-struct MapNumber {
-    std::string name, help;
-    std::size_t count = 0, limit = 0; // 0 for none
-};
-std::vector<MapNumber> map_numbers(const MapContent& map);
 
 // ---- Things that do something in the game without a script
 struct BehaviourSpec {

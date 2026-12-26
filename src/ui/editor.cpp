@@ -815,7 +815,7 @@ void Editor::update() {
     check_due_ = false;
     script.check_soon(); // it talks about things in the map
     bots.map_changed();
-    check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, classes = catalogue, kind = game(), &system = jobs](Job&) {
+    check_job_ = jobs.submit("Check map", [this, map = document_->content(), files = assets, version = document_version, parse = parse_problems_, classes = catalogue, kind = game(), load = load_of(script.checked().compiled.script), &system = jobs](Job&) {
         struct Found {
             std::vector<Problem> problems;
             std::vector<MissingAsset> missing;
@@ -823,7 +823,7 @@ void Editor::update() {
         };
         auto found = std::make_shared<Found>();
         for (const Diagnostic& d : parse) found->problems.push_back({d.severity, d.message + (d.line ? " (line " + std::to_string(d.line) + ")" : ""), "", d.object, Fix::none});
-        for (const MapProblem& p : check_map(map, {}, classes.get(), kind)) found->problems.push_back({p.severity, p.message, "", p.object, p.fix});
+        for (const MapProblem& p : check_map(map, load, classes.get(), kind)) found->problems.push_back({p.severity, p.message, "", p.object, p.fix});
         std::vector<bool> on_surface(map.shaders.size());
         for (const Entity& entity : map.entities) {
             for (const PrimitivePtr& p : entity.primitives) {
@@ -840,6 +840,7 @@ void Editor::update() {
         }
         if (files) {
             for (const MapProblem& p : find_unseen(map, files->shaders)) found->problems.push_back({p.severity, p.message, "", p.object, p.fix});
+            for (const MapProblem& p : find_heavy_shaders(map, files->shaders)) found->problems.push_back({p.severity, p.message, "", p.object, p.fix});
         }
         if (files) found->missing = find_missing_assets(map, *files->vfs, files->shaders);
         system.post_to_main([this, found, version] {
