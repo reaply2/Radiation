@@ -117,6 +117,9 @@ std::optional<Vehicle> find_vehicle(const MapContent& map, ObjectId part);
 // Another model on the same way. Everything else about it stays.
 Result<VehicleMade> change_vehicle_kind(const Vehicle& vehicle, const VehicleKind& kind, const Floor& floor, MapDocument& document, MapEdit& edit, const Catalogue& catalogue);
 Status set_vehicle_health(const Vehicle& vehicle, int health, const std::string& name, MapDocument& document, MapEdit& edit, const Catalogue& catalogue);
+// Trucks of older versions had no walls around the back. This gives them to a copy of the map that is
+// compiled. False when it has them, or when somebody changed the brushes.
+bool renew_truck_body(MapContent& map, Entity& body);
 // The game lets nobody at the gun of a vehicle without health (G_TankIsMountable in g_cmds.c).
 Status set_vehicle_gun(const Vehicle& vehicle, bool gun, MapEdit& edit);
 // Boxes to steal at this place, and room for them on the vehicle. 0 takes them away.

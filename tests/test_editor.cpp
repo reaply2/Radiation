@@ -553,10 +553,15 @@ TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
             g.change(g.nodes[1]->id)->args = {"250"};
             return {};
         });
+        // And text that is not finished yet, so it is not in the graph.
+        editor.script.text.show_now();
+        until(editor, [&] { return editor.script.text.buffer.text().find("wait 250") != std::string::npos; });
+        editor.script.text.edit([](TextBuffer& b, TextCaret& c) { b.replace(b.size(), b.size(), "gate", c.at, b.size()); });
+        until(editor, [&] { return editor.script.text.unfinished(); });
         editor.select_all();
         editor.nudge({8, 0, 0});
         CHECK(editor.seconds_to_autosave() >= 0);
-        until(editor, [&] { return files() == 4; });
+        until(editor, [&] { return files() == 5; });
         wait(editor);
         CHECK(dir.read("a.map") == cube_map()); // the map itself did not change
         CHECK(dir.read("a.script") == script);
@@ -564,7 +569,7 @@ TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
         for (const auto& file : std::filesystem::directory_iterator(copies)) std::filesystem::copy_file(file.path(), dir / ("kept" + file.path().filename().string().substr(file.path().filename().string().find('.'))));
     }
     CHECK(files() == 0); // a normal end leaves nothing behind
-    for (const char* kind : {".map", ".json", ".script", ".script.graph"}) std::filesystem::rename(dir / (std::string("kept") + kind), copies / (std::string("4294967") + kind));
+    for (const char* kind : {".map", ".json", ".script", ".script.graph", ".typed"}) std::filesystem::rename(dir / (std::string("kept") + kind), copies / (std::string("4294967") + kind));
 
     Editor editor(jobs, dir / "data", {});
     editor.script.catalogue = catalogue;
@@ -576,10 +581,18 @@ TEST_CASE("Unsaved work is kept for after a crash", "[editor][autosave]") {
     CHECK(editor.scene().bounds().min.x == Approx(8));
     CHECK(editor.path() == dir / "a.map");
     CHECK(editor.modified()); // it is not in the file yet
+    until(editor, [&] { return editor.script.text.state() == ScriptText::State::broken; });
+    CHECK(editor.script.text.buffer.text().ends_with("}\ngate"));
     bool saved = false;
     editor.save({}, false, [&] { saved = true; });
     wait(editor);
-    CHECK(saved);
+    CHECK_FALSE(saved); // what comes after it, such as the end of the program, would lose the text
+    CHECK(editor.modified());
+    editor.script.text.edit([](TextBuffer& b, TextCaret& c) { b.replace(b.size() - 4, b.size(), "", c.at, 0), c = {}; });
+    editor.save({}, false, [&] { saved = true; });
+    until(editor, [&] { return saved; });
+    wait(editor);
+    CHECK_FALSE(editor.modified());
     CHECK(dir.read("a.map") != cube_map());
     CHECK(dir.read("a.script") == "door\n{\n\tspawn\n\t{\n\t\twait 250\n\t}\n}\n");
 }

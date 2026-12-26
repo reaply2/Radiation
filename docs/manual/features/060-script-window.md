@@ -38,12 +38,12 @@ A line leads from **Tell something** to the event that it starts, so you always 
 
 | Where | What |
 |---|---|
-| Above | **Add** a node, **Ideas**, undo, **Arrange**, **Group**, **Watch in the game**, **Learn** |
-| The line below it | Says whether the script has mistakes. **Show** goes to the worst one |
+| At the top | **Nodes**, **Nodes and text** or **Text**: draw the script or [write it](script-text), or both side by side. Beside it you read whether the script has mistakes. **Show** goes to the worst one |
+| Below that | **Add** a node, **Ideas**, undo, **Arrange**, **Group**, **Watch in the game**, **Learn** |
 | Left | All scripts by the name of their thing, then **Numbers** and **Functions** |
 | Middle | The nodes |
 | Right | The settings of the node that is selected, with an explanation |
-| Below | **Script text**, **Test run** and **Problems** |
+| Below | **Test run** and **Problems** |
 
 ## Move around in it
 
@@ -65,6 +65,7 @@ A line leads from **Tell something** to the event that it starts, so you always 
 
 ## Where to read on
 
+- [Write a script as text](script-text), if you like that better than nodes.
 - [Add nodes](script-add): four quick ways.
 - [Groups of nodes](script-groups), to keep a long script in order.
 - [Rules that surprise everybody](script-rules). Please read this one.

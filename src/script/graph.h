@@ -128,6 +128,8 @@ std::vector<std::string> switch_values(const GraphNode& node);
 
 // ---- Between script and graph
 Graph import_script(const Script& script);
+// One event and its actions as a chain. Gives the event. The nodes still need places.
+NodeId import_handler(Graph& graph, const std::string& block, int copy, const ScriptHandler& handler);
 // Places nodes in columns, one for each event. Without a list, all of them.
 void arrange(Graph& graph, const std::vector<NodeId>* only = nullptr);
 struct NodeSize {

@@ -303,7 +303,7 @@ private:
     std::filesystem::path path_;
     std::optional<FileStamp> stamp_;
     std::vector<ObjectId> selection_;
-    std::uint64_t autosaved_script_ = 0, autosaved_bots_ = 0;
+    std::uint64_t autosaved_script_ = 0, autosaved_bots_ = 0, autosaved_text_ = 0;
     // Made when somebody asks, because a selection can hold the whole map.
     mutable std::unordered_set<ObjectId> selected_;
     mutable Aabb selected_box_;

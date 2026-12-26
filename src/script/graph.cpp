@@ -275,6 +275,8 @@ std::vector<std::string> switch_values(const GraphNode& node) {
 namespace {
 
 // The node chain of one handler. Gives the event node.
+} // namespace
+
 NodeId import_handler(Graph& graph, const std::string& block, int copy, const ScriptHandler& handler) {
     GraphNode event;
     event.kind = NodeKind::event;
@@ -299,8 +301,6 @@ NodeId import_handler(Graph& graph, const std::string& block, int copy, const Sc
     }
     return first;
 }
-
-} // namespace
 
 std::string block_key(std::string_view name, int copy) {
     std::string key = ascii_lower(name);

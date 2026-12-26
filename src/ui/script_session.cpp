@@ -37,8 +37,10 @@ void ScriptSession::check_soon() {
 }
 
 double ScriptSession::seconds_to_update() const {
-    if (!due_ || job_) return -1;
-    return std::max(std::chrono::duration<double>(at_ - std::chrono::steady_clock::now()).count(), 0.0);
+    const double other = text.seconds_to_update();
+    if (!due_ || job_) return other;
+    const double own = std::max(std::chrono::duration<double>(at_ - std::chrono::steady_clock::now()).count(), 0.0);
+    return other < 0 ? own : std::min(own, other);
 }
 
 ScriptCheck ScriptSession::check_with(const MapNames* map) const {
@@ -66,6 +68,7 @@ ScriptCheck ScriptSession::check_with(const MapNames* map) const {
 }
 
 void ScriptSession::update() {
+    text.update();
     if (!due_ || job_ || std::chrono::steady_clock::now() < at_) return;
     due_ = false;
     struct Work {
@@ -97,6 +100,7 @@ void ScriptSession::update() {
             out.compiled = compile_graph(out.graph, *work->catalogue, work->with.game);
             out.problems = check_graph(out.graph, out.compiled, work->with);
             out.ideas = script_ideas(work->map, out.graph);
+            out.lines = written_lines(out.graph, out.compiled);
         }
         back.post_to_main([this, work] {
             job_.reset();
@@ -108,19 +112,20 @@ void ScriptSession::update() {
 }
 
 void ScriptSession::use(OpenedScript opened) {
+    text.forget();
     document_.replace(std::move(opened.graph));
     outside_.reset();
     stamp_ = opened.stamp;
     if (opened.damaged) editor_.report(Severity::warning, opened.damaged->text());
     for (const Diagnostic& p : opened.problems) editor_.report(p.severity, "Script, line " + std::to_string(p.line) + ": " + p.message);
     if (opened.outside) {
-        std::string text = "The script was changed by another program. Its changes are in the graph now";
+        std::string note = "The script was changed by another program. Its changes are in the graph now";
         if (!opened.both.empty()) {
-            text += ". These events were different on both sides, and the file was used:";
-            for (const std::string& name : opened.both) text += " " + name + ";";
-            text.pop_back();
+            note += ". These events were different on both sides, and the file was used:";
+            for (const std::string& name : opened.both) note += " " + name + ";";
+            note.pop_back();
         }
-        editor_.report(Severity::warning, text + ".");
+        editor_.report(Severity::warning, note + ".");
         // The graph file is old, so this counts as a change.
         document_.history().mark_saved(UINT64_MAX);
     }

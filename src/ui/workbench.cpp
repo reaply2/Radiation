@@ -287,6 +287,7 @@ void Workbench::add_actions() {
     actions_.add({"window.world", "World", "The map of the whole Earth, to choose a real place for your map.", ImGuiMod_Ctrl | ImGuiKey_F4, 0, [this] { show_world(); }, {}, {}});
     actions_.add({"script.recipes", "Ready-made scripts...", "An alarm, a lift with two buttons, an ambush and more. You only say which things they are for.", ImGuiMod_Ctrl | ImGuiKey_F6, 0, [this] { maker_.open(Maker::Page::recipes); }, {}, {}});
     actions_.add({"edit.rename", "Rename everywhere...", "Gives something another name, in the map and in the script at once.", ImGuiMod_Shift | ImGuiKey_F2, 0, [this] { maker_.open(Maker::Page::rename); }, {}, {}});
+    actions_.add({"script.text", "Write the script as text", "An editor for the script itself, with colours, suggestions and help. The nodes follow what you write.", 0, 0, [this] { show_script(), script_.set_view(ScriptPanel::View::text), script_.text_view().take_keys(); }, {}, {}});
     actions_.add({"script.plan", "Plan the match...", "Several objectives in an order, where each one opens the next, with spawn points that move along and the whole script.", ImGuiMod_Shift | ImGuiKey_F6, 0, [this] { maker_.open(Maker::Page::plan); }, {}, {}});
     actions_.add({"file.import", "Add a map to this one...", "Puts everything of another map file into the open one.", 0, 0, [this] { ask_map_to_open(window_, editor_.jobs, editor_.path().parent_path(), [this](fs::path path) { editor_.import_map(path); }); }, {}, {}});
     actions_.add({"view.kinds", "Show and hide...", "Hides all lights, areas, models or other kinds of things while you work.", 0, 0, [this] { maker_.open(Maker::Page::kinds); }, {}, {}});
@@ -403,7 +404,7 @@ void Workbench::draw_menus() {
             if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
             actions_.menu_item(t.id);
         }
-        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.landscape", "build.place", "build.fit_ground", "build.height_picture", "", "script.objective", "script.plan", "script.recipes", "bots.generate"});
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.landscape", "build.place", "build.fit_ground", "build.height_picture", "", "script.text", "script.objective", "script.plan", "script.recipes", "bots.generate"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {

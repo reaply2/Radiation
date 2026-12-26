@@ -15,7 +15,9 @@ namespace {
 // Measured on the models of the game. As in its own maps, a script_mover has
 // simple brushes that players and bullets hit, and "model2" is what they see
 // (SP_script_mover in g_script.c).
-constexpr Aabb truck_solid[]{{{0, -56, 8}, {164, 56, 50}}, {{164, -56, 8}, {228, 56, 108}}, {{228, -54, 8}, {280, 54, 80}}};
+// The back is a tray with a wall on the left, on the right and before the cab. It is open behind.
+constexpr Aabb truck_solid[]{{{-1, -57, 8}, {164, 57, 54}}, {{0, 52, 54}, {162, 57, 84}}, {{0, -57, 54}, {162, -52, 84}}, {{162, -57, 54}, {166, 57, 84}}, {{164, -56, 8}, {228, 56, 108}}, {{228, -54, 8}, {280, 54, 80}}};
+constexpr Aabb flat_truck_solid[]{{{0, -56, 8}, {164, 56, 50}}, {{164, -56, 8}, {228, 56, 108}}, {{228, -54, 8}, {280, 54, 80}}}; // until 2026-12-25
 constexpr VehiclePart truck_parts[]{{"models/mapobjects/blitz_sd/blitzwheelsb.md3", "tag_wback", false, {68.7, 0.8, 20.6}, 21}, {"models/mapobjects/blitz_sd/blitzwheelsf.md3", "tag_wfront", false, {239.5, 0.8, 20.6}, 21}};
 constexpr VehiclePart truck_cargo[]{{"", "tag_obj1", false, {26.3, 24.3, 53.7}, 0}, {"", "tag_obj2", false, {23.2, -25.3, 53.7}, 0}};
 constexpr Aabb churchill_solid[]{{{-148, -72, -18}, {144, 72, 48}}, {{-60, -38, 48}, {44, 38, 84}}};
@@ -418,6 +420,30 @@ std::optional<Vec3> origin_of_brushes(const MapContent& map, const Entity& entit
         if (name == "common/origin") return bounds_of(*p).center();
     }
     return std::nullopt;
+}
+
+bool renew_truck_body(MapContent& map, Entity& body) {
+    const std::string* kind = body.find("_vehicle");
+    const auto origin = kind && iequals(*kind, "truck") ? origin_of_brushes(map, body) : std::nullopt;
+    if (!origin || body.primitives.size() != std::size(flat_truck_solid) + 1) return false;
+    std::vector<PrimitivePtr> kept;
+    std::size_t old = 0;
+    std::uint32_t shader = 0;
+    for (const PrimitivePtr& p : body.primitives) {
+        const Aabb at = bounds_of(*p);
+        const bool known = p->brush() && !p->brush()->faces.empty() && std::any_of(std::begin(flat_truck_solid), std::end(flat_truck_solid), [&](const Aabb& b) { return length(at.min - b.min - *origin) < 0.5 && length(at.max - b.max - *origin) < 0.5; });
+        if (known) ++old, shader = p->brush()->faces[0].shader;
+        else kept.push_back(p);
+    }
+    if (old != std::size(flat_truck_solid)) return false; // somebody made it different
+    for (const Aabb& b : truck_solid) {
+        auto made = std::make_shared<Primitive>();
+        made->id = map.next_id++;
+        made->data = make_box(b.min + *origin, b.max + *origin, shader, map.brush_format);
+        kept.push_back(std::move(made));
+    }
+    body.primitives = std::move(kept);
+    return true;
 }
 
 std::optional<Vehicle> find_vehicle(const MapContent& map, ObjectId part) {

@@ -11,6 +11,7 @@
 #include "map/io.h"
 #include "script/script_file.h"
 #include "script/simulate.h"
+#include "script/text_sync.h"
 #include "vfs/pk3_writer.h"
 #include "vfs/vfs.h"
 
@@ -216,6 +217,19 @@ std::vector<Scenario> make() {
                         const std::string text = compile_graph(graph, *catalogue, GameKind::etlegacy).text;
                         return [catalogue, text, file = write_graph_file(graph, text)] {
                             return time_ms([&] { static_cast<void>(join_script(text, file, *catalogue, GameKind::etlegacy)); });
+                        };
+                    }});
+    list.push_back({"sync_text_2000", "Bring one changed line of that script into the graph, as after each pause while typing", 0, 100, [] {
+                        const auto catalogue = script_catalogue();
+                        const Graph graph = test_graph(2000);
+                        std::string text = compile_graph(graph, *catalogue, GameKind::etlegacy).text;
+                        const std::size_t at = text.find("wait ", text.size() / 2);
+                        if (at == std::string::npos) throw std::runtime_error("the test graph has no wait");
+                        text.insert(at + 5, "1");
+                        return [catalogue, graph, text] {
+                            return time_ms([&] {
+                                if (sync_text(graph, text, *catalogue, GameKind::etlegacy).state != TextSync::State::done) throw std::runtime_error("the text does not fit");
+                            });
                         };
                     }});
     list.push_back({"simulate_2000", "Test run that script for one minute, with an event for ten script names", 0, 50, [] {

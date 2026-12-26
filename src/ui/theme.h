@@ -13,6 +13,7 @@ struct Look {
 };
 void apply_theme(float text_size, float display_scale, const Look& look = {});
 void load_font(const std::filesystem::path& data_folder);
+inline ImFont* code_font = nullptr; // for scripts. Null means the normal one
 
 namespace colors { // apply_theme changes them
 inline ImVec4 text{0.88f, 0.89f, 0.91f, 1}, quiet{0.58f, 0.61f, 0.66f, 1}, accent{0.30f, 0.62f, 0.85f, 1}, selected{0.95f, 0.60f, 0.22f, 1},

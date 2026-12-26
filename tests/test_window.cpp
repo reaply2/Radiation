@@ -1367,6 +1367,238 @@ void type(Window& w, const std::string& text) {
 }
 } // namespace
 
+namespace {
+// Until the text and the nodes are in step, or the text waits for something.
+void text_settle(Window& w) {
+    ScriptSession& script = w.app->editor().script;
+    for (int i = 0; i < 100; ++i) {
+        w.app->settle(0.05);
+        if (script.text.state() != ScriptText::State::waiting && !script.checking() && script.text.base_version() == script.document().version()) break;
+        SDL_Delay(10);
+    }
+    w.app->settle(0.05);
+}
+void letters(Window& w, std::string_view text) {
+    for (const char c : text) {
+        if (c == '\n') w.key(SDLK_RETURN, SDL_SCANCODE_RETURN);
+        else type(w, std::string(1, c));
+    }
+}
+} // namespace
+
+TEST_CASE("A script is written as text, and the nodes follow", "[window][script][text]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    ScriptPanel& panel = w.app->workbench().script();
+    ScriptSession& script = editor.script;
+    ScriptText& text = script.text;
+    TextView& view = panel.text_view();
+    REQUIRE(editor.edit("Gate", [](MapEdit& e) -> Status {
+        const auto id = e.add_entity("script_mover");
+        if (!id) return id.error();
+        if (auto s = e.set_key(*id, "origin", "0 0 100"); !s) return s;
+        if (auto s = e.set_key(*id, "targetname", "gate"); !s) return s;
+        return e.set_key(*id, "scriptname", "gate");
+    }));
+    script_settle(w);
+    w.app->workbench().actions().run("script.text");
+    script_settle(w);
+    text_settle(w);
+    CHECK(editor.settings.script_view == "text");
+    CHECK(view.active());
+    CHECK(panel.focused());
+
+    // Suggestions while typing: the name of the thing in the map, and what it can wait for.
+    letters(w, "gat");
+    REQUIRE(view.offers_open());
+    CHECK(view.offers()[0].word == "gate");
+    w.key(SDLK_TAB, SDL_SCANCODE_TAB);
+    w.keep("out/text_name.png");
+    CHECK(text.buffer.text().starts_with("gate"));
+    if (text.buffer.text().find('{') == std::string::npos) letters(w, "\n{\n");
+    letters(w, "spa");
+    REQUIRE(view.offers_open());
+    CHECK(view.offers()[0].word == "spawn");
+    w.key(SDLK_TAB, SDL_SCANCODE_TAB);
+    w.keep("out/text_event.png");
+    if (text.buffer.line(text.buffer.line_of(text.caret.at)).find("spawn") != std::string_view::npos) letters(w, "\n{\n");
+    letters(w, "wm_an");
+    w.keep("out/text_offers.png");
+    REQUIRE(view.offers_open());
+    CHECK(view.offers()[0].word.starts_with("wm_announce"));
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    CHECK_FALSE(view.offers_open());
+    CHECK(view.active());
+    letters(w, "nounce \"The gate^1 opens");
+    w.keep("out/text_args.png");
+    CHECK(view.shown_args());
+    w.key(SDLK_END, SDL_SCANCODE_END);
+    letters(w, "\nwait 500");
+    text_settle(w);
+    INFO(text.buffer.text());
+    CHECK(text.state() == ScriptText::State::in_step);
+    REQUIRE(script.graph().nodes.size() == 3);
+    CHECK(script.graph().nodes[1]->name == "wm_announce");
+    CHECK(script.graph().nodes[2]->args == std::vector<std::string>{"500"});
+    CHECK(panel.selection() == std::vector<NodeId>{script.graph().nodes[2]->id});
+
+    // Undo takes the text and the nodes back together, and redo brings them again.
+    const std::string written = text.buffer.text();
+    const NodeId wait = script.graph().nodes[2]->id;
+    const std::size_t map_steps = editor.document().history().position();
+    for (int i = 0; i < 40 && script.graph().nodes.size() == 3; ++i) w.key(SDLK_Z, SDL_SCANCODE_Z, SDL_KMOD_LCTRL), text_settle(w);
+    CHECK(script.graph().nodes.size() < 3);
+    CHECK(editor.document().history().position() == map_steps);
+    for (int i = 0; i < 40 && text.buffer.position() < text.buffer.steps(); ++i) w.key(SDLK_Y, SDL_SCANCODE_Y, SDL_KMOD_LCTRL), text_settle(w);
+    CHECK(text.buffer.text() == written);
+    REQUIRE(script.graph().find(wait));
+
+    // Both, side by side: the node changes, and the text with it.
+    panel.set_view(ScriptPanel::View::both);
+    script_settle(w);
+    text_settle(w);
+    REQUIRE(script.edit("Wait longer", [&](Graph& g) { g.change(wait)->args = {"750"}; return Status{}; }));
+    script_settle(w);
+    text_settle(w);
+    CHECK(text.buffer.text().find("wait 750") != std::string::npos);
+    CHECK(text.buffer.text().find("wait 500") == std::string::npos);
+    w.keep("out/text_both.png");
+    // A click on a node shows its line, and one on a line its node.
+    const NodeId say = script.graph().nodes[1]->id;
+    w.click(panel.node_place(say));
+    script_settle(w);
+    CHECK(text.line_info(text.buffer.line_of(text.caret.at)).node == say);
+    w.click(view.place_of(text.buffer.text().find("wait 750") + 2));
+    CHECK(panel.selection() == std::vector<NodeId>{wait});
+    CHECK(view.active());
+
+    // Broken text waits, says why, and is not lost when the map is saved.
+    w.key(SDLK_END, SDL_SCANCODE_END, SDL_KMOD_LCTRL);
+    letters(w, "\ndoor");
+    text_settle(w);
+    CHECK(text.state() == ScriptText::State::broken);
+    CHECK_FALSE(text.why().empty());
+    CHECK(editor.modified());
+    editor.save();
+    script_settle(w);
+    text_settle(w);
+    CHECK(editor.modified());
+    CHECK(text.buffer.text().find("door") != std::string::npos);
+    w.keep("out/text_broken.png");
+    // The nodes can change elsewhere meanwhile.
+    REQUIRE(script.edit("Wait less", [&](Graph& g) { g.change(wait)->args = {"300"}; return Status{}; }));
+    script_settle(w);
+    text_settle(w);
+    CHECK(text.buffer.text().find("wait 300") != std::string::npos);
+    CHECK(text.buffer.text().find("door") != std::string::npos);
+    letters(w, "\n"); // the brackets come by themselves
+    text_settle(w);
+    INFO(text.buffer.text());
+    CHECK(text.state() == ScriptText::State::in_step);
+    CHECK(script.graph().blocks.size() + script.graph().nodes.size() >= 3);
+
+    // What was typed a moment ago is in the saved file.
+    letters(w, "spawn\nwait 1234");
+    editor.save();
+    script_settle(w);
+    text_settle(w);
+    const auto file = read_file(script_file_of(editor.path()), 1 << 20);
+    REQUIRE(file);
+    CHECK(file->find("wait 1234") != std::string::npos);
+    CHECK(file->find("wait 300") != std::string::npos);
+    CHECK_FALSE(editor.modified());
+
+    // A mistake is marked and repaired with one key.
+    panel.set_view(ScriptPanel::View::text);
+    w.app->settle(0.1);
+    view.go_to_line(text.buffer.line_of(text.buffer.text().find("wait 1234")));
+    view.take_keys();
+    w.app->settle(0.1);
+    w.key(SDLK_END, SDL_SCANCODE_END);
+    letters(w, "\nwm_anounce \"Hello\"");
+    text_settle(w);
+    script_settle(w);
+    w.keep("out/text_mistake.png");
+    w.key(SDLK_PERIOD, SDL_SCANCODE_PERIOD, SDL_KMOD_LCTRL);
+    script_settle(w);
+    text_settle(w);
+    CHECK(text.buffer.text().find("wm_announce Hello") != std::string::npos); // one word needs no quotes
+
+    // Find.
+    w.key(SDLK_H, SDL_SCANCODE_H, SDL_KMOD_LCTRL);
+    w.app->settle(0.1);
+    type(w, "wait");
+    w.keep("out/text_find.png");
+    CHECK(text.caret.any());
+    w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    w.app->settle(0.1);
+    // Lines move, are copied, commented and removed.
+    view.take_keys();
+    view.go_to_line(text.buffer.line_of(text.buffer.text().find("wait 1234")));
+    w.app->settle(0.1);
+    REQUIRE(view.active());
+    const std::string before = text.buffer.text();
+    w.key(SDLK_DOWN, SDL_SCANCODE_DOWN, SDL_KMOD_LALT);
+    CHECK(text.buffer.text().find("wait 1234") > text.buffer.text().find("Hello"));
+    w.key(SDLK_UP, SDL_SCANCODE_UP, SDL_KMOD_LALT);
+    CHECK(text.buffer.text() == before);
+    w.key(SDLK_SLASH, SDL_SCANCODE_SLASH, SDL_KMOD_LCTRL);
+    CHECK(text.buffer.text().find("//") != std::string::npos);
+    w.key(SDLK_SLASH, SDL_SCANCODE_SLASH, SDL_KMOD_LCTRL);
+    CHECK(text.buffer.text() == before);
+    w.key(SDLK_D, SDL_SCANCODE_D, SDL_KMOD_LCTRL);
+    CHECK(text.buffer.text().size() > before.size());
+    w.key(SDLK_K, SDL_SCANCODE_K, static_cast<SDL_Keymod>(SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT));
+    CHECK(text.buffer.text() == before);
+    text_settle(w);
+    // The mouse selects, and the wheel of keys goes with Shift.
+    const std::size_t word = text.buffer.text().find("1234");
+    w.click(view.place_of(word));
+    w.key(SDLK_END, SDL_SCANCODE_END, SDL_KMOD_LSHIFT);
+    CHECK(text.caret.high() - text.caret.low() == 4);
+    letters(w, "2000");
+    text_settle(w);
+    CHECK(text.buffer.text().find("wait 2000") != std::string::npos);
+    // To the meaning of a name.
+    letters(w, "\ntrigger gate open");
+    text_settle(w);
+    view.go_to_meaning(text.buffer.text().find("trigger gate") + 9);
+    CHECK(text.buffer.line_of(text.caret.at) == 0);
+    w.app->settle(0.1);
+
+    // An If writes lines by itself. Changing them asks first.
+    REQUIRE(script.edit("Number", [&](Graph& g) -> Status {
+        g.variables.push_back({"count", "", 0, ""});
+        GraphNode n;
+        n.kind = NodeKind::flow, n.name = "branch", n.args = {"$count", "==", "2"}, n.x = 0, n.y = 900;
+        const NodeId made = g.add(std::move(n));
+        const NodeId first = [&] { for (const auto& e : g.nodes) if (e->kind == NodeKind::event) return e->id; return NodeId{0}; }();
+        const auto next = g.next(first);
+        g.disconnect(first, 0);
+        if (auto s = g.connect({first, made, 0, 0}); !s) return s;
+        return g.connect({made, next, 0, 0});
+    }));
+    script_settle(w);
+    text_settle(w);
+    const std::size_t made = text.buffer.text().find("abort_if");
+    INFO(text.buffer.text());
+    REQUIRE(made != std::string::npos);
+    CHECK(text.line_info(text.buffer.line_of(made)).made);
+    view.go_to_line(text.buffer.line_of(made));
+    view.take_keys();
+    w.app->settle(0.1);
+    w.key(SDLK_END, SDL_SCANCODE_END);
+    w.key(SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
+    letters(w, "5");
+    text_settle(w);
+    CHECK(text.state() == ScriptText::State::owned);
+    w.keep("out/text_owned.png");
+    text.use_nodes();
+    text_settle(w);
+    CHECK(text.state() == ScriptText::State::in_step);
+    CHECK(text.buffer.text().find("abort_if") == made);
+}
+
 TEST_CASE("A script is made with the mouse, tested, undone and saved", "[window][script]") {
     Window w;
     Editor& editor = w.app->editor();

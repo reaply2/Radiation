@@ -4,6 +4,7 @@
 #include "script/ideas.h"
 #include "script/script_file.h"
 #include "script/simulate.h"
+#include "ui/script_text.h"
 #include "vfs/watch.h"
 
 #include <chrono>
@@ -24,7 +25,8 @@ public:
     const Graph& graph() const { return document_.graph(); }
     GraphDocument& document() { return document_; }
     const GraphDocument& document() const { return document_; }
-    bool modified() const { return document_.history().modified(); }
+    bool modified() const { return document_.history().modified() || text.state() != ScriptText::State::in_step; }
+    ScriptText text{*this}; // the same script while somebody writes it
     bool empty() const { return graph().nodes.empty() && graph().blocks.empty() && graph().tail.empty(); }
 
     // One undo step. A failure is reported.
@@ -40,6 +42,7 @@ public:
         CompiledGraph compiled;
         std::vector<GraphProblem> problems;
         std::vector<ScriptIdea> ideas; // what the map could use
+        std::vector<TextSync::Line> lines; // of compiled.text
     };
     const Checked& checked() const { return *checked_; }
     std::shared_ptr<const Checked> checked_ptr() const { return checked_; }
@@ -61,6 +64,7 @@ public:
     void take_file();     // the file alone
     void keep_mine();     // the next save replaces the file. A backup stays
 
+    Editor& editor() { return editor_; }
     void update();
     double seconds_to_update() const; // negative when nothing waits
     std::uint64_t version = 0;        // grows when anything here changed

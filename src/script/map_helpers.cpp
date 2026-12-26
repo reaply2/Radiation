@@ -91,6 +91,7 @@ std::vector<std::string> add_map_helpers(MapContent& map, const CompiledGraph& s
 
     // Tanks of an older version of the editor do not say which part has the gun, and it sat inside of them.
     for (Entity& e : map.entities) {
+        renew_truck_body(map, e);
         const std::string *kind = e.find("_vehicle"), *flags = e.find("spawnflags"), *base = e.find("targetname");
         if (!kind || !flags || !base || (std::atoi(flags->c_str()) & 128) == 0 || (e.find("tagent") && !e.find("tagent")->empty())) continue;
         const VehicleKind* k = find_vehicle_kind(*kind);

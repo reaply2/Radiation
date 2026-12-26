@@ -94,6 +94,14 @@ void load_font(const std::filesystem::path& data_folder) {
     std::error_code ec;
     // Without the file the editor still works, with the plain built-in font.
     if (std::filesystem::exists(path_from_utf8(file), ec)) ImGui::GetIO().Fonts->AddFontFromFileTTF(file.c_str());
+    // All letters of this one have the same width, for scripts. It comes with
+    // Dear ImGui, and takes letters that it does not have from the other.
+    code_font = ImGui::GetIO().Fonts->AddFontDefaultVector();
+    if (std::filesystem::exists(path_from_utf8(file), ec)) {
+        ImFontConfig more;
+        more.MergeMode = true;
+        ImGui::GetIO().Fonts->AddFontFromFileTTF(file.c_str(), 0, &more);
+    }
 }
 
 void tooltip(const char* text) {

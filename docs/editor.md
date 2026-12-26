@@ -263,9 +263,10 @@ A red node is an **event**, such as "When somebody uses it". When it happens, th
 - **More to use:** In turns, At the same time, Now and later, Not too often, Count down, If a number against another, Calculate, Show a message in the middle, Sound for everybody, Sound at a place, Explosion, Smoke, Shake the view, Danger zone, and A team wins. Where something happens is the place of a thing in the map. An empty `info_notnull` with a targetname is enough. Compile the map again after you add one, because these nodes put invisible entities into the compiled map.
 - **Functions:** select nodes that belong together and choose **Make a function of them...** to use them in more than one place, with settings of their own.
 
-Three buttons below the nodes open these pages, and **Hide** closes them:
+**Write it as text.** At the top left of the Script window are three buttons: **Nodes**, **Nodes and text** and **Text**. The text has colours, line numbers, suggestions while you type (Ctrl+Space), help for the settings, marks at mistakes with repairs (Ctrl+.), find and replace, and the usual keys for lines. Nodes and text are one script: a change on one side shows on the other after a short pause, and nodes that the text does not touch keep their places. Text that is not finished waits, and the line below it says why. Lines that a node such as If writes by itself are darker, and changing one asks whether the node should become plain nodes. The page **Write a script as text** in the manual has all keys.
 
-- **Script text** is what the game reads. Click a line to go to its node. **Edit as text** lets you write it yourself, and nodes that you did not touch stay as they are.
+Buttons below open these pages, and **Hide** closes them:
+
 - **Test run** plays the script without the game. Press **Let something happen...** to send an event, and drag the time to see what ran, what waits, and all numbers. A red dot on a node stops the run there. This is a simulation of the script only, without players and physics.
 - **Problems** lists mistakes. The game does not start a map with an unknown action, so look here first. Many have a button that repairs them: it corrects a misspelled name, adds the event that is missing, or puts in a wait. The settings of the node have the same button.
   - It knows what stops the game while a map runs, such as an empty message, a speed of 0, a colour of the fog without brackets, or a wait at random between two times that are too close.

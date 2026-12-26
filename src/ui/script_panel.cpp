@@ -72,6 +72,53 @@ ImVec2 on_wire(ImVec2 a, ImVec2 b, float bend, float t) { return ImBezierCubicCa
 
 // ---- State
 
+ScriptPanel::ScriptPanel(Editor& editor) : editor_(editor), text_view_(editor, editor.script.text) {
+    text_view_.on_node = [this](NodeId node) { follow_text(node); };
+    text_view_.on_repair = [this](const GraphProblem& problem) {
+        const GraphProblem p = problem;
+        if (!editor_.script.text.settle([this, p] { repair(p); })) repair(p);
+    };
+    text_view_.on_rename = [this](const std::string& name) {
+        if (!on_rename) return;
+        if (!editor_.script.text.settle([this, name] { on_rename(name); })) on_rename(name);
+    };
+    text_view_.on_thing = [this](const std::string& name) {
+        const MapNames& names = *editor_.script.names;
+        for (const auto* list : {&names.scriptnames, &names.targetnames}) {
+            for (const MapNames::Named& n : *list) {
+                if (iequals(n.name, name) && editor_.on_show) return editor_.on_show(n.object);
+            }
+        }
+    };
+}
+
+ScriptPanel::View ScriptPanel::view() const {
+    if (hint_) return View::nodes; // lessons are about nodes
+    const std::string& v = editor_.settings.script_view;
+    return v == "text" ? View::text : v == "both" ? View::both : View::nodes;
+}
+
+void ScriptPanel::set_view(View view) {
+    const char* names[] = {"nodes", "both", "text"};
+    std::string& now = editor_.settings.script_view;
+    if (now == names[static_cast<int>(view)]) return;
+    now = names[static_cast<int>(view)];
+    editor_.save_settings_soon();
+    text_jump_ = true;
+    if (view == View::text) text_view_.take_keys();
+}
+
+void ScriptPanel::follow_text(NodeId id) {
+    const GraphNode* node = editor_.script.graph().find(id);
+    if (!node) return;
+    if (function_ != node->function) function_ = node->function, seen_version_ = 0, refresh();
+    const auto in = hidden_.find(id);
+    selected_ = {in == hidden_.end() ? id : in->second};
+    text_selected_ = selected_;
+    text_marked_ = 0;
+    reveal_ = id;
+}
+
 void ScriptPanel::refresh() {
     ScriptSession& script = editor_.script;
     if (seen_map_ != editor_.document_version) {
@@ -80,7 +127,7 @@ void ScriptPanel::refresh() {
         function_.clear();
         selected_.clear();
         frame_ = Frame::all;
-        own_text_.reset();
+        text_selected_.clear(), text_marked_ = 0, reveal_ = 0;
         result_.reset();
         tested_.reset();
         events_.clear();
@@ -252,6 +299,7 @@ void ScriptPanel::show_node(NodeId id) {
     }
     selected_ = {id};
     frame_ = Frame::selection;
+    text_jump_ = true;
     if (on_open) on_open();
 }
 
@@ -269,6 +317,10 @@ void ScriptPanel::set_arg(NodeId id, std::size_t place, const std::string& value
 
 bool ScriptPanel::command(std::string_view id, bool only_ask) {
     ScriptSession& script = editor_.script;
+    if (text_in_hand()) {
+        if (id == "edit.group" || id == "edit.ungroup" || id == "view.frame" || id == "view.frame_all") return false;
+        return text_view_.command(id, only_ask);
+    }
     // A group stands for everything in it.
     const std::vector<NodeId> chosen = with_group_content(script.graph(), {selected_.begin(), selected_.end()});
     const auto run = [&](bool can, const auto& what) {
@@ -413,6 +465,7 @@ void ScriptPanel::draw_frame_settings(const GraphNode& node) {
 // ---- Adding nodes
 
 void ScriptPanel::open_pending(Pending pending) {
+    if (view() == View::text) set_view(View::both); // the search is on the canvas
     pending_ = std::move(pending);
     search_opening_ = search_open_ = true;
     search_.clear();
@@ -1281,7 +1334,18 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
                 pan_ = {(x0 + x1) / 2 - size_.x / zoom_ / 2, (y0 + y1) / 2 - size_.y / zoom_ / 2};
             }
         }
-        frame_ = Frame::none;
+        frame_ = Frame::none, reveal_ = 0;
+    }
+    if (reveal_ && size.x > 60) {
+        // The text went there. The canvas moves only when the node is out of sight.
+        if (const Shown* s = shown_for(reveal_)) {
+            const ImVec2 a = to_screen(s->node->x, s->node->y), b = to_screen(s->node->x + s->size.w, s->node->y + s->size.h);
+            if (a.x < low.x || a.y < low.y || b.x > high.x || b.y > high.y) {
+                if (zoom_ < 0.4f) zoom_ = 0.7f;
+                pan_ = {s->node->x + s->size.w / 2 - size_.x / zoom_ / 2, s->node->y + s->size.h / 2 - size_.y / zoom_ / 2};
+            }
+        }
+        reveal_ = 0;
     }
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##canvas", size_, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
@@ -1293,7 +1357,7 @@ void ScriptPanel::draw_canvas(ImVec2 size) {
         const ImVec2 now = to_graph(mouse);
         pan_.x += at.x - now.x, pan_.y += at.y - now.y;
     }
-    if (ImGui::IsItemActivated()) ImGui::SetWindowFocus();
+    if (ImGui::IsItemActivated()) ImGui::SetWindowFocus(), text_view_.let_go();
 
     ImDrawList* list = ImGui::GetWindowDrawList();
     list->PushClipRect(low, high, true);
@@ -2430,95 +2494,43 @@ void ScriptPanel::draw_name_dialog() {
     ImGui::EndPopup();
 }
 
-// ---- Bottom: text, problems and the test run
+// ---- The script as text
 
-void ScriptPanel::draw_text() {
+void ScriptPanel::draw_text(ImVec2 size) {
     ScriptSession& script = editor_.script;
-    const CompiledGraph& compiled = script.checked().compiled;
-    if (own_text_) {
-        if (ImGui::Button("Use this text")) {
-            const std::string text = *own_text_;
-            const ParsedScript parsed = parse_script(text);
-            for (const Diagnostic& p : parsed.problems) editor_.report(p.severity, "Script, line " + std::to_string(p.line) + ": " + p.message);
-            const CompiledGraph now = compile_graph(script.graph(), *script.catalogue, editor_.game());
-            script.edit("Change script text", [&](Graph& g) {
-                g = merge_script(g, now.script, parsed.script, now);
-                return Status{};
-            });
-            own_text_.reset();
-            return;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            own_text_.reset();
-            return;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("Events that you change become plain nodes. The rest keeps its nodes.");
-        ImGui::InputTextMultiline("##edit", &*own_text_, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput);
-        return;
+    ScriptText& text = script.text;
+    if (selected_ != text_selected_) text_jump_ = !selected_.empty(), text_marked_ = 0, text_selected_ = selected_;
+    if (text_marked_ != script.document().version()) {
+        text_marked_ = script.document().version();
+        const std::vector<NodeId> all = with_group_content(script.graph(), {selected_.begin(), selected_.end()});
+        text_view_.marked = {all.begin(), all.end()};
     }
-    if (ImGui::Button("Edit as text")) own_text_ = compiled.text;
-    ImGui::SameLine();
-    if (ImGui::Button("Copy all")) ImGui::SetClipboardText(compiled.text.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("This is what the game reads. Click a line to go to its node.");
-    if (!ImGui::BeginChild("##lines", {0, 0}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
-        ImGui::EndChild();
-        return;
-    }
-    // Line starts are found once for each version.
-    static std::vector<std::uint32_t> starts;
-    static std::uint64_t made_for = 0;
-    static const void* of = nullptr;
-    if (made_for != script.checked().version || of != &script.checked()) {
-        made_for = script.checked().version, of = &script.checked();
-        starts.assign(1, 0);
-        for (std::uint32_t i = 0; i < compiled.text.size(); ++i) {
-            if (compiled.text[i] == '\n') starts.push_back(i + 1);
+    if (text.lines_known()) {
+        if (text_view_.active() && followed_ != text.buffer.version()) {
+            // The line at the caret may be a node now.
+            const NodeId node = text.line_info(text.buffer.line_of(text.caret.at)).node;
+            if (node && !text_view_.marked.contains(node)) follow_text(node);
+            text_jump_ = false;
+        } else if (text_jump_ && !selected_.empty() && !text_view_.active()) {
+            for (std::size_t i = 0; i < text.buffer.lines(); ++i) {
+                if (!text_view_.marked.contains(text.line_info(i).node)) continue;
+                text_view_.go_to_line(i);
+                break;
+            }
         }
+        followed_ = text.buffer.version();
+        text_jump_ = false;
     }
-    const NodeId wanted = selected_.size() == 1 ? *selected_.begin() : 0;
-    const auto node_of = [&](std::uint32_t line) -> NodeId {
-        if (line >= compiled.lines.size() || compiled.lines[line].handler == UINT32_MAX) return 0;
-        const ScriptLines& l = compiled.lines[line];
-        return compiled.node_at({l.block, l.handler, l.action});
-    };
-    const float height = ImGui::GetTextLineHeightWithSpacing();
-    if (wanted && scrolled_for_ != wanted) {
-        scrolled_for_ = wanted;
-        for (std::uint32_t line = 1; line < compiled.lines.size(); ++line) {
-            if (node_of(line) != wanted) continue;
-            const float y = static_cast<float>(line - 1) * height;
-            if (y < ImGui::GetScrollY() || y > ImGui::GetScrollY() + ImGui::GetWindowHeight() - height * 2) ImGui::SetScrollY(std::max(0.0f, y - ImGui::GetWindowHeight() * 0.4f));
-            break;
-        }
-    } else if (!wanted) scrolled_for_ = 0;
-    ImGuiListClipper clip;
-    clip.Begin(static_cast<int>(starts.size()), height);
-    while (clip.Step()) {
-        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
-            const auto line = static_cast<std::uint32_t>(i) + 1;
-            const std::size_t begin = starts[static_cast<std::size_t>(i)], end = i + 1 < static_cast<int>(starts.size()) ? starts[static_cast<std::size_t>(i) + 1] - 1 : compiled.text.size();
-            std::string text(compiled.text, begin, end - begin);
-            if (!text.empty() && text.back() == '\r') text.pop_back();
-            for (std::size_t t = 0; (t = text.find('\t', t)) != std::string::npos;) text.replace(t, 1, "    ");
-            const NodeId id = node_of(line);
-            ImGui::PushID(i);
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            if (ImGui::Selectable("##line", id != 0 && selected_.contains(id)) && id) show_node(id), scrolled_for_ = id;
-            ImDrawList* list = ImGui::GetWindowDrawList();
-            char number[16];
-            std::snprintf(number, sizeof number, "%4d", i + 1);
-            list->AddText(at, ImGui::GetColorU32(ImVec4{colors::quiet.x, colors::quiet.y, colors::quiet.z, 0.6f}), number);
-            const std::size_t mark = text.find("//");
-            const float x = at.x + ImGui::GetFontSize() * 2.6f;
-            list->AddText({x, at.y}, ImGui::GetColorU32(ImGuiCol_Text), text.c_str(), text.c_str() + std::min(mark, text.size()));
-            if (mark != std::string::npos) list->AddText({x + ImGui::CalcTextSize(text.c_str(), text.c_str() + mark).x, at.y}, IM_COL32(130, 160, 120, 255), text.c_str() + mark);
-            ImGui::PopID();
-        }
+    glow_.clear();
+    if (play) {
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& [id, when] : play->live().nodes) glow_[id] = std::clamp(1 - std::chrono::duration<float>(now - when).count() / std::chrono::duration<float>(Play::glow).count(), 0.0f, 1.0f);
     }
-    ImGui::EndChild();
+    if (result_ && tested_ && step_ < static_cast<int>(result_->steps.size())) {
+        if (const NodeId now = tested_->compiled.node_at(result_->steps[static_cast<std::size_t>(step_)].place)) glow_[now] = 1;
+    }
+    text_view_.glow = glow_.empty() ? nullptr : &glow_;
+    text_view_.draw(size);
 }
 
 void ScriptPanel::draw_live() {
@@ -2820,12 +2832,12 @@ void ScriptPanel::draw_bottom() {
     if (!bottom_open_) {
         // Closed, so that the nodes have more room.
         const std::string problems = "Problems" + (found ? " (" + std::to_string(found) + ")" : std::string());
-        const char* names[] = {"Script text", "Test run", problems.c_str(), "In the game"};
-        const char* help[] = {"The script as the game reads it. You can also write there.", "Lets things happen and shows what the script does, step by step, without the game.", "Everything that is wrong or unusual in the script.", "What the script does in the running game."};
-        const int count = play && (play->live().on || !play->live().steps.empty()) ? 4 : 3;
+        const char* names[] = {"Test run", problems.c_str(), "In the game"};
+        const char* help[] = {"Lets things happen and shows what the script does, step by step, without the game.", "Everything that is wrong or unusual in the script.", "What the script does in the running game."};
+        const int count = play && (play->live().on || !play->live().steps.empty()) ? 3 : 2;
         for (int i = 0; i < count; ++i) {
             if (i) ImGui::SameLine();
-            if (ImGui::Button(names[i])) show_tab(i);
+            if (ImGui::Button(names[i])) show_tab(i + 1);
             tooltip(help[i]);
         }
         return;
@@ -2839,7 +2851,6 @@ void ScriptPanel::draw_bottom() {
             ImGui::EndTabItem();
         }
     };
-    tab("Script text", 0, [&] { draw_text(); });
     tab("Test run", 1, [&] { draw_test(); });
     tab(("Problems" + (found ? " (" + std::to_string(found) + ")" : std::string()) + "###problems").c_str(), 2, [&] { draw_problems(); });
     if (play && (play->live().on || !play->live().steps.empty())) tab("In the game", 3, [&] { draw_live(); });
@@ -2866,8 +2877,36 @@ void ScriptPanel::draw_outside() {
     ImGui::Separator();
 }
 
+// How one wants to work, always at the same place.
+void ScriptPanel::draw_views() {
+    const View now = view();
+    const char* names[] = {"Nodes", "Nodes and text", "Text"};
+    const char* help[] = {"Build the script from nodes and wires.", "Nodes and text side by side. What you change in one shows in the other.", "Write the script yourself, with colours, suggestions and help. The nodes follow."};
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x * 2, ImGui::GetStyle().FramePadding.y * 1.3f});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {2, ImGui::GetStyle().ItemSpacing.y});
+    ImGui::BeginDisabled(hint_.has_value());
+    for (int i = 0; i < 3; ++i) {
+        const bool on = static_cast<int>(now) == i;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)), ImGui::PushStyleColor(ImGuiCol_Border, colors::accent), ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
+        if (ImGui::Button(names[i])) set_view(static_cast<View>(i));
+        if (on) ImGui::PopStyleVar(), ImGui::PopStyleColor(2);
+        tooltip(help[i]);
+        ImGui::SameLine();
+    }
+    ImGui::EndDisabled();
+    ImGui::PopStyleVar(2);
+    ImGui::Dummy({ImGui::GetFontSize() * 0.6f, 0});
+    ImGui::SameLine();
+    if (editor_.script.graph().nodes.empty()) ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("This script is empty.");
+    else if (now != View::text) draw_health();
+    else if (const std::size_t found = editor_.script.checked().problems.size()) ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("%zu found in the script, see Problems below.", found);
+    else ImGui::AlignTextToFramePadding(), ImGui::TextDisabled("The nodes change along with the text.");
+}
+
 void ScriptPanel::draw_bar() {
     ScriptSession& script = editor_.script;
+    const bool nodes = view() != View::text;
+    if (nodes) {
     if (ImGui::Button("Add")) {
         const ImVec2 at = to_graph({origin_.x + size_.x * 0.4f, origin_.y + size_.y * 0.2f});
         Pending p{at.x, at.y, 0, 0, 0, {}, false};
@@ -2879,6 +2918,7 @@ void ScriptPanel::draw_bar() {
     }
     tooltip("Adds a node after the selected one. Space does the same at the mouse.");
     ImGui::SameLine();
+    }
     const std::size_t ideas = script.checked().ideas.size();
     if (ImGui::Button((ideas ? "Ideas (" + std::to_string(ideas) + ")###ideas" : std::string("Ideas###ideas")).c_str()) || std::exchange(ideas_opening_, false)) ImGui::OpenPopup("##ideas");
     tooltip("Whole scripts that fit the things in your map, such as a door that nothing opens yet. One click adds one.");
@@ -2889,14 +2929,15 @@ void ScriptPanel::draw_bar() {
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(!script.document().history().can_undo());
-    if (ImGui::Button("Undo")) editor_.undo_script();
+    ImGui::BeginDisabled(!command("edit.undo", true));
+    if (ImGui::Button("Undo")) command("edit.undo", false);
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(!script.document().history().can_redo());
-    if (ImGui::Button("Redo")) editor_.redo_script();
+    ImGui::BeginDisabled(!command("edit.redo", true));
+    if (ImGui::Button("Redo")) command("edit.redo", false);
     ImGui::EndDisabled();
     ImGui::SameLine();
+    if (nodes) {
     if (ImGui::Button("Arrange")) script.edit("Arrange nodes", [&](Graph& g) { arrange(g); return Status{}; }), frame_ = Frame::all;
     tooltip("Puts all nodes into tidy columns.");
     ImGui::SameLine();
@@ -2911,11 +2952,14 @@ void ScriptPanel::draw_bar() {
         tooltip(open ? "Shows the nodes in all groups." : "Shows only the names of the groups.");
     }
     ImGui::SameLine();
+    }
     if (ImGui::Checkbox("Watch in the game", &editor_.settings.play.watch_script)) editor_.save_settings_soon();
     tooltip("The next time you press Play, the nodes light up here while the game runs them. The game shows its messages about it in its console.");
     ImGui::SameLine();
-    if (ImGui::Button("Show all")) frame_ = Frame::all;
-    ImGui::SameLine();
+    if (nodes) {
+        if (ImGui::Button("Show all")) frame_ = Frame::all;
+        ImGui::SameLine();
+    }
     if (on_learn) {
         if (ImGui::Button("Learn")) on_learn();
         tooltip("Guided lessons for every node, on a small practice map. They show you where to click.");
@@ -2935,23 +2979,45 @@ void ScriptPanel::draw() {
         editor_.script.changed();
     }
     refresh();
+    const View view = this->view();
+    if (view != View::nodes) editor_.script.text.show_now(), refresh();
     draw_outside();
+    draw_views();
     draw_bar();
-    draw_health();
     const float unit = ImGui::GetFontSize();
     const ImVec2 room = ImGui::GetContentRegionAvail();
-    const bool narrow = room.x < unit * 48 && !(hint_ && (hint_->what == LessonState::Do::event || hint_->what == LessonState::Do::number));
+    const bool narrow = room.x < unit * (view == View::both ? 85.0f : 48.0f) && !(hint_ && (hint_->what == LessonState::Do::event || hint_->what == LessonState::Do::number));
     if (!narrow) {
         if (ImGui::BeginChild("##names", {unit * 13, 0}, ImGuiChildFlags_ResizeX)) draw_names(unit * 13);
         ImGui::EndChild();
         ImGui::SameLine();
     }
-    const float right = std::min(unit * 20, room.x * 0.4f);
+    const float right = view == View::both ? std::min(unit * 20, room.x * 0.25f) : std::min(unit * 20, room.x * 0.4f);
     if (ImGui::BeginChild("##middle", {-right - ImGui::GetStyle().ItemSpacing.x, 0}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         if (want_tab_ >= 0) bottom_open_ = true;
         const float bar = unit * 0.45f, height = std::max(ImGui::GetContentRegionAvail().y - bar, unit * 4);
         const float tall = bottom_open_ ? height * share_ : height - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.y * 2;
-        if (ImGui::BeginChild("##canvas", {0, std::floor(std::max(tall, unit * 2))}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav)) draw_canvas(ImGui::GetContentRegionAvail());
+        if (ImGui::BeginChild("##canvas", {0, std::floor(std::max(tall, unit * 2))}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav)) {
+            const ImVec2 all = ImGui::GetContentRegionAvail();
+            if (view == View::nodes) draw_canvas(all);
+            else if (view == View::text) draw_text(all);
+            else {
+                const float left = std::floor((all.x - bar) * split_);
+                if (ImGui::BeginChild("##left", {left, 0}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav)) draw_canvas(ImGui::GetContentRegionAvail());
+                ImGui::EndChild();
+                ImGui::SameLine(0, 0);
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                ImGui::InvisibleButton("##split", {bar, std::max(all.y, 1.0f)});
+                if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                    ImGui::GetWindowDrawList()->AddRectFilled({at.x + bar * 0.3f, at.y}, {at.x + bar * 0.7f, at.y + all.y}, ImGui::GetColorU32(colors::accent));
+                }
+                if (ImGui::IsItemActive()) split_ = std::clamp(split_ + ImGui::GetIO().MouseDelta.x / std::max(all.x, 1.0f), 0.15f, 0.8f);
+                ImGui::SameLine(0, 0);
+                if (ImGui::BeginChild("##right", {0, 0}, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) draw_text(ImGui::GetContentRegionAvail());
+                ImGui::EndChild();
+            }
+        }
         ImGui::EndChild();
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, 0});
         const ImVec2 at = ImGui::GetCursorScreenPos();

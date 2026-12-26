@@ -32,6 +32,10 @@ Before you press Enter you can still change the way:
 | **Roadblock** | [Barriers on the way](roadblock) that the defenders build and the attackers blow up with dynamite |
 | **Gold** | [Gold that must be stolen](gold) and put on the truck before it leaves |
 
+## Its solid parts
+
+Players and bullets stop at the cab, at the two sides of the back and at its front wall. The back is open behind, and players can jump in and ride. A truck from an older version of the editor gets these sides when you press Play.
+
 ## Settings above the map
 
 The green square shows how near a player has to be. It travels along.

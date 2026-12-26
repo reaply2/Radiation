@@ -24,6 +24,10 @@ std::vector<NodeOffer> understand(const std::vector<NodeOffer>& offers, std::str
 // What people usually add after `from`, or which event this block usually has. Best first.
 std::vector<const NodeOffer*> usually_next(const std::vector<NodeOffer>& offers, const AssistPlace& place, bool events);
 
+// The same as plain names, for text. An event can have its parameter behind it.
+std::vector<std::string> usual_events(std::string_view classname, std::string_view block);
+std::vector<std::string> usual_actions(std::string_view after); // also names of flow nodes
+
 // Fills empty names: the one used before in the same event, or the only one there is.
 void fill_in(NodeOffer& offer, const AssistPlace& place);
 

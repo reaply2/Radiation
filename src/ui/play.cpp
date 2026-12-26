@@ -98,6 +98,11 @@ void Play::start(Mode mode, Vec3 eye, double yaw, bool from_scratch) {
         editor_.report(Severity::error, "Choose your game folder first: File, Game folders.");
         return;
     }
+    if (editor_.script.text.settle([this, mode, eye, yaw, from_scratch] { start(mode, eye, yaw, from_scratch); })) return;
+    if (editor_.script.text.unfinished()) {
+        editor_.report(Severity::error, "The text of the script is not finished. " + editor_.script.text.why() + " Correct it in the Script window, or put it back there.");
+        return;
+    }
     const MapContent& open = editor_.document().content();
     if (open.entities.empty() || std::all_of(open.entities.begin(), open.entities.end(), [](const Entity& e) { return e.primitives.empty(); })) {
         editor_.report(Severity::error, "The map is empty. Build a room first, with the buttons on the left.");

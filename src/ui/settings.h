@@ -36,6 +36,7 @@ struct Settings {
     bool texture_lock = true; // textures move along with brushes
     double autosave_minutes = 1; // 0 turns it off
     std::string key_preset = "SplineEditor";
+    std::string script_view = "nodes"; // or "text", or "both"
     // The texture to paint with, and those of new rooms. Without "textures/".
     std::string solid_texture = "egypt_walls_sd/stucco03"; // the last one chosen that can be seen on a block
     std::string texture = "egypt_walls_sd/stucco03", floor_texture = "egypt_floor_sd/floor_c06", ceiling_texture = "egypt_walls_sd/stucco02";

@@ -787,7 +787,7 @@ void Editor::fix_all() {
 fs::path Editor::autosave_file() const { return data_folder / "autosave" / (std::to_string(process_id()) + ".map"); }
 
 double Editor::seconds_to_autosave() const {
-    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || (document_->history().state() == autosaved_state_ && script.document().history().state() == autosaved_script_ && bots.document().history().state() == autosaved_bots_)) return -1;
+    if (data_folder.empty() || settings.autosave_minutes <= 0 || autosave_job_ || !modified() || ((script.text.state() == ScriptText::State::in_step || script.text.buffer.version() == autosaved_text_) && document_->history().state() == autosaved_state_ && script.document().history().state() == autosaved_script_ && bots.document().history().state() == autosaved_bots_)) return -1;
     const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - changed_at_).count();
     return std::max(settings.autosave_minutes * 60 - waited, 0.0);
 }
@@ -796,6 +796,7 @@ namespace {
 // The map itself goes last, because it is what the next start looks for.
 void remove_copy(fs::path file) {
     std::error_code ec;
+    fs::remove(typed_file_of(file), ec);
     fs::remove(graph_file_of(script_file_of(file)), ec);
     fs::remove(script_file_of(file), ec);
     const BotPaths bots = bot_files_of(file);
@@ -812,8 +813,12 @@ void Editor::autosave() {
     autosaved_state_ = document_->history().state();
     autosaved_script_ = script.document().history().state();
     autosaved_bots_ = bots.document().history().state();
+    autosaved_text_ = script.text.buffer.version();
+    // Text that is not in the nodes yet lies beside them.
+    std::optional<std::string> typed;
+    if (script.text.state() != ScriptText::State::in_step) typed = script.text.buffer.text();
     autosave_written_ = true;
-    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, graph = script.graph(), scripts = script.catalogue, kind = game(), bot_data = bots.data(), bot_script = bots.opened().script, &system = jobs](Job&) {
+    autosave_job_ = jobs.submit("Keep a copy", [this, map = document_->content(), file = autosave_file(), original = path_, graph = script.graph(), scripts = script.catalogue, kind = game(), bot_data = bots.data(), bot_script = bots.opened().script, typed, &system = jobs](Job&) {
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
         // The note goes first, so that a copy always says where it belongs.
@@ -824,6 +829,9 @@ void Editor::autosave() {
         if (status && !(graph.nodes.empty() && graph.blocks.empty() && graph.tail.empty())) {
             if (const auto s = save_script(script_file_of(file), graph, compile_graph(graph, *scripts, kind), {.backups = 0}); !s) status = s.error();
         }
+        if (typed) {
+            if (status) status = save_file(typed_file_of(file), *typed, {.backups = 0});
+        } else fs::remove(typed_file_of(file), ec);
         if (status && !bot_data.empty()) {
             OpenedBots from;
             from.script = bot_script;

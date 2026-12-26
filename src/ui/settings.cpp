@@ -36,7 +36,7 @@ SettingsFiles write_settings(const Settings& s) {
     const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
-                   {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"texture", s.texture}, {"solid_texture", s.solid_texture}, {"floor_texture", s.floor_texture},
+                   {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"script_view", s.script_view}, {"texture", s.texture}, {"solid_texture", s.solid_texture}, {"floor_texture", s.floor_texture},
                    {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}, {"allow_tools", s.allow_tools}, {"tools_launch", s.tools_launch},
                    {"world_saved", spots}, {"world_last", spot(s.world_last)}, {"world_random", s.world_random}};
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
@@ -92,6 +92,7 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("texture_lock", s.texture_lock);
     get("autosave_minutes", s.autosave_minutes);
     get("key_preset", s.key_preset);
+    get("script_view", s.script_view);
     get("texture", s.texture);
     get("floor_texture", s.floor_texture);
     get("solid_texture", s.solid_texture);

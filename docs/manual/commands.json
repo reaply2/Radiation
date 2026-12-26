@@ -912,6 +912,12 @@
   "name": "Rename everywhere..."
  },
  {
+  "help": "An editor for the script itself, with colours, suggestions and help. The nodes follow what you write.",
+  "id": "script.text",
+  "keys": "",
+  "name": "Write the script as text"
+ },
+ {
   "help": "Several objectives in an order, where each one opens the next, with spawn points that move along and the whole script.",
   "id": "script.plan",
   "keys": "Shift+F6",

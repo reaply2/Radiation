@@ -6,6 +6,7 @@
 #include "script/lesson.h"
 #include "ui/editor.h"
 #include "ui/play.h"
+#include "ui/text_view.h"
 
 #include <imgui.h>
 
@@ -18,12 +19,17 @@ namespace spline {
 
 class ScriptPanel {
 public:
-    explicit ScriptPanel(Editor& editor) : editor_(editor) {}
+    explicit ScriptPanel(Editor& editor);
+
+    enum class View { nodes, both, text };
+    View view() const;
+    void set_view(View view); // remembered
+    TextView& text_view() { return text_view_; }
 
     void draw(); // inside of its window
     void update(); // once per frame, also when the window is hidden
     void hidden() { focused_ = false, focus_frames_ = 0; }
-    bool needs_frames() const { return search_opening_; }
+    bool needs_frames() const { return search_opening_ || text_view_.wants_keys(); }
     bool focused() const { return focused_; }
     bool picking() const { return pick_.has_value(); }
     std::function<void()> on_open, on_pick; // bring this window, or the map, to the front
@@ -37,7 +43,10 @@ public:
     bool command(std::string_view id, bool only_ask);
     const std::vector<NodeId> selection() const { return {selected_.begin(), selected_.end()}; }
     void open_search(const std::string& text); // for tests and pictures
-    void show_tab(int tab) { want_tab_ = tab; }
+    void show_tab(int tab) { // 0 is the text, beside the nodes
+        if (tab == 0) set_view(View::both);
+        else want_tab_ = tab;
+    }
     void test_run(std::vector<SimEvent> events);
     void test_when_checked(std::vector<SimEvent> events); // of the script as it is now
     void forget_test();
@@ -119,7 +128,10 @@ private:
     void draw_settings();
     void draw_node_settings(const GraphNode& node);
     void draw_bottom();
-    void draw_text();
+    void draw_text(ImVec2 size);
+    void draw_views();
+    bool text_in_hand() const { return view() == View::text || (view() == View::both && text_view_.in_hand()); }
+    void follow_text(NodeId node); // the caret is on a line of it
     void draw_test();
     void draw_live();
     void draw_problems();
@@ -229,10 +241,14 @@ private:
     };
     std::optional<Pick> pick_;
 
-    // Text view
-    std::optional<std::string> own_text_; // while it is edited
-    std::uint32_t text_line_ = 0;
-    NodeId scrolled_for_ = 0;
+    // The script as text
+    TextView text_view_;
+    std::set<NodeId> text_selected_;    // that the text shows
+    std::uint64_t text_marked_ = 0, followed_ = 0; // versions of the script, and of the text
+    bool text_jump_ = false;
+    NodeId reveal_ = 0;                 // to bring into the canvas
+    std::map<NodeId, float> glow_;
+    float split_ = 0.48f;               // of the canvas, beside the text
     int want_tab_ = -1;
     float share_ = 0.62f; // of the canvas, above the text
 

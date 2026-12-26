@@ -162,6 +162,30 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
             };
         };
     };
+    // The same script as text. A letter is typed in the middle of it, or the page moves.
+    const auto script_text = [&](bool type) {
+        return [&, type]() -> std::function<double()> {
+            const auto run = script(1, false)();
+            ScriptPanel& panel = app.workbench().script();
+            panel.set_view(ScriptPanel::View::text);
+            for (int i = 0; i < 5; ++i) frame();
+            if (!app.settle(60)) throw std::runtime_error("the script was not read in time.");
+            ScriptText& text = editor.script.text;
+            if (text.buffer.lines() < 2000) throw std::runtime_error("the text is not there");
+            auto step = std::make_shared<int>(0);
+            const std::shared_ptr<void> back(nullptr, [&panel](void*) { panel.set_view(ScriptPanel::View::nodes); });
+            return [&panel, &text, frame, type, step, back] {
+                const int i = (*step)++;
+                const double start = now_ms();
+                if (type) {
+                    if (i == 0) panel.text_view().go_to_line(text.buffer.lines() / 2);
+                    text.edit([&](TextBuffer& b, TextCaret& c) { i % 2 ? erase_text(b, c, false, false) : type_text(b, c, "7"); });
+                } else panel.text_view().go_to_line(static_cast<std::size_t>(i * 37) % text.buffer.lines());
+                frame();
+                return now_ms() - start;
+            };
+        };
+    };
     const auto waypoints = [&](bool move) {
         return [&, move]() -> std::function<double()> {
             const auto run = fly("textured", false)();
@@ -264,6 +288,8 @@ int run_window_benchmarks(App& app, const fs::path& program, const fs::path& gam
         {"window_script_2000", "One frame while moving over a script with 2,000 nodes", 8, 400, script(1, false)},
         {"window_script_2000_far", "The same from so far away that every node shows", 8, 400, script(0.08f, false)},
         {"window_script_2000_drag", "Drag 20 nodes of it, from far away", 8, 300, script(0.08f, true)},
+        {"window_text_2000", "One frame while going through that script as text", 8, 400, script_text(false)},
+        {"window_text_2000_type", "Type a letter in the middle of it and draw the next frame", 8, 300, script_text(true)},
     };
     if (!game.empty()) scenarios.push_back({"window_start_files", "Start the program until all game files are listed", 0, 10, [&] { return [&] { return start_program(program_text, game_text, true); }; }});
 

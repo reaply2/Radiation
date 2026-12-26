@@ -546,6 +546,18 @@ bool can_be_empty(ArgType type) { return type != ArgType::entity && type != ArgT
 
 } // namespace
 
+std::vector<std::string> usual_events(std::string_view classname, std::string_view block) {
+    std::vector<std::string> out;
+    for (const std::string& name : events_for(classname, block)) if (!map_event(name)) out.push_back(name);
+    return out;
+}
+
+std::vector<std::string> usual_actions(std::string_view after) {
+    const auto it = habits().find(ascii_lower(after));
+    const auto& list = it != habits().end() ? it->second : habits().at("");
+    return {list.begin(), list.end()};
+}
+
 std::vector<NodeOffer> understand(const std::vector<NodeOffer>& offers, std::string_view text, const AssistPlace& place) {
     if (text.size() > 600) return {};
     std::vector<NodeOffer> out;

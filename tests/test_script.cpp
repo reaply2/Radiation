@@ -6,6 +6,7 @@
 #include "script/map_helpers.h"
 #include "script/node_list.h"
 #include "script/simulate.h"
+#include "script/text_sync.h"
 #include "map/site.h"
 #include "map/scene.h"
 #include "script/mission.h"
@@ -303,6 +304,15 @@ TEST_CASE("Real map scripts survive", "[script][real]") {
         const CompiledGraph same = compile_graph(graph, catalogue(), GameKind::etlegacy);
         CHECK(same.problems.empty());
         CHECK((same.text == text));
+        // Written on in the text editor: one more action, and the rest stays letter by letter.
+        if (const std::size_t at = text.find("\twait "); at != std::string::npos && graph.newline.size()) {
+            const std::size_t end = text.find('\n', at);
+            const std::string typed = text.substr(0, end + 1) + "\t\tresetscript" + graph.newline + text.substr(end + 1);
+            const TextSync sync = sync_text(graph, typed, catalogue(), GameKind::etlegacy);
+            CHECK((sync.state == TextSync::State::done || (UNSCOPED_INFO("line " << sync.line << " " << (sync.problems.empty() ? "" : sync.problems[0].message)), false)));
+            CHECK((sync.text == typed || sync.state != TextSync::State::done));
+            CHECK(sync.graph.nodes.size() == graph.nodes.size() + 1);
+        }
         const auto saved = read_graph_file(write_graph_file(graph, text));
         REQUIRE(saved);
         CHECK((compile_graph(saved->graph, catalogue(), GameKind::etlegacy).text == text));
@@ -1673,6 +1683,46 @@ TEST_CASE("Every vehicle has its model, parts and script, and its way can be cha
             CHECK(*body->find("model2") == kind.model);
             CHECK(vector_of(*body, "angles").y == Catch::Approx(90).margin(1));
             CHECK(length(*origin_of_brushes(b.map.content(), *body) - Vec3{0, 0, kind.height}) < 0.01);
+            if (std::string_view(kind.id) == "truck") {
+                // Its back is a tray: one can stand in it, and not walk through its sides.
+                const auto hit = [&](const Entity& e, Vec3 at) {
+                    return std::any_of(e.primitives.begin(), e.primitives.end(), [&](const PrimitivePtr& p) {
+                        const Aabb box = bounds_of(*p);
+                        const Vec3 q = at + Vec3{0, 0, kind.height};
+                        return length(box.max - box.min) > 20 && q.x > box.min.x && q.y > box.min.y && q.z > box.min.z && q.x < box.max.x && q.y < box.max.y && q.z < box.max.z;
+                    });
+                };
+                const auto tray = [&](const Entity& e) {
+                    for (const double x : {5.0, 80.0, 155.0}) {
+                        CHECK(hit(e, {x, 54, 80}));
+                        CHECK(hit(e, {x, -54, 80}));
+                        CHECK_FALSE(hit(e, {x, 0, 60}));
+                        CHECK(hit(e, {x, 0, 53}));
+                    }
+                    CHECK(hit(e, {163, 0, 80}));
+                };
+                tray(*body);
+                // An older map gets the sides when it is compiled.
+                MapContent older = b.map.content();
+                for (Entity& e : older.entities) {
+                    if (!e.find("_vehicle")) continue;
+                    CHECK_FALSE(renew_truck_body(older, e));
+                    std::vector<PrimitivePtr> flat;
+                    for (const PrimitivePtr& p : e.primitives) if (length(bounds_of(*p).max - bounds_of(*p).min) < 20) flat.push_back(p);
+                    REQUIRE(flat.size() == 1);
+                    const Vec3 up{0, 0, kind.height};
+                    for (const Aabb& box : {Aabb{{0, -56, 8}, {164, 56, 50}}, Aabb{{164, -56, 8}, {228, 56, 108}}, Aabb{{228, -54, 8}, {280, 54, 80}}}) {
+                        auto p = std::make_shared<Primitive>();
+                        p->id = older.next_id++;
+                        p->data = make_box(box.min + up, box.max + up, older.shaders.intern("common/clipweap_metal"), older.brush_format);
+                        flat.push_back(std::move(p));
+                    }
+                    e.primitives = flat;
+                    CHECK_FALSE(hit(e, {80, 54, 80}));
+                }
+                add_map_helpers(older, CompiledGraph{});
+                tray(*named(older, "truck_1"));
+            }
             CHECK(named(b.map.content(), "truck_1_area"));
             const auto found = find_vehicle(b.map.content(), named(b.map.content(), "truck_1_way2")->id);
             REQUIRE(found);

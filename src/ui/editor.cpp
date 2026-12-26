@@ -310,6 +310,7 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
             OpenedScript script;
             OpenedBots bots, bots_beside;
             std::optional<Error> no_script;
+            std::optional<std::string> typed;
         };
         auto ready = std::make_shared<Ready>();
         ready->stamp = loaded->stamp;
@@ -318,6 +319,7 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
         if (auto opened = open_script(script_file_of(path), *scripts, kind)) ready->script = std::move(*opened);
         else ready->no_script = opened.error();
         ready->bots = open_bots(path);
+        if (copy) if (auto typed = read_file(typed_file_of(path), max_script_size)) ready->typed = std::move(*typed);
         if (copy && !copy->original.empty()) {
             // It will be saved over the file beside the map, and not over the copy.
             if (const auto stamp = stamp_file(script_file_of(copy->original), max_script_size)) ready->script.stamp = *stamp;
@@ -336,6 +338,7 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
                 use_document(std::move(ready->document), std::move(ready->scene), copy->original, std::nullopt);
                 script.use(std::move(ready->script));
                 script.document().history().mark_saved(UINT64_MAX);
+                if (ready->typed) script.text.restore(std::move(*ready->typed));
                 bots.use(std::move(ready->bots));
                 bots.saved(std::move(ready->bots_beside), 0);
                 bots.document().history().mark_saved(UINT64_MAX);
@@ -365,6 +368,8 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
 
 void Editor::save(fs::path path, bool replace, std::function<void()> then) {
     if (save_job_) return;
+    // What was typed a moment ago belongs to it.
+    if (script.text.settle([this, path, replace, then] { save(path, replace, then); })) return;
     cancel_live();
     const bool same_file = path.empty() || path == path_;
     if (path.empty()) path = path_;
@@ -420,6 +425,11 @@ void Editor::save(fs::path path, bool replace, std::function<void()> then) {
                 Error error = bots_saved->error();
                 if (error.code == ErrorCode::conflict) error = {error.code, "the map is saved, but its bot files were changed by another program.", error.where, "Choose in the Bots window what to do with them, and save again."};
                 report(error);
+                return;
+            }
+            if (script.text.unfinished()) {
+                // Nothing else happens now, or this text would be gone.
+                report(Severity::error, "Saved " + file_name(path) + ", but not the last change of the script text. " + script.text.why() + " Correct it in the Script window, and save again.");
                 return;
             }
             report(Severity::info, "Saved " + file_name(path) + ".");

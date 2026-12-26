@@ -27,6 +27,12 @@ Date: 2026-12-23. Status: accepted.
 - **The practice map does not count as unsaved** while only its script changed, so nobody is asked about it. As soon as the map itself is changed, it is a map like all others.
 - **The checks know the map** (2026-12-24). The lists in `script.json` say which things are gone after the start, which cannot be used, which need a player, and which event reaches which thing. They come from the code of both games. A test runs the checks on six maps of the installed game with their real entities, and no error may appear there. An error means that the game stops or that the action can never work, a warning that something does nothing.
 
+- **Text and nodes are one script** (2026-12-25), and the graph stays the only thing that is saved and undone. The text window holds what the graph compiles to. After a pause in typing, `sync_text` finds the actions that differ and changes only their nodes, in a job. Its result is compiled and compared with the text word by word before it counts. If it does not say the same, the whole event is read anew, and if that does not either, the text waits. So a wrong guess can cost the place of a node, and never a line of the script.
+  - Three things cannot go into the graph: text that the game could not read to its end, a change in lines that a node such as If writes, and a change at a place that the nodes changed meanwhile. Each is shown with a choice. Nothing is thrown away, and a copy for after a crash holds the unfinished text too.
+  - The text has small undo steps of its own. Going back over a pause also undoes the step of the graph, so that places and groups come back with it.
+  - The colours and suggestions read words with a reader of their own that goes on after mistakes. A test compares it with the parser on 3,000 damaged scripts.
+  - The widget is our own on Dear ImGui. Its text field cannot colour words, and the known editors for it would have been a new dependency without the parts that matter here.
+
 ## Consequences
 
 - A map that is compiled outside of this editor does not get these entities, so events such as "When a player spawns" stay silent there.
