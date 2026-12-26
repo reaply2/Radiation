@@ -197,6 +197,7 @@ void Workbench::add_actions() {
     }, [this] { return !editor_.selection().empty() || !editor_.faces().empty(); });
     change("edit.apply_texture", "Use current texture on selection", "", 0, [this] { editor_.apply_texture(editor_.settings.texture); }, [this] { return !editor_.selection().empty() || !editor_.faces().empty(); });
     change("edit.hide", "Hide", "Only in the editor. The game still has it.", ImGuiMod_Ctrl | ImGuiKey_H, [this] { editor_.hide_selection(); }, some);
+    change("build.block_selection", "Invisible block around it", "One block that nobody sees, as large as everything selected. It stops what the tool Invisible block is set to.", 0, [this] { views_.tools().block_selection(); }, some);
     change("edit.hide_others", "Hide everything else", "", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_H, [this] { editor_.hide_others(); }, some);
     change("edit.show_all", "Show everything", "", ImGuiMod_Shift | ImGuiKey_H, [this] { editor_.show_all(); }, [this] { return editor_.anything_hidden(); });
     change("build.ready_room", "Ready room", "A closed room with light and a spawn point for each team.", 0, [this] { editor_.ready_room(); views_.frame_all(); }, {});
@@ -236,8 +237,9 @@ void Workbench::add_actions() {
     change("prefab.update", "Update prefab", "The file and all other copies become like the selected one.", 0, [this] { editor_.update_prefab(); }, prefab);
     change("prefab.unlink", "Unlink prefab", "The selected copy becomes ordinary things, and does not follow the file any more.", 0, [this] { editor_.unlink_selected_prefab(); }, prefab);
     change("prefab.refresh", "Refresh prefabs", "Brings in what changed in the files of the prefabs.", 0, [this] { editor_.refresh_prefabs(); }, {});
-    browser_.on_place = [this](const std::string& name) {
+    browser_.on_place = [this](const std::string& name, AssetKind kind) {
         const Camera& camera = views_.camera();
+        if (kind != AssetKind::prefab) return editor_.drop_asset({name, {}, kind}, {camera.position, camera.forward()}, false);
         const auto hits = editor_.visible_hits({camera.position, camera.forward()});
         Vec3 place = camera.position + camera.forward() * (hits.empty() ? 512 : hits.front().distance);
         for (int i = 0; i < 3; ++i) place[i] = std::round(place[i] / editor_.settings.grid_size) * editor_.settings.grid_size;
@@ -332,6 +334,7 @@ std::string Workbench::manual_page_in_hand() const {
     case Tool::opening: return "door";
     case Tool::room: return "room";
     case Tool::block: return "block";
+    case Tool::blocker: return "invisible";
     case Tool::ramp:
     case Tool::stairs: return "stairs";
     case Tool::cylinder:
@@ -408,7 +411,7 @@ void Workbench::draw_menus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
-        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "edit.drop", "edit.repeat", "edit.scale", "", "build.break", "build.behaviour", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "edit.hide_unseen", "",
+        items({"edit.turn_left", "edit.turn_right", "edit.mirror_x", "edit.mirror_y", "edit.mirror_z", "edit.snap", "edit.drop", "edit.repeat", "edit.scale", "", "build.break", "build.behaviour", "build.block_selection", "", "edit.hollow", "edit.carve", "edit.join", "", "edit.group", "edit.ungroup", "edit.connect", "edit.detail", "edit.structural", "edit.hide_unseen", "",
                "edit.apply_texture", "edit.fit", "", "prefab.make", "prefab.update", "prefab.unlink", "prefab.refresh", "", "window.sky"});
         ImGui::EndMenu();
     }
@@ -562,6 +565,7 @@ void Workbench::draw_tools() {
     tool(Tool::curve, "Curve");
     tool(Tool::terrain, "Ground");
     tool(Tool::site, "Buildable");
+    tool(Tool::blocker, "Invisible");
     heading("Change");
     tool(Tool::paint, "Paint");
     tool(Tool::points, "Corners");
@@ -802,7 +806,7 @@ void Workbench::draw_context_menu() {
         else if (editor_.selection().size() == 1) ImGui::TextDisabled("%s", to_text(editor_.selection()[0], editor_.document()).c_str());
         else ImGui::TextDisabled("%zu objects", editor_.selection().size());
         items({"edit.duplicate", "edit.delete", "view.frame", ""});
-        items({"build.break", "build.behaviour", "edit.alike", ""});
+        items({"build.break", "build.behaviour", "build.block_selection", "edit.alike", ""});
         if (editor_.has_brushes()) {
             if (ImGui::BeginMenu("Make it a...")) {
                 // The usual ones first, the rest behind a search.
@@ -825,7 +829,7 @@ void Workbench::draw_context_menu() {
         if (std::any_of(editor_.selection().begin(), editor_.selection().end(), [&](ObjectId id) { return can_be_built(editor_.document(), id); }) && ImGui::MenuItem("Let engineers build it...")) views_.tools().choose(Tool::site);
         items({"edit.drop", "build.fit_ground", "edit.repeat", "edit.scale", "script.add", "edit.rename", "edit.group", "edit.ungroup", "edit.connect", "edit.hide", "edit.hide_others", ""});
     } else {
-        items({"tool.room", "tool.block", "tool.opening", "", "place.allies", "place.axis", "place.light", "place.model", ""});
+        items({"tool.room", "tool.block", "tool.opening", "tool.blocker", "", "place.allies", "place.axis", "place.light", "place.model", ""});
     }
     if (ImGui::MenuItem("Paste here", nullptr, false, views_.menu_place().has_value())) {
         const char* text = ImGui::GetClipboardText();
@@ -1307,6 +1311,7 @@ void Workbench::show_world() {
 }
 
 void Workbench::draw(double seconds, float seconds_passed) {
+    browser_.next_frame();
     draw_menus();
     draw_status_bar();
     const ImGuiID dock = ImGui::GetID("dock");

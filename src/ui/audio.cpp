@@ -1,6 +1,8 @@
 #include "ui/audio.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 
@@ -56,6 +58,28 @@ Result<Sound> decode_sound(const std::string& bytes) {
     ma_decoder_uninit(&decoder);
     if (sound.samples.empty()) return damaged;
     return sound;
+}
+
+Image draw_wave(const Sound& sound, int width, int height) {
+    Image out;
+    out.width = width;
+    out.height = height;
+    out.has_alpha = true;
+    out.rgba.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 0);
+    const int step = std::max(4, width / 32), bars = std::max(1, width / step);
+    std::vector<float> loud(static_cast<std::size_t>(bars));
+    for (std::size_t i = 0; i < sound.samples.size(); ++i) {
+        float& bar = loud[i * static_cast<std::size_t>(bars) / sound.samples.size()];
+        bar = std::max(bar, std::abs(sound.samples[i]));
+    }
+    const float most = std::max(*std::max_element(loud.begin(), loud.end()), 0.02f);
+    for (int b = 0; b < bars; ++b) {
+        const int high = std::max(1, static_cast<int>(static_cast<float>(height) * 0.42f * loud[static_cast<std::size_t>(b)] / most));
+        for (int y = height / 2 - high; y < height / 2 + high; ++y) {
+            for (int x = b * step + 1; x < b * step + step - 1; ++x) std::fill_n(out.rgba.begin() + static_cast<std::ptrdiff_t>((static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4), 4, std::uint8_t{255});
+        }
+    }
+    return out;
 }
 
 struct SoundPlayer::Device {

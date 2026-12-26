@@ -1,4 +1,5 @@
 #include "map/solid.h"
+#include "map/blocker.h"
 #include "map/building.h"
 #include "map/check.h"
 #include "map/scene.h"
@@ -49,6 +50,82 @@ bool inside(const std::vector<Brush>& parts, Vec3 p) {
 }
 
 } // namespace
+
+TEST_CASE("Invisible blocks stop what their texture says", "[solid][blocker]") {
+    const Blocks players{true, false, false}, thrown{true, false, true}, all{true, true, true}, shots{false, true, true};
+    for (const Blocks b : {players, thrown, all, shots}) CHECK(blocks_of(blocker_surface(b)) == b);
+    CHECK(blocks_of("textures/Common/ClipWeap_metal") == all);
+    CHECK_FALSE(blocks_of("common/caulk"));
+    CHECK_FALSE(blocks_of("common/clipmonster"));
+    // Nothing impossible comes out.
+    CHECK(possible({false, true, false}, GameKind::etlegacy) == shots);
+    CHECK(possible({false, true, false}, GameKind::et260b) == all);
+    CHECK(possible({false, false, false}, GameKind::etlegacy) == shots);
+    CHECK(possible({false, false, true}, GameKind::etlegacy) == thrown);
+    CHECK(possible({true, true, false}, GameKind::etlegacy) == all);
+
+    MapDocument document;
+    ObjectId id = 0, wedge = 0, plain = 0;
+    const auto edit = [&](const std::function<Status(MapEdit&)>& change) {
+        MapEdit e(document, "Test");
+        REQUIRE(change(e));
+        e.commit();
+    };
+    edit([&](MapEdit& e) -> Status {
+        const auto made = add_blocker(document, e, {{-64, 0, 0}, {64, 16, 128}}, players);
+        if (!made) return made.error();
+        id = *made;
+        CHECK_FALSE(add_blocker(document, e, {{0, 0, 0}, {0, 16, 16}}, players));
+        ShapeSpec ramp;
+        ramp.kind = ShapeKind::ramp;
+        ramp.box = {{200, 0, 0}, {300, 64, 64}};
+        const auto slope = add_shape(document, e, ramp, {"common/clipshot", "", ""});
+        if (!slope) return slope.error();
+        wedge = primitives_of(document.content(), document, *slope)[0];
+        ShapeSpec box;
+        box.box = {{400, 0, 0}, {464, 64, 64}};
+        const auto block = add_shape(document, e, box, {"test/wall", "", ""});
+        if (!block) return block.error();
+        plain = (*block)[0];
+        return {};
+    });
+    const auto stops = [&](ObjectId which) {
+        const auto at = document.locate(which);
+        return blocks_of(document.content(), *document.content().entities[at.entity].primitives[at.primitive]);
+    };
+    CHECK(stops(id) == players);
+    // The wall is no invisible block, and stays what it is.
+    const std::vector<ObjectId> both{id, plain};
+    edit([&](MapEdit& e) { return set_blocks(document, e, both, shots); });
+    CHECK(stops(id) == shots);
+    CHECK_FALSE(stops(plain));
+
+    const auto told = [&](GameKind game) {
+        std::vector<ObjectId> out;
+        for (const MapProblem& p : check_map(document.content(), {}, nullptr, game)) if (p.message.find("does nothing") != std::string::npos) out.push_back(p.object);
+        return out;
+    };
+    CHECK(told(GameKind::etlegacy) == std::vector{wedge});
+    CHECK(told(GameKind::et260b).size() == 2);
+
+    // Only the copy for the compiler changes.
+    MapContent copy = document.content();
+    std::vector<std::string> notes;
+    CHECK(add_bullet_walls(copy, GameKind::et260b, &notes) == 0);
+    CHECK(notes.size() == 1);
+    notes.clear();
+    const std::size_t before = copy.entities[0].primitives.size();
+    CHECK(add_bullet_walls(copy, GameKind::etlegacy, &notes) == 1);
+    CHECK(notes.size() == 1); // the slope
+    CHECK(copy.entities[0].primitives.size() == before - 1);
+    const Entity& wall = copy.entities.back();
+    CHECK(wall.classname() == "func_fakebrush");
+    CHECK(*wall.find("origin") == "0 8 64");
+    CHECK(*wall.find("mins") == "-64 -8 -64");
+    CHECK(*wall.find("maxs") == "64 8 64");
+    CHECK(*wall.find("contents") == "67108864");
+    CHECK(document.content().entities[0].primitives.size() == before);
+}
 
 TEST_CASE("A chair gets a seat, a back and legs that stop players", "[solid]") {
     const Model m = chair();

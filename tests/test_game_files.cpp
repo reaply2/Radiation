@@ -8,7 +8,9 @@
 #include "temp_dir.h"
 #include "vfs/map_sets.h"
 #include "vfs/profiles.h"
+#include "vfs/asset_groups.h"
 #include "vfs/thumbnail.h"
+#include "vfs/tool_picture.h"
 #include "vfs/watch.h"
 
 #include <catch2/catch_approx.hpp>
@@ -132,6 +134,51 @@ TEST_CASE("Thumbnails show pictures and models, and are kept on disk", "[assets]
     for (std::size_t i = 0; i < model->rgba.size(); i += 4) green += model->rgba[i + 3] > 0 && model->rgba[i + 1] > 40 && model->rgba[i] < 40;
     CHECK(green > 500);
     CHECK_FALSE(make_thumbnail(**vfs, shaders, "textures/test/nothing", {}));
+}
+
+TEST_CASE("Assets are sorted by what they show", "[assets][groups]") {
+    const auto look = [](const char* name, const char* script = nullptr) {
+        ShaderScript read;
+        if (script) {
+            auto parsed = parse_shader_script(std::string(name) + "\n{\n" + script + "\n}\n");
+            REQUIRE(parsed);
+            read = std::move(*parsed);
+        }
+        return std::string(texture_groups()[texture_group(name, script ? &read.shaders.at(0) : nullptr)].name);
+    };
+    CHECK(look("textures/wood/planks_01") == "Wood");
+    CHECK(look("textures/egypt_walls_sd/stucco03") == "Walls");
+    CHECK(look("textures/egypt_floor_sd/wood_c1") == "Wood");
+    CHECK(look("textures/doors/wood_c15") == "Doors");
+    CHECK(look("textures/skies_sd/siwa", "surfaceparm sky") == "Skies");
+    CHECK(look("textures/swf/anything", "surfaceparm nodraw") == "Invisible");
+    CHECK(look("textures/swf/anything", "surfaceparm snowsteps") == "Snow and ice");
+    CHECK(look("textures/common/clip") == "Invisible");
+    CHECK(look("textures/pak/models/players/wood") == "Pictures of models");
+    CHECK(look("textures/zz/zz") == "Other");
+    CHECK(std::string(model_groups()[model_group("models/mapobjects/tree_desert_sd/palm.md3")].name) == "Trees and plants");
+    CHECK(std::string(model_groups()[model_group("models/weapons2/mp40/mp40.md3")].name) == "Weapons");
+    CHECK(std::string(model_groups()[model_group("x.md3")].name) == "Other");
+    CHECK(std::string(sound_groups()[sound_group("sound/vo/general/allies/x.wav")].name) == "Voices");
+    CHECK(std::string(sound_groups()[sound_group("x.wav")].name) == "Other");
+    CHECK(folder_title("egypt_walls_sd") == "Egypt walls");
+    CHECK(folder_title("_sd") == " sd");
+    CHECK(folder_title("").empty());
+}
+
+TEST_CASE("Invisible surfaces get a picture that tells them apart", "[assets][thumbnail]") {
+    const auto script = parse_shader_script("textures/common/clip\n{\n surfaceparm nodraw\n}\ntextures/common/clipshot\n{\n surfaceparm nodraw\n}\ntextures/x/fog\n{\n surfaceparm fog\n fogparms ( .5 .5 .5 ) 500\n}\ntextures/x/wall\n{\n { map textures/x/wall.tga }\n}\n");
+    REQUIRE(script);
+    REQUIRE(script->shaders.size() == 4);
+    const auto clip = tool_picture("textures/common/clip", &script->shaders[0]), shot = tool_picture("textures/common/clipshot", &script->shaders[1]);
+    REQUIRE(clip);
+    REQUIRE(shot);
+    CHECK(clip->width == 128);
+    CHECK(clip->rgba.size() == 128u * 128 * 4);
+    CHECK(clip->rgba != shot->rgba);
+    CHECK(tool_picture("textures/x/fog", &script->shaders[2]));
+    CHECK_FALSE(tool_picture("textures/x/wall", &script->shaders[3]));
+    CHECK_FALSE(tool_picture("textures/x/none", nullptr));
 }
 
 TEST_CASE("Missing pictures are found, but tool surfaces need none", "[assets]") {

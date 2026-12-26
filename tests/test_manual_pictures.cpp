@@ -567,6 +567,13 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     w.map("four-views");
     editor.settings.four_views = false;
     // Select, move, turn
+    w.look({330, 210, 150}, 150, -24);
+    w.run("tool.blocker");
+    editor.settings.blocker_height = 96;
+    w.drag(w.at({80, 200, 0}), w.at({180, 250, 0}));
+    w.shot("invisible-block");
+    w.run("edit.undo");
+    w.run("tool.select");
     w.look({140, 60, 130}, 62, -28);
     editor.select({w.table});
     w.map("select-arrows");
@@ -1012,6 +1019,8 @@ TEST_CASE("Pictures of the panels for the manual", "[.][manual-pictures][panels]
     const auto front = [&](const char* name) { ImGui::SetWindowFocus(name), w.app->settle(0.1); };
     // Assets
     AssetBrowser& browser = bench.browser();
+    w.rest();
+    w.window("assets-all", "Assets");
     browser.set_folder("textures/egypt_walls_sd");
     w.rest();
     w.window("assets-folder", "Assets");
@@ -1020,6 +1029,7 @@ TEST_CASE("Pictures of the panels for the manual", "[.][manual-pictures][panels]
     w.rest();
     w.window("assets-models", "Assets");
     browser.set_kind(AssetKind::sound);
+    if (const auto& list = *editor.asset_list; true) if (const auto one = std::find_if(list.begin(), list.end(), [](const AssetItem& i) { return i.kind == AssetKind::sound; }); one != list.end()) browser.choose(one->name, AssetKind::sound);
     w.rest();
     w.window("assets-sounds", "Assets");
     browser.set_kind(AssetKind::texture);

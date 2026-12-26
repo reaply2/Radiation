@@ -1,6 +1,7 @@
 #pragma once
 // Plays one sound at a time, for the asset browser.
 #include "core/jobs.h"
+#include "vfs/image.h"
 #include "vfs/vfs.h"
 
 #include <functional>
@@ -33,5 +34,7 @@ struct Sound {
     double seconds() const { return rate > 0 ? static_cast<double>(samples.size()) / 2 / rate : 0; }
 };
 Result<Sound> decode_sound(const std::string& bytes); // WAV and OGG
+// How loud it is from beginning to end, as white bars on nothing.
+Image draw_wave(const Sound& sound, int width, int height);
 
 } // namespace spline

@@ -3,6 +3,7 @@
 #include "core/file_io.h"
 #include "core/platform.h"
 #include "core/profile.h"
+#include "vfs/tool_picture.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,7 @@ namespace fs = std::filesystem;
 
 namespace spline {
 
-Image draw_model(const Model& model, const std::function<const Image*(const std::string&)>& texture, int side) {
+Image draw_model(const Model& model, const std::function<const Image*(const std::string&)>& texture, int side, double turn) {
     Image out;
     out.width = out.height = side;
     out.has_alpha = true;
@@ -21,7 +22,8 @@ Image draw_model(const Model& model, const std::function<const Image*(const std:
     if (model.bounds.empty()) return out;
     std::vector<float> depth(count, 1e30f);
     // Models face along x, so look back at them from there.
-    const Vec3 ahead = normalized({-0.75, 0.5, -0.4}), right = normalized(cross(ahead, {0, 0, 1})), up = cross(right, ahead);
+    const double c0 = std::cos(turn * 0.017453292519943295), s0 = std::sin(turn * 0.017453292519943295);
+    const Vec3 ahead = normalized({-0.75 * c0 - 0.5 * s0, -0.75 * s0 + 0.5 * c0, -0.4}), right = normalized(cross(ahead, {0, 0, 1})), up = cross(right, ahead);
     const Vec3 center = model.bounds.center();
     const double radius = std::max(length(model.bounds.size()) / 2, 0.01), scale = side * 0.48 / radius;
     struct Corner {
@@ -77,7 +79,12 @@ Result<Image> make_thumbnail(const Vfs& vfs, const ShaderIndex& shaders, const s
     std::string file = name;
     if (!is_model) file = shaders.picture(vfs, name);
     const auto refs = vfs.find_all(file);
-    if (refs.empty()) return Error{ErrorCode::not_found, "there is no picture for this name.", name, ""};
+    if (refs.empty()) {
+        if (const ShaderIndex::Entry* entry = is_model ? nullptr : shaders.find(name)) {
+            if (auto made = tool_picture(name, &entry->def, thumbnail_side)) return std::move(*made);
+        }
+        return Error{ErrorCode::not_found, "there is no picture for this name.", name, ""};
+    }
     char key[32];
     // Models have another ending since their skins are used.
     std::snprintf(key, sizeof key, is_model ? "%016llxs.png" : "%016llx.png", static_cast<unsigned long long>(vfs.stamp(refs.front())));
@@ -114,6 +121,48 @@ Result<Image> make_thumbnail(const Vfs& vfs, const ShaderIndex& shaders, const s
         static_cast<void>(save_file(stored, encode_png(small), {.backups = 0}));
     }
     return small;
+}
+
+Result<Preview> make_preview(const Vfs& vfs, const ShaderIndex& shaders, const std::string& name, int side, double turn) {
+    SPLINE_ZONE("make_preview");
+    Preview out;
+    const bool is_model = name.ends_with(".md3") || name.ends_with(".mdc");
+    const std::string file = is_model ? name : shaders.picture(vfs, name);
+    const auto bytes = file.empty() ? Result<std::string>(Error{ErrorCode::not_found, "there is no picture for this name.", name, ""}) : vfs.read(file);
+    if (is_model) {
+        if (!bytes) return bytes.error();
+        auto model = parse_model(*bytes);
+        if (!model) return model.error();
+        dress_model(vfs, name, *model);
+        std::map<std::string, Image> images;
+        out.image = draw_model(*model, [&](const std::string& shader) -> const Image* {
+            const auto [it, inserted] = images.try_emplace(shader);
+            if (inserted) {
+                if (const std::string picture = shaders.picture(vfs, shader); !picture.empty()) {
+                    if (const auto data = vfs.read(picture)) {
+                        if (auto image = decode_image(*data)) it->second = shrink(*image, 512);
+                    }
+                }
+            }
+            return &it->second;
+        }, side, turn);
+        if (!model->bounds.empty()) out.size = model->bounds.size();
+        for (const Model::Surface& s : model->surfaces) out.triangles += s.indices.size() / 3;
+        return out;
+    }
+    if (bytes) {
+        const auto image = decode_image(*bytes);
+        if (!image) return image.error();
+        out.width = image->width;
+        out.height = image->height;
+        out.image = shrink(*image, side);
+        return out;
+    }
+    const ShaderIndex::Entry* entry = shaders.find(name);
+    auto made = tool_picture(name, entry ? &entry->def : nullptr, side);
+    if (!entry || !made) return bytes.error();
+    out.image = std::move(*made);
+    return out;
 }
 
 } // namespace spline

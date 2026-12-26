@@ -8,6 +8,7 @@
 #include "core/profile.h"
 #include "map/io.h"
 #include "map/sky.h"
+#include "map/blocker.h"
 #include "map/solid.h"
 #include "vfs/plants.h"
 
@@ -261,6 +262,7 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
         }
     }
     std::vector<std::string> model_notes;
+    add_bullet_walls(r.map, r.profile.kind, &model_notes);
     if (models && vfs && shaders) add_solids(r.map, *vfs, *shaders, &model_notes);
     BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
     files.notes.insert(files.notes.end(), model_notes.begin(), model_notes.end());

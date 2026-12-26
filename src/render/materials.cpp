@@ -2,6 +2,7 @@
 
 #include "core/platform.h"
 #include "core/profile.h"
+#include "vfs/tool_picture.h"
 
 #include <bit>
 #include <chrono>
@@ -154,6 +155,10 @@ void Materials::load(MaterialId id) {
                     }
                     loaded.image = std::move(*image);
                 }
+            }
+            if (loaded.image.rgba.empty() && loaded.surface.tool) {
+                const ShaderIndex::Entry* entry = assets->shaders.find(name);
+                if (auto made = tool_picture(name, entry ? &entry->def : nullptr)) loaded.image = std::move(*made);
             }
             for (const std::string& side : loaded.surface.sky_images) {
                 auto image = decode(side);

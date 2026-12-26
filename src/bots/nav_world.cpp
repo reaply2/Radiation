@@ -32,7 +32,7 @@ SurfaceKind surface_by_name(std::string_view shader) {
         else if (has("fog")) out.solid = false;
         return out;
     }
-    for (const char* part : {"trigger", "hint", "skip", "areaportal", "clusterportal", "origin", "lightgrid", "donotenter", "weapclip", "clipweap", "clipshot", "clipmissile", "nonsolid", "fog", "watercaulk"}) {
+    for (const char* part : {"trigger", "hint", "skip", "areaportal", "clusterportal", "origin", "lightgrid", "donotenter", "clipshot", "clipmonster", "nonsolid", "fog", "watercaulk"}) {
         if (has(part)) out.solid = false;
     }
     if (has("water")) out = {false, true, false};

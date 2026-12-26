@@ -4,14 +4,14 @@ add_library(spline_core STATIC
 target_link_libraries(spline_core PUBLIC spline_options Threads::Threads)
 add_dependencies(spline_core spline_version)
 
-add_library(spline_vfs STATIC vfs/pk3.cpp vfs/image.cpp vfs/map_sets.cpp vfs/model.cpp vfs/plants.cpp vfs/pk3_writer.cpp vfs/profiles.cpp vfs/raster.cpp
-    vfs/shader_index.cpp vfs/shader_script.cpp vfs/thumbnail.cpp vfs/vfs.cpp vfs/watch.cpp)
+add_library(spline_vfs STATIC vfs/asset_groups.cpp vfs/pk3.cpp vfs/image.cpp vfs/map_sets.cpp vfs/model.cpp vfs/plants.cpp vfs/pk3_writer.cpp vfs/profiles.cpp vfs/raster.cpp
+    vfs/shader_index.cpp vfs/shader_script.cpp vfs/thumbnail.cpp vfs/tool_picture.cpp vfs/vfs.cpp vfs/watch.cpp)
 target_include_directories(spline_vfs SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 target_link_libraries(spline_vfs PUBLIC spline_core
     PRIVATE nlohmann_json::nlohmann_json $<IF:$<TARGET_EXISTS:libdeflate::libdeflate_static>,libdeflate::libdeflate_static,libdeflate::libdeflate_shared>)
 
 add_library(spline_map STATIC
-    map/asset_check.cpp map/brush_geometry.cpp map/bsp.cpp map/building.cpp map/bvh.cpp map/catalogue.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/group.cpp map/io.cpp map/links.cpp
+    map/asset_check.cpp map/blocker.cpp map/brush_geometry.cpp map/bsp.cpp map/building.cpp map/bvh.cpp map/catalogue.cpp map/check.cpp map/document.cpp map/edit.cpp map/generate.cpp map/group.cpp map/io.cpp map/links.cpp
     map/breakable.cpp map/everyday.cpp map/landform.cpp map/landscape.cpp map/mesh.cpp map/geo.cpp map/parser.cpp map/place.cpp map/polygon.cpp map/prefab.cpp map/scene.cpp map/shapes.cpp map/site.cpp map/sky.cpp map/solid.cpp map/terrain.cpp map/texture.cpp map/tokenizer.cpp map/vehicle.cpp map/writer.cpp)
 target_link_libraries(spline_map PUBLIC spline_vfs PRIVATE nlohmann_json::nlohmann_json)
 

@@ -39,12 +39,13 @@ Those in the folder `common` are tools. Nobody sees them in the game, or only in
 |---|---|
 | `caulk` | Not drawn, but solid. For all sides that nobody can see |
 | `clip` | Stops players, but not bullets. To smooth corners and to close roofs |
-| `clipweap` | Stops players and bullets. Collision for models |
+| `clipmissile` | Stops players and grenades, but not bullets |
+| `clipweap` | Stops players, bullets and grenades. Collision for models |
 | `trigger` | For areas that react when a player walks in |
 | `origin` | Marks the point around which something turns |
 | `hint` | Helps the compiler to divide the map. For experts |
 
-**Tool surfaces** (T) shows and hides them.
+**Tool surfaces** (T) shows and hides them. For the ones that stop somebody there is a tool with check marks: [Invisible blocks](invisible).
 
 ## Around a corner
 

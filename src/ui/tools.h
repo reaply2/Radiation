@@ -1,6 +1,7 @@
 #pragma once
 // The tools on the left: what the mouse does in the map, the row of options
 // above it, and the arrows, dots and sizes that are drawn over it.
+#include "map/blocker.h"
 #include "map/links.h"
 #include "map/site.h"
 #include "render/camera.h"
@@ -15,7 +16,7 @@
 
 namespace spline {
 
-enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, vehicle, roadblock, cargo };
+enum class Tool { select, rotate, faces, points, cut, paint, opening, room, block, ramp, stairs, cylinder, cone, arch, ball, curve, entity, path, bots, terrain, site, blocker, vehicle, roadblock, cargo };
 
 struct ToolInfo {
     Tool tool;
@@ -29,6 +30,9 @@ std::span<const ToolInfo> all_tools();
 
 // Draws "x y x y, x y x y" as lines.
 void draw_icon(ImDrawList* list, const char* icon, ImVec2 at, float size, ImU32 color);
+
+// Check marks for what an invisible block stops. True when the user changed one.
+bool draw_blocks(Blocks& blocks, GameKind game);
 
 // One view and the mouse in it.
 struct PaneInput {
@@ -53,6 +57,7 @@ public:
     TerrainTool terrain;
     VehicleTool vehicle;
     VehicleExtra vehicle_extra; // roadblocks, and gold to steal
+    void block_selection(); // an invisible block around what is selected
     void change_vehicle(const Vehicle& changed); // the tool with the way of this one
     void place(std::string classname, std::string key = {}, std::string value = {}); // the entity tool with this class
     // Escape: first the running drag, then the tool, then the selection.
@@ -137,6 +142,7 @@ private:
     void typed_input();
     std::vector<double> typed_numbers() const;
     void done_with_tool();
+    Blocks chosen_blocks() const; // of the settings, as this game can do them
     void tell_about_sky(); // when a shape did not get the chosen texture
     void draw_measure(const PaneInput& pane, ImDrawList* list) const;
     void draw_links(const PaneInput& pane, ImDrawList* list);

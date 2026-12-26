@@ -1,5 +1,6 @@
 #include "map/check.h"
 #include "map/site.h"
+#include "map/blocker.h"
 #include "map/solid.h"
 
 #include "core/platform.h"
@@ -144,7 +145,10 @@ std::vector<MapProblem> check_map(const MapContent& map, const MapLimits& limits
             }
             if (!shape.usable()) continue;
             const Vec3 size = shape.bounds.size();
-            if (!brush->faces.empty() && ascii_lower(map.shaders.name(brush->faces[0].shader)).starts_with("common/clip")) clips.push_back(shape.bounds);
+            if (const auto stops = blocks_of(map, *p); stops && stops->players) clips.push_back(shape.bounds);
+            else if (stops) {
+                if (std::string why = bullet_wall_problem(entity, *brush, game); !why.empty()) add(Severity::warning, p->id, std::move(why));
+            }
             if (std::max({size.x, size.y, size.z}) < 1) add(Severity::warning, p->id, "This brush is smaller than one unit. The compiler may drop it.", Fix::remove_object);
             const std::uint64_t key = box_key(shape.bounds, brush->faces.size());
             const auto [first, last] = solids.equal_range(key);

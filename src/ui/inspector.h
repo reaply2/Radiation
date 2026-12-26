@@ -54,6 +54,8 @@ private:
         ObjectId first = 0;         // brush or patch
         bool patches = false;
         MapStats stats;
+        std::size_t blockers = 0;       // invisible blocks in the selection
+        std::optional<Blocks> stops;    // the same for all of them
         std::optional<BuildingSite> site;
         std::optional<Vehicle> vehicle; // that the first one belongs to
         std::optional<VehicleSettings> settings;

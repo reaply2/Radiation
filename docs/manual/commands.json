@@ -336,6 +336,12 @@
   "name": "Hide"
  },
  {
+  "help": "One block that nobody sees, as large as everything selected. It stops what the tool Invisible block is set to.",
+  "id": "build.block_selection",
+  "keys": "",
+  "name": "Invisible block around it"
+ },
+ {
   "help": "",
   "id": "edit.hide_others",
   "keys": "Ctrl+Shift+H",
@@ -490,6 +496,12 @@
   "id": "tool.site",
   "keys": "K",
   "name": "Buildable"
+ },
+ {
+  "help": "Nobody sees it in the game, and it stops players, bullets or grenades. Choose which above the map.",
+  "id": "tool.blocker",
+  "keys": "Shift+B",
+  "name": "Invisible block"
  },
  {
   "help": "Where bots can walk. Generate them in the Bots window, and change them here.",

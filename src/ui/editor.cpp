@@ -4,6 +4,7 @@
 #include "core/platform.h"
 #include "core/profile.h"
 #include "map/solid.h"
+#include "vfs/asset_groups.h"
 #include "map/check.h"
 
 #include <nlohmann/json.hpp>
@@ -57,6 +58,14 @@ AssetList list_assets(const Assets& assets) {
         // Only shaders under textures/ can go on a brush, so those are textures too.
         if (name.starts_with("textures/")) list.push_back({name, file, AssetKind::texture, picture});
         list.push_back({name, file, AssetKind::shader, picture});
+    }
+    for (AssetItem& item : list) {
+        if (item.kind == AssetKind::model) item.group = model_group(item.name);
+        else if (item.kind == AssetKind::sound) item.group = sound_group(item.name);
+        else {
+            const ShaderIndex::Entry* entry = assets.shaders.find(item.name);
+            item.group = texture_group(item.name, entry ? &entry->def : nullptr);
+        }
     }
     std::sort(list.begin(), list.end(), [](const AssetItem& a, const AssetItem& b) { return a.name != b.name ? a.name < b.name : a.kind < b.kind; });
     return list;

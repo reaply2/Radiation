@@ -95,6 +95,7 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Room | O | Drag on the ground |
 | Block | B | Drag on the ground |
 | Door | H | Click a wall, or drag an opening |
+| Invisible | Shift+B | Drag on the ground. Check marks say whether it stops players, bullets or grenades |
 | Stairs, Ramp | | Drag in the direction that goes up |
 | Cylinder, Cone, Arch, Curve | | Drag on the ground. Curve makes pipes, corners and smooth sheets |
 | Paint | U | Click a side. Alt+click takes the texture from a side |
@@ -379,9 +380,9 @@ Keys without Ctrl work while the mouse was last used in the map. Change all of t
 
 ## Assets
 
-The **Assets** panel shows textures, shaders, models and sounds. Search looks at names and at your own tags. On the left you choose a folder, sorted as in the game files, and above it a map of the game such as goldrush. The list then shows only what that map uses. "The open map" and "Favourites" narrow it too. Click something to see which file it comes from, and which other files it hides. A click on a sound plays it.
+The **Assets** panel shows textures, shaders, models and sounds. Search looks at names and at your own tags. On the left you choose what it is, such as wood, doors or trees, or a folder of the game files, and above them a map of the game such as goldrush. The list then shows only what that map uses. "The open map", "Used lately" and "Favourites" narrow it too. The pictures stand below headings that fold. Rest the mouse on one to see it large. Models can be turned on the right, and sounds show how loud they are. Click something to see which file it comes from, and which other files it hides. A click on a sound plays it.
 
-The textures also hold the other pictures of the pk3 files, under **Other pictures** in the list of folders: those of models, signs, icons and effects. They work on walls like any texture. Their name in the map begins with `pak/`, and the editor gives the compiler and the game a shader for them, which also goes into a release. Other editors do not know these names.
+The textures also hold the other pictures of the pk3 files, under **Pictures of models**, and **Other pictures** in the list of folders: those of models, signs, icons and effects. They work on walls like any texture. Their name in the map begins with `pak/`, and the editor gives the compiler and the game a shader for them, which also goes into a release. Other editors do not know these names.
 
 The game files name some hundred textures that they have no picture for. They would look broken in the game, so the list leaves them out. **Without picture** shows them. "tool" stands for surfaces such as clip, which are never seen.
 

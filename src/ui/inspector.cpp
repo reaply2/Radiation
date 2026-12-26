@@ -133,6 +133,10 @@ void Inspector::summarize() {
     for (const ObjectId id : primitives_of(map, editor_.document(), editor_.selection())) {
         if (!now_.first) now_.first = id;
         const Primitive* p = primitive(id);
+        if (const auto stops = blocks_of(map, *p)) {
+            now_.stops = now_.blockers == 0 || now_.stops == stops ? stops : std::nullopt;
+            ++now_.blockers;
+        }
         if (const Patch* patch = p->patch()) use(patch->shader), now_.patches = true;
         if (const Brush* brush = p->brush()) {
             for (std::size_t i = 0; i < brush->faces.size(); ++i) {
@@ -627,6 +631,17 @@ void Inspector::draw() {
     if (editor_.selection().size() == 1) ImGui::SeparatorText(to_text(editor_.selection()[0], doc).c_str());
     else ImGui::SeparatorText((std::to_string(editor_.selection().size()) + " objects").c_str());
     draw_placement();
+    if (now_.blockers > 0) {
+        ImGui::SeparatorText(now_.blockers == 1 ? "Invisible block" : (std::to_string(now_.blockers) + " invisible blocks").c_str());
+        ImGui::TextDisabled(now_.stops ? "Stops" : "They stop different things. A click makes them the same.");
+        Blocks blocks = now_.stops.value_or(Blocks{});
+        ImGui::PushID("blocks");
+        if (draw_blocks(blocks, editor_.game())) {
+            const std::vector<ObjectId> ids = editor_.selection();
+            editor_.edit("Change what it stops", [&](MapEdit& e) { return set_blocks(editor_.document(), e, ids, blocks); });
+        }
+        ImGui::PopID();
+    }
     if (const std::optional<Vehicle> v = now_.vehicle) {
         ImGui::SeparatorText("Vehicle");
         ImGui::TextDisabled("Escorted by the %s", v->allies ? "Allies" : "Axis");

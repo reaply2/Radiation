@@ -593,14 +593,167 @@ TEST_CASE("Pictures of the asset browser", "[.][assets]") {
         CHECK(counts[0] > 20);
         CHECK(counts[2] > 5);
     }
+    // Which groups the names of this game fall in, to see whether the words are right.
+    browser.set_map("");
+    std::string sorted;
+    for (const AssetKind kind : {AssetKind::texture, AssetKind::shader, AssetKind::model, AssetKind::sound}) {
+        browser.set_kind(kind);
+        REQUIRE(w.app->settle(60));
+        std::size_t all = 0;
+        for (const auto& s : browser.sections()) all += s.count, std::printf("%-22s %u\n", s.title.c_str(), s.count);
+        CHECK(all == browser.shown());
+    }
+    for (const AssetItem& item : *w.app->editor().asset_list) sorted += std::to_string(static_cast<int>(item.kind)) + " " + std::to_string(item.group) + " " + item.name + "\n";
+    static_cast<void>(save_file(path_from_utf8(folder) / "groups.txt", sorted, {.backups = 0}));
+    browser.set_kind(AssetKind::texture);
+    w.app->settle(60);
+    w.keep((std::string(folder) + "/assets_all.png").c_str());
+    browser.set_kind(AssetKind::sound);
+    browser.choose("sound/world/alarm_01.wav", AssetKind::sound);
+    w.app->settle(60);
+    w.keep((std::string(folder) + "/assets_sounds.png").c_str());
+    browser.set_kind(AssetKind::shader);
+    browser.set_kind(AssetKind::texture), browser.set_group(17);
+    browser.choose("textures/common/clipweap", AssetKind::texture);
+    w.app->settle(60);
+    w.keep((std::string(folder) + "/assets_invisible.png").c_str());
+    browser.set_kind(AssetKind::shader);
+    browser.set_group(0);
+    w.app->settle(60);
+    w.keep((std::string(folder) + "/assets_shaders.png").c_str());
     browser.set_map("goldrush");
     browser.set_kind(AssetKind::texture);
     w.app->settle(60);
     w.keep((std::string(folder) + "/assets_goldrush.png").c_str());
     browser.set_kind(AssetKind::model);
     browser.set_map("oasis");
+    if (browser.shown() > 0) browser.choose("models/mapobjects/tree_desert_sd/floorpalmleaf.md3", AssetKind::model);
     w.app->settle(60);
     w.keep((std::string(folder) + "/assets_models.png").c_str());
+}
+
+TEST_CASE("An invisible block is drawn, changed with its check marks, and put around things", "[window][build][blocker]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    const MapContent& map = editor.document().content();
+    editor.settings.tool_surfaces = false;
+    w.look({64, -150, 230}, 90, -45);
+    w.run("tool.blocker");
+    CHECK(editor.settings.tool_surfaces);
+    editor.settings.block_players = true, editor.settings.block_bullets = editor.settings.block_grenades = false;
+    w.drag(w.at({0, 0, 0}), w.at({128, 64, 0}));
+    REQUIRE(map.entities[0].primitives.size() == 1);
+    const auto stops = [&](std::size_t i) { return blocks_of(map, *map.entities[0].primitives[i]); };
+    CHECK(stops(0) == Blocks{true, false, false});
+    CHECK(editor.selection_bounds().max == Vec3{128, 64, editor.settings.blocker_height});
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.app->settle(5), w.keep((std::string(folder) + "/invisible.png").c_str());
+
+    // The check marks on the right.
+    ImGui::SetWindowFocus("Inspector");
+    w.app->settle(0.1);
+    const auto press = [&](const char* name) {
+        ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+        REQUIRE(inspector);
+        ImGui::ActivateItemByID(ImHashStr(name, 0, inspector->GetID("blocks")));
+        w.app->draw_frame(1, 0.016f);
+        w.app->draw_frame(1, 0.016f);
+        w.app->settle(0.05);
+    };
+    const std::size_t steps = editor.document().history().size();
+    press("Players"); // it has to stop something
+    CHECK(stops(0) == Blocks{true, false, false});
+    press("Bullets");
+    CHECK(stops(0) == Blocks{true, true, true});
+    CHECK(editor.document().history().size() == steps + 1);
+    if (editor.game() == GameKind::etlegacy) {
+        press("Players");
+        CHECK(stops(0) == Blocks{false, true, true});
+        editor.undo();
+    }
+    CHECK(stops(0) == Blocks{true, true, true});
+    editor.undo();
+    CHECK(stops(0) == Blocks{true, false, false});
+    press("Grenades");
+    CHECK(stops(0) == Blocks{true, false, true});
+
+    // Around what is selected.
+    editor.select_all();
+    w.run("build.block_selection");
+    REQUIRE(map.entities[0].primitives.size() == 2);
+    CHECK(editor.selection().size() == 1);
+    CHECK(editor.selection_bounds().max == Vec3{128, 64, editor.settings.blocker_height});
+    editor.undo();
+    CHECK(map.entities[0].primitives.size() == 1);
+}
+
+// Asks the real server what stops at each kind of invisible block, with the masks that players, bullets and grenades use.
+TEST_CASE("The real game stops what an invisible block says", "[.][realblock]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER");
+    if (!game || !folder || !server) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES and SPLINE_SERVER are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    const std::filesystem::path home = path_from_utf8(folder) / "realblock";
+    GameProfile& profile = editor.settings.profiles[0];
+    REQUIRE(profile.kind == GameKind::etlegacy);
+    profile.home_path = home;
+    editor.new_map();
+    editor.ready_room();
+    REQUIRE(w.app->settle(60));
+    const Blocks kinds[] = {{true, false, false}, {true, false, true}, {true, true, true}, {false, true, true}};
+    REQUIRE(editor.edit("Blocks", [&](MapEdit& e) -> Status {
+        for (int i = 0; i < 4; ++i) {
+            const double x = -150 + i * 100;
+            const auto id = add_blocker(editor.document(), e, {{x, 20, 8}, {x + 64, 36, 104}}, kinds[i]);
+            if (!id) return id.error();
+        }
+        return {};
+    }));
+    w.look({30, -110, 90}, 90, -12), w.app->settle(10);
+    w.keep((std::string(folder) + "/realblock.png").c_str());
+    w.app->workbench().actions().run("play.compile");
+    for (int i = 0; i < 20 && play.busy(); ++i) w.app->settle(10);
+    REQUIRE(play.good());
+    // MASK_PLAYERSOLID, MASK_SHOT and MASK_MISSILESHOT of bg_public.h. A player is 36 units wide and is moved, the others are lines.
+    std::error_code ec;
+    std::filesystem::create_directories(home / "legacy", ec);
+    REQUIRE(save_file(home / "legacy" / "blocks.lua", R"(function et_InitGame(time, seed, restart) done = false end
+function et_RunFrame(time)
+  if done or time < 3000 then return end
+  done = true
+  local masks = { players = 0x02010001, bullets = 0x06000001, grenades = 0x06000081 }
+  for i = 0, 3 do
+    local x = -150 + i * 100 + 32
+    for name, mask in pairs(masks) do
+      local w = name == "players" and 18 or 0
+      local tr = et.trap_Trace({x, -60, 60}, {-w, -w, -w}, {w, w, w}, {x, 90, 60}, 1023, mask)
+      et.G_Print(string.format("BLOCK %d %s %s\n", i, name, tr.fraction < 1 and "stops" or "passes"))
+    end
+  end
+  et.G_Print("BLOCK DONE\n")
+end
+)", {.backups = 0}));
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, "untitled", home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "developer", "1", "+set", "lua_modules", "blocks.lua", "+set", "logfile", "2"});
+    std::string output;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    // Without a window the server often crashes at the start, also with maps of the game. See docs/STATUS.md.
+    while (output.find("BLOCK DONE") == std::string::npos && std::chrono::steady_clock::now() < end) {
+        output.clear();
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end || output.find("BLOCK DONE") != std::string::npos; }));
+    }
+    INFO(output);
+    for (int i = 0; i < 4; ++i) {
+        for (const auto& [name, stopped] : {std::pair("players", kinds[i].players), std::pair("bullets", kinds[i].bullets), std::pair("grenades", kinds[i].grenades)}) {
+            CHECK(output.find("BLOCK " + std::to_string(i) + " " + name + (stopped ? " stops" : " passes")) != std::string::npos);
+        }
+    }
+    std::printf("%s\n", output.substr(std::min(output.find("BLOCK 0"), output.size())).c_str());
 }
 
 TEST_CASE("Compiling from the editor shows holes and copies the map to the game") {

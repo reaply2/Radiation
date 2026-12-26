@@ -39,6 +39,7 @@ struct AssetItem {
     AssetKind kind = AssetKind::texture;
     // Some shaders of the game name pictures that it does not have.
     enum class Picture : std::uint8_t { found, tool, lost } picture = Picture::found;
+    std::uint8_t group = 0; // of texture_groups() and so on. See vfs/asset_groups.h
 };
 using AssetList = std::vector<AssetItem>;
 // What a drag from the asset browser carries.

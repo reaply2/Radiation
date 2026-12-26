@@ -19,6 +19,9 @@ struct Settings {
     std::string profile;               // name of the active one
     std::vector<std::string> recent;   // maps, newest first
     std::set<std::string> favourites;  // asset names
+    std::vector<std::string> used_assets; // lately, newest first
+    std::string asset_order = "kind";  // or "folder", or "name"
+    double picture_size = 96;          // in the asset browser
     std::set<std::string> lessons_done; // their ids
     std::map<std::string, std::string> tags; // asset name to words
     std::map<std::string, std::string> shortcuts; // action id to keys, only changed ones
@@ -41,6 +44,8 @@ struct Settings {
     std::string solid_texture = "egypt_walls_sd/stucco03"; // the last one chosen that can be seen on a block
     std::string texture = "egypt_walls_sd/stucco03", floor_texture = "egypt_floor_sd/floor_c06", ceiling_texture = "egypt_walls_sd/stucco02";
     double wall = 16, step = 16, room_height = 192, block_height = 128;
+    double blocker_height = 128; // of invisible blocks
+    bool block_players = true, block_bullets = false, block_grenades = false;
     int sides = 16;
     std::string preset = "Quick look";   // for compiling
     std::vector<CompilePreset> presets;  // the user's own
@@ -54,6 +59,7 @@ struct Settings {
 
     const GameProfile* active() const;
     void remember_map(const std::string& path);
+    void remember_asset(const std::string& name);
 };
 
 struct SettingsFiles {

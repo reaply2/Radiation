@@ -42,6 +42,7 @@ constexpr ToolInfo tools[] = {
     {Tool::cargo, "tool.cargo", "Gold to steal", "The attackers steal it and carry it to the truck, which only leaves when all of it is in. Click where it lies.", "1 4 3 2 9 2 9 6 7 8 1 8 1 4,1 4 7 4 9 2,7 4 7 8", 0},
     {Tool::terrain, "tool.terrain", "Ground", "Hills and valleys. Lay out the ground, shape it with a brush, and paint a second texture over it.", "0 8 2 5 4 7 6 2 8 5 10 4,0 9 10 9", ImGuiKey_M},
     {Tool::site, "tool.site", "Buildable", "Something that engineers build with their pliers. Click the thing, then click where the crates stand.", "1 9 9 9 9 6 1 6 1 9,3 6 3 3 7 3 7 6,5 3 5 1,3 1 7 1", ImGuiKey_K},
+    {Tool::blocker, "tool.blocker", "Invisible block", "Nobody sees it in the game, and it stops players, bullets or grenades. Choose which above the map.", "1 3 1 1 3 1,7 1 9 1 9 3,9 7 9 9 7 9,3 9 1 9 1 7,5 2 5.8 2.8 5 3.6 4.2 2.8 5 2,5 3.6 5 6,3.4 4.4 6.6 4.4,3.8 8 5 6 6.2 8", ImGuiMod_Shift | ImGuiKey_B},
     {Tool::bots, "tool.bots", "Waypoints", "Where bots can walk. Generate them in the Bots window, and change them here.", "1 8 4 5 6 7 9 2,0 7 2 7 2 9 0 9 0 7,3 4 5 4 5 6 3 6 3 4,8 1 10 1 10 3 8 3 8 1", ImGuiKey_N},
 };
 
@@ -49,7 +50,7 @@ const ToolInfo& info(Tool tool) {
     return *std::find_if(std::begin(tools), std::end(tools), [&](const ToolInfo& t) { return t.tool == tool; });
 }
 
-bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::ball || t == Tool::curve; }
+bool draws_shape(Tool t) { return t == Tool::room || t == Tool::block || t == Tool::ramp || t == Tool::stairs || t == Tool::cylinder || t == Tool::cone || t == Tool::arch || t == Tool::ball || t == Tool::curve || t == Tool::blocker; }
 
 ShapeKind kind_of(Tool t) {
     switch (t) {
@@ -167,6 +168,26 @@ void draw_icon(ImDrawList* list, const char* icon, ImVec2 at, float size, ImU32 
     end_line();
 }
 
+bool draw_blocks(Blocks& blocks, GameKind game) {
+    const Blocks was = blocks;
+    const auto check = [](const char* name, bool& value, bool fixed, const char* help) {
+        ImGui::BeginDisabled(fixed);
+        ImGui::Checkbox(name, &value);
+        ImGui::EndDisabled();
+        tooltip(help);
+    };
+    const bool legacy = game == GameKind::etlegacy;
+    check("Players", blocks.players, was.players && (!was.bullets || !legacy),
+          !legacy ? "In the original game, whatever stops bullets stops players too. ET: Legacy can do one without the other." : was.players && !was.bullets ? "It has to stop something. Tick Bullets first." : "Nobody can walk or jump through it.");
+    ImGui::SameLine();
+    check("Bullets", blocks.bullets, !was.players, was.players ? "Shots stop at it, as at glass that does not break." : "It has to stop something. Tick Players first.");
+    if (was.bullets != blocks.bullets) blocks.grenades = blocks.bullets;
+    ImGui::SameLine();
+    check("Grenades", blocks.grenades, blocks.bullets, blocks.bullets ? "Whatever stops bullets stops grenades and rockets too." : "Grenades bounce off, and rockets explode at it.");
+    blocks = possible(blocks, game);
+    return blocks != was;
+}
+
 // ---- Choosing
 
 void Tools::choose(Tool tool) {
@@ -202,8 +223,39 @@ void Tools::choose(Tool tool) {
         site_step_ = site_things_.empty() ? Site::thing : Site::crates;
         if (site.name.empty()) site.name = "Bridge", site.listed = false;
     }
+    if (tool == Tool::blocker && !editor_.settings.tool_surfaces) {
+        editor_.settings.tool_surfaces = true;
+        editor_.save_settings_soon();
+        editor_.report(Severity::info, "Tool surfaces are shown again, so that you see the invisible blocks.");
+    }
     if (tool == Tool::faces && !editor_.selection().empty()) editor_.select({}); // a frame around all of it would only be in the way
     if (tool == Tool::points && editor_.selection().empty()) editor_.report(Severity::info, "Click a brush or a curve to see its corners.");
+}
+
+Blocks Tools::chosen_blocks() const {
+    const Settings& s = editor_.settings;
+    return possible({s.block_players, s.block_bullets, s.block_grenades}, editor_.game());
+}
+
+void Tools::block_selection() {
+    const Aabb box = editor_.selection_bounds();
+    if (box.empty()) return editor_.report(Severity::info, "Select what the invisible block should cover.");
+    const Blocks blocks = chosen_blocks();
+    ObjectId made = 0;
+    if (!editor_.edit("Add invisible block", [&](MapEdit& e) -> Status {
+            Aabb whole = box; // on whole units, and never flat
+            for (int i = 0; i < 3; ++i) {
+                whole.min[i] = std::floor(whole.min[i] + 0.01);
+                whole.max[i] = std::max(std::ceil(whole.max[i] - 0.01), whole.min[i] + 1);
+            }
+            const auto id = add_blocker(editor_.document(), e, whole, blocks);
+            if (!id) return id.error();
+            made = *id;
+            return editor_.active_layer > 0 ? e.set_layer(std::vector<ObjectId>{made}, editor_.active_layer) : Status();
+        })) return;
+    choose(Tool::select);
+    editor_.settings.tool_surfaces = true;
+    editor_.select({made});
 }
 
 void Tools::change_vehicle(const Vehicle& changed) {
@@ -730,7 +782,7 @@ Aabb Tools::beside_walls(Aabb inside) const {
 
 Aabb Tools::shape_box(const PaneInput& pane, Vec3 a, Vec3 b) const {
     const Settings& s = editor_.settings;
-    const double height = tool_ == Tool::room ? s.room_height : s.block_height;
+    const double height = tool_ == Tool::room ? s.room_height : tool_ == Tool::blocker ? s.blocker_height : s.block_height;
     Aabb box;
     box.add(a);
     box.add(b);
@@ -766,7 +818,7 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
         a = snap(start_ - Vec3{side / 2, side / 2, 0});
         if (!pane.flat()) a.z = start_.z;
         b = a + Vec3{side, side, 0};
-        if (pane.flat()) b = b + Vec3{0, 0, s.block_height};
+        if (pane.flat()) b = b + Vec3{0, 0, tool_ == Tool::blocker ? s.blocker_height : s.block_height};
     }
     const Aabb box = shape_box(pane, a, b);
     const Vec3 way = b - a;
@@ -778,6 +830,12 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
     now_ = b;
     const std::string label_text = std::string("Add ") + ascii_lower(info(tool_).name);
     editor_.live(label_text.c_str(), [&](MapEdit& e) -> Status {
+        if (tool_ == Tool::blocker) {
+            const auto id = add_blocker(editor_.document(), e, box, chosen_blocks());
+            if (!id) return id.error();
+            made_ = {*id};
+            return editor_.active_layer > 0 ? e.set_layer(made_, editor_.active_layer) : Status();
+        }
         ShapeSpec spec;
         spec.kind = tool_ == Tool::ball && rock_ ? ShapeKind::rock : kind_of(tool_);
         spec.seed = static_cast<unsigned>(std::llround(start_.x * 7 + start_.y * 131 + start_.z * 17) & 0xffffff) + 1;
@@ -797,7 +855,7 @@ void Tools::make_shape(const PaneInput& pane, bool one_click) {
 
 void Tools::tell_about_sky() {
     const std::string& chosen = editor_.settings.texture;
-    if (tool_ == Tool::room || !editor_.is_sky(chosen)) return;
+    if (tool_ == Tool::room || tool_ == Tool::blocker || !editor_.is_sky(chosen)) return;
     editor_.report(Severity::info, "The chosen texture is a sky, and nobody can see a block of sky in the game. So this one got " + editor_.solid_texture() + ". To make a sky on purpose, use Paint.");
 }
 
@@ -1837,6 +1895,7 @@ std::string Tools::hint(const PaneInput& pane) const {
         break;
     case Tool::entity: text = "Click where it should stand. Shift+click places several"; break;
     case Tool::path: text = "Click the next point. Enter or Escape ends the path"; break;
+    case Tool::blocker: text = "Drag on the ground, or click for a standard size. The check marks above say what it stops. Shift keeps the tool"; break;
     case Tool::stairs:
     case Tool::ramp: text = "Drag on the ground in the direction that goes up, or click for a standard size"; break;
     default: text = "Drag on the ground, or click for a standard size. Shift keeps the tool"; break;
@@ -2002,6 +2061,25 @@ void Tools::draw_options() {
         if (ImGui::Button("Open sky")) s.ceiling_texture = "skies/sd_siwa", save = true;
         tooltip("Makes the ceiling of new rooms a sky.");
         break;
+    case Tool::blocker: {
+        number("Height", s.blocker_height, 1, 4096, "How high new ones are. Players jump over what is lower than about 60. Drag the upper dot to change it later.");
+        ImGui::SameLine(0, unit);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Stops");
+        ImGui::SameLine();
+        Blocks blocks = chosen_blocks();
+        if (draw_blocks(blocks, editor_.game())) s.block_players = blocks.players, s.block_bullets = blocks.bullets, s.block_grenades = blocks.grenades, save = true;
+        ImGui::SameLine(0, unit);
+        ImGui::BeginDisabled(editor_.selection().empty());
+        const bool around = ImGui::Button("Around the selection");
+        tooltip("One block as large as everything that is selected.");
+        ImGui::EndDisabled();
+        if (around) {
+            if (save) editor_.save_settings_soon();
+            return block_selection();
+        }
+        break;
+    }
     case Tool::block:
     case Tool::ramp:
     case Tool::cylinder:
