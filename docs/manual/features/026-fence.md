@@ -1,12 +1,12 @@
 # Fences, walls and railings
 group: Build
 text: Click corner after corner, and the posts stand on the ground.
-also: Fence, Railing, Handrail, Wall along a line, Posts
+also: Fence, Planks, Picket fence, Wooden fence, Randomize, Broken fence, Missing planks, Railing, Handrail, Wall along a line, Posts
 
 ![A fence that goes up a ramp and around a corner.](fence.png)
 
 1. Press **Fence** on the left.
-2. Choose **Fence**, **Wall** or **Railing** above the map.
+2. Choose **Fence**, **Planks**, **Wall** or **Railing** above the map. **Fence** has two long boards, **Planks** has upright ones side by side.
 3. Click where it begins, then each corner. The orange lines show what comes.
 4. Press Enter or **Make it**. A second click on the last corner does the same.
 
@@ -22,7 +22,24 @@ also: Fence, Railing, Handrail, Wall along a line, Posts
 | Posts every | How far two posts are apart at most. The editor divides each side evenly |
 | Follow the ground | Each post stands on what is below it, also on hills and steps. Without it, the line goes straight from one corner to the next |
 | Posts fit the size | It gets more posts when you scale it. Without it, the boards are stretched |
+| Randomize | Boards that are not all the same. See below |
 | Texture | What it is made of. Paint it afterwards to give posts and boards different ones |
+
+## Old and uneven fences
+
+![The same fence, even and randomized.](fence-random.png)
+
+Tick **Randomize**. It works for **Fence** and **Planks**. **How much...** opens three sliders:
+
+| Slider | Meaning |
+|---|---|
+| Heights | How many units a board can be higher or lower. The boards of a **Fence** also hang a little crooked |
+| Widths | How much wider or narrower a board can be, in percent |
+| Missing planks | How many boards are gone, in percent |
+
+Put a slider to 0 to leave that part even. Each new fence gets other boards. To change one that you have, select it: the Inspector has the same switch and numbers, and **Another one** mixes the boards again.
+
+Bullets go through where a plank is missing. Players do not fit through a single one.
 
 ## Change it later
 

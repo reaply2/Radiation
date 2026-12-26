@@ -43,7 +43,7 @@ SettingsFiles write_settings(const Settings& s) {
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
                    {"look_inside", s.look_inside}, {"show_bots", s.show_bots}, {"texture_lock", s.texture_lock}, {"autosave_minutes", s.autosave_minutes}, {"key_preset", s.key_preset}, {"script_view", s.script_view}, {"texture", s.texture}, {"solid_texture", s.solid_texture}, {"floor_texture", s.floor_texture},
-                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"stairs_fit", s.stairs_fit}, {"stairs_railing", s.stairs_railing}, {"fence_ground", s.fence_ground}, {"fence_fit", s.fence_fit}, {"small_detail", s.small_detail}, {"spiral_degrees", s.spiral_degrees}, {"spiral_middle", s.spiral_middle}, {"spiral_pole", s.spiral_pole}, {"spiral_right", s.spiral_right}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"blocker_height", s.blocker_height}, {"block_players", s.block_players}, {"block_bullets", s.block_bullets}, {"block_grenades", s.block_grenades}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}, {"allow_tools", s.allow_tools}, {"tools_launch", s.tools_launch},
+                   {"ceiling_texture", s.ceiling_texture}, {"wall", s.wall}, {"step", s.step}, {"stairs_fit", s.stairs_fit}, {"stairs_railing", s.stairs_railing}, {"fence_ground", s.fence_ground}, {"fence_fit", s.fence_fit}, {"fence_random", s.fence_random}, {"fence_random_height", s.fence_random_height}, {"fence_random_width", s.fence_random_width}, {"fence_random_missing", s.fence_random_missing}, {"small_detail", s.small_detail}, {"spiral_degrees", s.spiral_degrees}, {"spiral_middle", s.spiral_middle}, {"spiral_pole", s.spiral_pole}, {"spiral_right", s.spiral_right}, {"room_height", s.room_height}, {"block_height", s.block_height}, {"blocker_height", s.blocker_height}, {"block_players", s.block_players}, {"block_bullets", s.block_bullets}, {"block_grenades", s.block_grenades}, {"sides", s.sides}, {"preset", s.preset}, {"presets", presets}, {"play", play}, {"allow_tools", s.allow_tools}, {"tools_launch", s.tools_launch},
                    {"world_saved", spots}, {"world_last", spot(s.world_last)}, {"world_random", s.world_random}};
     return {out.dump(2, ' ', false, json::error_handler_t::replace) + "\n", write_profiles(s.profiles)};
 }
@@ -114,6 +114,11 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("stairs_railing", s.stairs_railing);
     get("fence_ground", s.fence_ground);
     get("fence_fit", s.fence_fit);
+    get("fence_random", s.fence_random);
+    get("fence_random_height", s.fence_random_height);
+    get("fence_random_width", s.fence_random_width);
+    get("fence_random_missing", s.fence_random_missing);
+    s.fence_random_height = std::clamp(s.fence_random_height, 0.0, 24.0), s.fence_random_width = std::clamp(s.fence_random_width, 0.0, 60.0), s.fence_random_missing = std::clamp(s.fence_random_missing, 0.0, 60.0);
     get("small_detail", s.small_detail);
     get("spiral_degrees", s.spiral_degrees);
     get("spiral_middle", s.spiral_middle);

@@ -312,8 +312,9 @@ TEST_CASE("Fences follow the ground, and get more posts when they grow", "[quick
         const auto id = e.add_primitive(w.document.content().entities[0].id, *make_hull(p, e.shader("test/grass"), w.document.content().brush_format));
         return id ? Status() : Status(id.error());
     });
-    for (const FenceKind kind : {FenceKind::fence, FenceKind::wall, FenceKind::railing}) {
+    for (const bool uneven : {false, true}) for (const FenceKind kind : fence_kinds) {
         Fence f = usual_fence(kind);
+        f.random = uneven, f.random_missing = 30;
         f.corners = {{0, 0, 0}, {450, 0, 125}, {450, 150, 125}};
         ObjectId id = 0;
         w.edit([&](MapEdit& e) -> Status {
@@ -373,6 +374,109 @@ TEST_CASE("Fences follow the ground, and get more posts when they grow", "[quick
             static_cast<void>(change_fence(w.document, e, id, f.fence));
         }
     }
+}
+
+TEST_CASE("Randomized fences have uneven boards, and stay what they are", "[quick][building]") {
+    World w;
+    w.box({-2000, -1000, -16}, {2000, 1000, 0});
+    for (const FenceKind kind : {FenceKind::fence, FenceKind::planks}) {
+        CAPTURE(to_string(kind));
+        Fence f = usual_fence(kind);
+        f.corners = {{-900, 0, 0}, {900, 0, 0}};
+        ObjectId id = 0;
+        w.edit([&](MapEdit& e) -> Status {
+            const auto made = add_fence(w.document, e, f, "test/wood");
+            if (made) id = *made;
+            return made ? Status() : Status(made.error());
+        });
+        const auto boxes = [&] {
+            std::vector<Aabb> out;
+            for (const PrimitivePtr& p : w.entity(id).primitives) {
+                const BrushShape shape = build_shape(*p->brush());
+                CHECK(shape.usable());
+                out.push_back(shape.bounds);
+            }
+            return out;
+        };
+        const auto found = [&] { return find_fences(w.document, std::span(&id, 1)).at(0); };
+        const auto change = [&](const Fence& to) { w.edit([&](MapEdit& e) { return change_fence(w.document, e, id, to); }); CHECK(found().as_made); };
+        const auto same = [](const std::vector<Aabb>& a, const std::vector<Aabb>& b, std::size_t first, std::size_t count) {
+            for (std::size_t i = first; i < first + count; ++i) if (length(a[i].min - b[i].min) + length(a[i].max - b[i].max) > 0.01) return false;
+            return true;
+        };
+        const auto plain = boxes();
+        const std::size_t posts = found().line.posts.size();
+        // Only what is asked for changes.
+        f = found().fence;
+        f.random = true, f.random_height = f.random_width = f.random_missing = 0;
+        change(f);
+        REQUIRE(boxes().size() == plain.size());
+        CHECK(same(boxes(), plain, 0, plain.size()));
+        f.random_missing = 30;
+        change(f);
+        const std::size_t boards = plain.size() - posts, left = boxes().size() - posts;
+        CHECK(left < boards);
+        CHECK(left > boards / 2);
+        f.random_missing = 0, f.random_height = 6;
+        change(f);
+        auto now = boxes();
+        REQUIRE(now.size() == plain.size());
+        double lowest = 1e9, highest = -1e9;
+        for (std::size_t i = posts; i < now.size(); ++i) {
+            CHECK(std::abs(now[i].max.z - plain[i].max.z) <= 6.2);
+            CHECK(now[i].min.z > 0);
+            lowest = std::min(lowest, now[i].max.z - plain[i].max.z), highest = std::max(highest, now[i].max.z - plain[i].max.z);
+        }
+        CHECK(highest - lowest > 5);
+        // Planks of different width still fill the gap between two posts, and never touch.
+        f.random_height = 0, f.random_width = 60;
+        change(f);
+        now = boxes();
+        REQUIRE(now.size() == plain.size());
+        CHECK_FALSE(same(now, plain, posts, boards));
+        if (kind == FenceKind::planks) {
+            for (std::size_t i = posts + 1; i < now.size(); ++i) {
+                if (now[i].size().x > 60 || now[i - 1].size().x > 60) continue; // the long ones
+                CHECK(now[i].size().x > 2);
+                CHECK(now[i].min.x - now[i - 1].max.x > 1);
+            }
+        }
+        // Another number is another fence, and the same number the same one.
+        f.random_height = 4, f.random_width = 25, f.random_missing = 8;
+        change(f);
+        const auto first = boxes();
+        f.seed = 2;
+        change(f);
+        const auto second = boxes();
+        CHECK((first.size() != second.size() || !same(first, second, 0, first.size())));
+        f.seed = 1;
+        change(f);
+        REQUIRE(boxes().size() == first.size());
+        CHECK(same(boxes(), first, 0, first.size()));
+        // Mirrored and turned it is still known, and gets longer.
+        w.edit([&](MapEdit& e) { return e.transform(std::span(&id, 1), Transform::scale({-1, 1, 1}, {}), true); });
+        CHECK(found().as_made);
+        w.edit([&](MapEdit& e) { return e.transform(std::span(&id, 1), Transform::rotate({0, 0, 1}, 37, {}), true); });
+        CHECK(found().as_made);
+        w.edit([&](MapEdit& e) { return resize(w.document, e, std::span(&id, 1), 0, true, 2400, true); });
+        CHECK(found().as_made);
+        CHECK(found().fence.random);
+        w.edit([&](MapEdit& e) { return e.remove(std::span(&id, 1)); });
+    }
+    // Keys from before have no such words.
+    ObjectId id = 0;
+    w.edit([&](MapEdit& e) -> Status {
+        const auto made = add_fence(w.document, e, {.corners = {{0, 0, 0}, {300, 0, 0}}}, "test/wood");
+        if (made) id = *made;
+        return made ? Status() : Status(made.error());
+    });
+    std::string old = *w.entity(id).find(fence_key);
+    old.erase(old.find(" random"), old.find(" parts") - old.find(" random"));
+    w.edit([&](MapEdit& e) { return e.set_key(id, fence_key, old); });
+    const auto again = find_fences(w.document, std::span(&id, 1));
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].as_made);
+    CHECK_FALSE(again[0].fence.random);
 }
 
 TEST_CASE("A railing goes along with the steps", "[quick][stairs][building]") {

@@ -702,7 +702,7 @@ void Inspector::draw_fence(const FoundFence& found) {
         if (ImGui::Button("Fit to the ground again")) apply("Fit the fence to the ground");
         tooltip("After you moved it or changed the ground.");
     }
-    for (const FenceKind k : {FenceKind::fence, FenceKind::wall, FenceKind::railing}) {
+    for (const FenceKind k : fence_kinds) {
         if (k != FenceKind::fence) ImGui::SameLine();
         if (ImGui::RadioButton(to_string(k), f.kind == k) && f.kind != k) {
             const Fence usual = usual_fence(k);
@@ -710,15 +710,26 @@ void Inspector::draw_fence(const FoundFence& found) {
             apply("Change the fence");
         }
     }
-    const auto number = [&](const char* name, double& value, const char* help) {
+    const auto number = [&](const char* name, double& value, const char* help, double low = 8, double high = 1024) {
         ImGui::SetNextItemWidth(unit * 6);
         double v = value;
         ImGui::InputDouble(name, &v, 0, 0, "%.6g");
-        if (ImGui::IsItemDeactivatedAfterEdit() && std::isfinite(v)) value = std::clamp(v, 8.0, 1024.0), apply("Change the fence");
+        if (ImGui::IsItemDeactivatedAfterEdit() && std::isfinite(v)) value = std::clamp(v, low, high), apply("Change the fence");
         tooltip(help);
     };
     number("Height", f.height, "Players jump over what is up to about 48 high.");
     number("Posts every", f.spacing, "How far two posts are apart at most.");
+    if (f.has_boards()) {
+        if (ImGui::Checkbox("Randomize", &f.random)) apply(f.random ? "Randomize the fence" : "Make all boards alike");
+        tooltip("Boards of different height and width, and some are missing, so that it looks old and made by hand.");
+        if (f.random) {
+            number("Heights", f.random_height, "How many units a board can be higher or lower.", 0, most_random_height);
+            number("Widths %", f.random_width, "How much wider or narrower a board can be.", 0, most_random_width);
+            number("Missing planks %", f.random_missing, "How many of the boards are gone.", 0, most_random_missing);
+            if (ImGui::Button("Another one")) f.seed = (f.seed + 1) % 1000000, apply("Randomize the fence again");
+            tooltip("The same settings with other boards.");
+        }
+    }
     ImGui::TextDisabled("%zu posts", found.line.posts.size());
     ImGui::PopID();
 }

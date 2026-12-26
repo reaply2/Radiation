@@ -47,7 +47,8 @@ struct Settings {
     double blocker_height = 128; // of invisible blocks
     bool stairs_fit = true;      // new stairs make new steps when they are scaled
     bool stairs_railing = false; // and get posts and a handrail
-    bool fence_ground = true, fence_fit = true;
+    bool fence_ground = true, fence_fit = true, fence_random = false;
+    double fence_random_height = 4, fence_random_width = 25, fence_random_missing = 8;
     bool small_detail = true;    // small blocks count as detail when a map is compiled
     double spiral_degrees = 360, spiral_middle = 32;
     bool spiral_pole = true, spiral_right = false;

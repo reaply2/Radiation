@@ -101,6 +101,7 @@ void QuickTools::start(What what) {
     fence.corners.clear();
     line_ready_ = false;
     fence.ground = editor_.settings.fence_ground, fence.fit = editor_.settings.fence_fit;
+    fence.random = editor_.settings.fence_random, fence.random_height = editor_.settings.fence_random_height, fence.random_width = editor_.settings.fence_random_width, fence.random_missing = editor_.settings.fence_random_missing;
     if (what != What::base) return;
     // The team that has no spawn points yet comes first.
     bool axis = false, allies = false;
@@ -136,6 +137,7 @@ bool QuickTools::finish() {
             made = *id;
             return editor_.active_layer > 0 ? e.set_layer(std::vector<ObjectId>{made}, editor_.active_layer) : Status();
         })) return true;
+    fence.seed = fence.seed % 1000000 + 1; // the next one gets other boards
     leave();
     editor_.select({made});
     if (on_done) on_done();
@@ -475,7 +477,7 @@ void QuickTools::draw_options() {
     tooltip("The last point. Backspace does the same.");
     ImGui::EndDisabled();
     ImGui::SameLine(0, unit);
-    for (const FenceKind k : {FenceKind::fence, FenceKind::wall, FenceKind::railing}) {
+    for (const FenceKind k : fence_kinds) {
         if (ImGui::RadioButton(to_string(k), fence.kind == k)) {
             const Fence usual = usual_fence(k);
             fence.kind = k, fence.height = usual.height, fence.spacing = usual.spacing, line_ready_ = false;
@@ -492,10 +494,33 @@ void QuickTools::draw_options() {
         if (ImGui::DragFloat((std::string("##") + name).c_str(), &v, 1, static_cast<float>(low), static_cast<float>(high), "%.0f", ImGuiSliderFlags_AlwaysClamp)) value = std::round(v);
         tooltip(help);
     };
+    Settings& s = editor_.settings;
+    if (fence.has_boards()) {
+        ImGui::SameLine(0, unit);
+        if (ImGui::Checkbox("Randomize", &fence.random)) s.fence_random = fence.random, editor_.save_settings_soon();
+        tooltip("Boards of different height and width, and some are missing, so that it looks old and made by hand.");
+        if (fence.random) {
+            ImGui::SameLine();
+            if (ImGui::Button("How much...")) ImGui::OpenPopup("how much");
+            if (ImGui::BeginPopup("how much")) {
+                bool changed = false;
+                const auto slider = [&](const char* name, double& value, double most, const char* format, const char* help) {
+                    auto v = static_cast<float>(value);
+                    ImGui::SetNextItemWidth(unit * 12);
+                    if (ImGui::SliderFloat(name, &v, 0, static_cast<float>(most), format, ImGuiSliderFlags_AlwaysClamp)) value = std::round(v), changed = true;
+                    tooltip(help);
+                };
+                slider("Heights", fence.random_height, most_random_height, "%.0f units", "How far a board can be higher or lower.");
+                slider("Widths", fence.random_width, most_random_width, "%.0f %%", "How much wider or narrower a board can be.");
+                slider("Missing planks", fence.random_missing, most_random_missing, "%.0f %%", "How many boards are gone.");
+                if (changed) s.fence_random_height = fence.random_height, s.fence_random_width = fence.random_width, s.fence_random_missing = fence.random_missing, editor_.save_settings_soon();
+                ImGui::EndPopup();
+            }
+        }
+    }
     number("Height", fence.height, 8, 1024, "Players jump over what is up to about 48 high.");
     number("Posts every", fence.spacing, 8, 1024, "How far two posts are apart at most.");
     ImGui::SameLine(0, unit);
-    Settings& s = editor_.settings;
     if (ImGui::Checkbox("Follow the ground", &fence.ground)) s.fence_ground = fence.ground, editor_.save_settings_soon();
     tooltip("Each post stands on what is below it, also on hills and steps. Without it, the line goes straight from one corner to the next.");
     ImGui::SameLine();

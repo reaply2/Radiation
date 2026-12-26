@@ -692,6 +692,21 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     REQUIRE(w.bench().views().tools().confirm());
     editor.select({});
     w.map("fence");
+    // One of planks, even and uneven
+    editor.new_map();
+    w.app->settle(5);
+    w.block("Floor", {{-512, -512, -16}, {512, 512, 0}}, "egypt_floor_sd/floor_c06");
+    REQUIRE(editor.edit("Fences", [&](MapEdit& e) -> Status {
+        for (const bool uneven : {false, true}) {
+            Fence f = usual_fence(FenceKind::planks);
+            f.random = uneven, f.random_height = 6, f.random_missing = 12;
+            f.corners = {{-200, uneven ? -60.0 : 80.0, 0}, {200, uneven ? -60.0 : 80.0, 0}};
+            if (const auto made = add_fence(editor.document(), e, f, "wood_sd/planks_01"); !made) return made.error();
+        }
+        return {};
+    }));
+    w.look({30, -215, 120}, 94, -20);
+    w.map("fence-random");
     // A base and cabinets in a room, and its balance
     editor.new_map();
     w.app->settle(5);

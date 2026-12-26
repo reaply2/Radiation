@@ -14,7 +14,7 @@ namespace {
 
 constexpr std::size_t most_posts = 512, most_corners = 128;
 constexpr double sunk = 8; // posts reach into the ground, so that no gap shows on a slope
-constexpr const char* words[] = {"fence", "wall", "railing"};
+constexpr const char* words[] = {"fence", "wall", "railing", "planks"};
 
 double eighth(double v) { return std::round(v * 8) / 8; }
 Vec3 eighth(Vec3 v) { return {eighth(v.x), eighth(v.y), eighth(v.z)}; }
@@ -35,21 +35,62 @@ std::optional<Brush> beam(Vec3 a, Vec3 b, double width, double low, double high,
     return make_hull(p, shader, format);
 }
 
+// Always the same number from -1 to 1 for a board. Not from the standard
+// library, because each has its own.
+double chance(const Fence& f, std::size_t section, std::size_t board, std::uint64_t what) {
+    std::uint64_t x = f.seed * 0x9E3779B97F4A7C15ull + section * 0xD1B54A32D192ED03ull + board * 0x94D049BB133111EBull + what * 0xBF58476D1CE4E5B9ull;
+    for (int i = 0; i < 2; ++i) x ^= x >> 30, x *= 0xBF58476D1CE4E5B9ull, x ^= x >> 27, x *= 0x94D049BB133111EBull, x ^= x >> 31;
+    return static_cast<double>(x >> 11) / 4503599627370496.0 - 1; // 2^52
+}
+
 std::vector<Brush> brushes_of(const Fence& f, const FenceLine& line, ShaderId shader, FaceFormat format) {
     std::vector<Brush> out;
     const auto& at = line.posts;
     if (at.size() < 2) return out;
+    const bool uneven = f.random && f.has_boards();
+    const double up = uneven ? f.random_height : 0, wide = uneven ? f.random_width / 100 : 0, gone = uneven ? f.random_missing / 100 : 0;
+    const auto missing = [&](std::size_t section, std::size_t board) { return (chance(f, section, board, 0) + 1) / 2 < gone; };
     const double w = post_width(f.kind), top = f.kind == FenceKind::railing ? f.height - 2 : f.kind == FenceKind::wall ? f.height + 4 : f.height;
     for (std::size_t i = 0; i < at.size(); ++i) {
         // Posts look the way the line goes on.
         const Vec3 way = i + 1 < at.size() ? at[i + 1] - at[i] : at[i] - at[i - 1];
         const Vec3 half = Vec3{way.x, way.y, 0} * (w / 2 / std::max(flat(way), 0.01));
-        if (auto post = beam(at[i] - half, at[i] + half, w, -sunk, top, shader, format)) out.push_back(std::move(*post));
+        if (auto post = beam(at[i] - half, at[i] + half, w, -sunk, i ? top + std::abs(chance(f, i, 0, 9)) * up / 2 : top, shader, format)) out.push_back(std::move(*post));
     }
     if (out.size() != at.size()) return {};
+    double whole = 0;
+    for (std::size_t i = 0; i + 1 < at.size(); ++i) whole += flat(at[i + 1] - at[i]);
+    const double pitch = std::max(11.5, whole / 3000); // of planks. A very long fence gets wider ones, not endless blocks
     for (std::size_t i = 0; i + 1 < at.size(); ++i) {
         const auto add = [&](double width, double low, double high) { if (auto b = beam(at[i], at[i + 1], width, low, high, shader, format)) out.push_back(std::move(*b)); };
-        if (f.kind == FenceKind::wall) add(8, -sunk, f.height);
+        if (f.kind == FenceKind::planks) {
+            for (const double part : {0.15, 0.7}) add(4, f.height * part, f.height * part + 5);
+            const Vec3 way = at[i + 1] - at[i];
+            const double size = flat(way), open = size - w, gap = 1.5;
+            if (open < 4) continue;
+            const auto count = static_cast<std::size_t>(std::max(1.0, std::round(open / pitch)));
+            std::vector<double> widths(count);
+            double sum = 0;
+            for (std::size_t k = 0; k < count; ++k) sum += widths[k] = 1 + chance(f, i, k, 1) * wide;
+            double from = w / 2 + gap / 2;
+            for (std::size_t k = 0; k < count; ++k) {
+                const double room = widths[k] / sum * (open - gap), to = from + room - gap;
+                const Vec3 a = at[i] + way * (from + gap / 2) * (1 / size), b = at[i] + way * (to + gap / 2) * (1 / size);
+                from += room;
+                if (missing(i, k)) continue;
+                const double high = std::max(f.height - 2 + chance(f, i, k, 2) * up, f.height / 2);
+                if (auto plank = beam(a, b, 2, 2, high, shader, format)) out.push_back(std::move(*plank));
+            }
+        } else if (f.kind == FenceKind::fence && uneven) {
+            const bool no_lower = missing(i, 0), no_upper = missing(i, 1) && !no_lower; // something always stays
+            for (const std::size_t k : {std::size_t{0}, std::size_t{1}}) {
+                if (k ? no_upper : no_lower) continue;
+                const double low = f.height * (k ? 0.8 : 0.35), size = 8 * (1 + chance(f, i, k, 1) * wide);
+                // Each end was nailed on by itself.
+                const Vec3 a{0, 0, chance(f, i, k, 2) * up}, b{0, 0, chance(f, i, k, 3) * up};
+                if (auto board = beam(at[i] + a, at[i + 1] + b, 4, std::max(low, up + 1), std::max(low, up + 1) + size, shader, format)) out.push_back(std::move(*board));
+            }
+        } else if (f.kind == FenceKind::wall) add(8, -sunk, f.height);
         else if (f.kind == FenceKind::railing) add(4, f.height - 4, f.height);
         else add(4, f.height * 0.35, f.height * 0.35 + 8), add(4, f.height * 0.8, f.height * 0.8 + 8);
     }
@@ -57,8 +98,8 @@ std::vector<Brush> brushes_of(const Fence& f, const FenceLine& line, ShaderId sh
 }
 
 std::string write(const Fence& f, const FenceLine& line, std::size_t parts) {
-    char text[160];
-    std::snprintf(text, sizeof text, "%s height %.6g spacing %.6g ground %d fit %d parts %zu corners", words[static_cast<int>(f.kind)], f.height, f.spacing, f.ground, f.fit, parts);
+    char text[256];
+    std::snprintf(text, sizeof text, "%s height %.6g spacing %.6g ground %d fit %d random %d up %.6g wide %.6g missing %.6g seed %u parts %zu corners", words[static_cast<int>(f.kind)], f.height, f.spacing, f.ground, f.fit, f.random, f.random_height, f.random_width, f.random_missing, f.seed, parts);
     std::string out = text;
     for (const int c : line.corners) out += " " + std::to_string(c);
     return out;
@@ -90,6 +131,11 @@ std::optional<Recipe> read(const std::string& text) {
         else if (word == "spacing") real(r.fence.spacing, 8, 1024);
         else if (word == "ground") real(n, 0, 1), r.fence.ground = n > 0.5;
         else if (word == "fit") real(n, 0, 1), r.fence.fit = n > 0.5;
+        else if (word == "random") real(n, 0, 1), r.fence.random = n > 0.5;
+        else if (word == "up") real(r.fence.random_height, 0, most_random_height);
+        else if (word == "wide") real(r.fence.random_width, 0, most_random_width);
+        else if (word == "missing") real(r.fence.random_missing, 0, most_random_missing);
+        else if (word == "seed") real(n, 0, 4e9), r.fence.seed = static_cast<unsigned>(n);
         else if (word == "parts") real(n, 0, 1e5), r.parts = static_cast<std::size_t>(n);
         else if (word == "corners") {
             int c = 0;
@@ -110,13 +156,14 @@ const Entity* entity_at(const MapDocument& document, ObjectId id) {
 
 } // namespace
 
-const char* to_string(FenceKind kind) { return kind == FenceKind::wall ? "Wall" : kind == FenceKind::railing ? "Railing" : "Fence"; }
+const char* to_string(FenceKind kind) { return kind == FenceKind::wall ? "Wall" : kind == FenceKind::railing ? "Railing" : kind == FenceKind::planks ? "Planks" : "Fence"; }
 
 Fence usual_fence(FenceKind kind) {
     Fence f;
     f.kind = kind;
     if (kind == FenceKind::wall) f.height = 96, f.spacing = 192;
     if (kind == FenceKind::railing) f.height = 40, f.spacing = 32;
+    if (kind == FenceKind::planks) f.height = 72, f.spacing = 128;
     return f;
 }
 

@@ -4440,6 +4440,7 @@ TEST_CASE("Bases, cabinets and fences take few clicks", "[window][build][quick]"
     w.run("edit.undo");
     CHECK(tools.quick.fence.corners.size() == 2);
     w.click(w.at({160, 160, 0}));
+    tools.quick.fence.random = true;
     keep("fence-tool");
     CHECK(tools.waiting());
     REQUIRE(tools.confirm());
@@ -4448,6 +4449,8 @@ TEST_CASE("Bases, cabinets and fences take few clicks", "[window][build][quick]"
     REQUIRE(found.size() == 1);
     CHECK(found[0].fence.corners.size() == 3);
     CHECK(found[0].as_made);
+    CHECK(found[0].fence.random);
+    CHECK(tools.quick.fence.seed != found[0].fence.seed); // the next one looks different
     keep("fence");
     const auto posts = found[0].line.posts.size();
     REQUIRE(editor.edit("Scale", [&](MapEdit& e) { return resize(editor.document(), e, editor.selection(), 0, true, 200, true); }));
@@ -4638,8 +4641,9 @@ TEST_CASE("The real game loads bases, cabinets, fences and small detail", "[.][r
             c.floor = {axis ? -1392.0 : 1392.0, 0, 0}, c.yaw = axis ? 0 : 180;
             if (const auto made = add_cabinets(editor.document(), e, *editor.catalogue, c); !made) return made.error();
         }
-        for (const FenceKind kind : {FenceKind::fence, FenceKind::wall, FenceKind::railing}) {
+        for (const FenceKind kind : fence_kinds) {
             Fence f = usual_fence(kind);
+            f.random = true;
             const double y = -300 + static_cast<int>(kind) * 100;
             f.corners = {{-300, y, 0}, {-60, y, 0}, {-60, y + 60, 0}};
             if (const auto made = add_fence(editor.document(), e, f, "egypt_walls_sd/stucco02"); !made) return made.error();
