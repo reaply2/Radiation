@@ -29,9 +29,9 @@ jobs:
           - { preset: linux-fuzz, os: ubuntu-24.04, fuzz: true }
     steps:
       - uses: actions/checkout@v7
-      - name: Get Ninja
+      - name: Get what the libraries need
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config autoconf autoconf-archive automake libtool python3-venv libx11-dev libxext-dev libxft-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev libibus-1.0-dev
       - uses: actions/cache@v6
         with:
           path: .vcpkg-cache
