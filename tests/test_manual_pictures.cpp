@@ -707,6 +707,34 @@ TEST_CASE("Pictures of building for the manual", "[.][manual-pictures][build]") 
     }));
     w.look({30, -215, 120}, 94, -20);
     w.map("fence-random");
+    // Each kind on painted hills
+    editor.new_map();
+    w.app->settle(5);
+    w.block("Post", {{-520, -520, 0}, {-512, -512, 8}}, "egypt_floor_sd/floor_c06");
+    REQUIRE(editor.edit("Hills", [&](MapEdit& e) -> Status {
+        TerrainSpec spec;
+        spec.x0 = spec.y0 = -512, spec.x1 = spec.y1 = 512, spec.texture = "egypt_floor_sd/floor_c06";
+        const auto made = add_terrain(editor.document(), e, spec);
+        if (!made) return made.error();
+        std::vector<ObjectId> patches;
+        for (const PrimitivePtr& p : editor.document().content().entities[editor.document().locate(made->front()).entity].primitives) if (p->patch()) patches.push_back(p->id);
+        return e.change(patches, [&](Primitive& p) -> Status {
+            for (PatchPoint& q : std::get<Patch>(p.data).points) q.position.z = 50 * std::sin(q.position.x / 75) + q.position.y * 0.3;
+            return {};
+        });
+    }));
+    REQUIRE(editor.edit("Fences", [&](MapEdit& e) -> Status {
+        const auto ground = ground_of(editor.document().content());
+        for (std::size_t i = 0; i < std::size(fence_kinds); ++i) {
+            Fence f = usual_fence(fence_kinds[i]);
+            const double y = 210 - 130 * static_cast<double>(i);
+            f.corners = {{-300, y, ground(-300, y, 0).value_or(0)}, {300, y, ground(300, y, 0).value_or(0)}};
+            if (const auto made = add_fence(editor.document(), e, f, i == 2 ? "egypt_walls_sd/roughbrick01" : "wood_sd/planks_01"); !made) return made.error();
+        }
+        return {};
+    }));
+    w.look({60, -600, 330}, 95, -28);
+    w.map("fence-hills");
     // A base and cabinets in a room, and its balance
     editor.new_map();
     w.app->settle(5);

@@ -1,6 +1,8 @@
 #include "map/fence.h"
 
 #include "core/platform.h"
+#include "map/brush_geometry.h"
+#include "map/mesh.h"
 #include "map/stairs.h"
 
 #include <algorithm>
@@ -168,44 +170,100 @@ Fence usual_fence(FenceKind kind) {
 }
 
 GroundAt ground_of(const MapContent& map, ObjectId without) {
-    struct Solids {
-        std::vector<Plane> planes;
-        std::vector<std::size_t> ends;
+    struct Solid {
+        std::size_t end = 0;                                // of its planes
+        double x0 = -1e9, y0 = -1e9, x1 = 1e9, y1 = 1e9;    // from the straight sides, to pass by quickly
+        bool hidden = false;                                // caulk on all sides
     };
-    const auto all = std::make_shared<Solids>();
+    struct Sheet {
+        PrimitivePtr patch;
+        Aabb box;
+        std::vector<Vec3> triangles; // made when somebody asks there
+        bool ready = false;
+    };
+    struct Ground {
+        std::vector<Plane> planes;
+        std::vector<Solid> solids;
+        std::vector<Sheet> sheets;
+    };
+    const auto all = std::make_shared<Ground>();
     for (const Entity& e : map.entities) {
-        if (e.id == without || (&e != &map.entities[0] && !iequals(e.classname(), "func_group"))) continue;
+        // The same things that a click finds, see Editor::can_drive_on.
+        if (e.id == without || e.find(fence_key) || e.find("_vehicle_of") || (&e != &map.entities[0] && !ascii_lower(e.classname()).starts_with("func_"))) continue;
         for (const PrimitivePtr& p : e.primitives) {
+            const auto no_ground = [&](ShaderId shader) {
+                const std::string name = ascii_lower(map.shaders.name(shader));
+                return (name.starts_with("common/") && name != "common/caulk") || name.starts_with("liquids") || name.starts_with("fog");
+            };
+            if (const Patch* patch = p->patch()) {
+                if (no_ground(patch->shader)) continue;
+                Aabb box;
+                for (const PatchPoint& point : patch->points) box.add(point.position);
+                all->sheets.push_back({p, box, {}, false});
+            }
             const Brush* b = p->brush();
-            if (!b) continue;
-            // Clip, hints and the like are no ground. Caulk is as solid as any wall.
-            if (std::all_of(b->faces.begin(), b->faces.end(), [&](const Face& f) { const std::string name = ascii_lower(map.shaders.name(f.shader)); return name.starts_with("common/") && name != "common/caulk"; })) continue;
-            for (const Face& f : b->faces) all->planes.push_back(f.plane());
-            all->ends.push_back(all->planes.size());
+            // Clip, hints, water and the like are no ground. Caulk is as solid as any wall.
+            if (!b || std::all_of(b->faces.begin(), b->faces.end(), [&](const Face& f) { return no_ground(f.shader); })) continue;
+            Solid s;
+            s.hidden = std::all_of(b->faces.begin(), b->faces.end(), [&](const Face& f) { return iequals(map.shaders.name(f.shader), hidden_surface); });
+            for (const Face& f : b->faces) {
+                const Plane plane = f.plane();
+                all->planes.push_back(plane);
+                if (plane.normal.x > 0.9999999) s.x1 = std::min(s.x1, plane.dist + 0.1);
+                if (plane.normal.x < -0.9999999) s.x0 = std::max(s.x0, -plane.dist - 0.1);
+                if (plane.normal.y > 0.9999999) s.y1 = std::min(s.y1, plane.dist + 0.1);
+                if (plane.normal.y < -0.9999999) s.y0 = std::max(s.y0, -plane.dist - 0.1);
+            }
+            s.end = all->planes.size();
+            all->solids.push_back(s);
         }
     }
     return [all](double x, double y, double near) -> std::optional<double> {
-        std::vector<std::pair<double, double>> column; // from, to
+        struct Part { double low, high; bool hidden; };
+        std::vector<Part> column;
+        double sheet = -1e9; // the highest painted ground here
+        for (Sheet& s : all->sheets) {
+            if (x < s.box.min.x || x > s.box.max.x || y < s.box.min.y || y > s.box.max.y) continue;
+            if (!s.ready) {
+                Mesh mesh;
+                build_mesh(*s.patch, mesh);
+                for (const std::uint32_t i : mesh.indices) {
+                    const float* v = mesh.vertices[i].position;
+                    s.triangles.push_back({static_cast<double>(v[0]), static_cast<double>(v[1]), static_cast<double>(v[2])});
+                }
+                s.ready = true;
+            }
+            for (std::size_t i = 0; i + 2 < s.triangles.size(); i += 3) {
+                const Vec3 &a = s.triangles[i], &b = s.triangles[i + 1], &c = s.triangles[i + 2];
+                const double whole = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+                if (std::abs(whole) < 1e-6) continue; // upright
+                const double u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / whole, v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / whole;
+                if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+                const double z = a.z + u * (b.z - a.z) + v * (c.z - a.z);
+                column.push_back({z, z, false}), sheet = std::max(sheet, z);
+            }
+        }
         std::size_t i = 0;
-        for (const std::size_t end : all->ends) {
+        for (const Solid& s : all->solids) {
             double low = -1e9, high = 1e9;
-            bool inside = true;
-            for (; i < end; ++i) {
+            bool inside = x >= s.x0 && x <= s.x1 && y >= s.y0 && y <= s.y1;
+            for (; inside && i < s.end; ++i) {
                 const Plane& p = all->planes[i];
                 const double rest = p.dist - p.normal.x * x - p.normal.y * y;
                 if (p.normal.z > 1e-6) high = std::min(high, rest / p.normal.z);
                 else if (p.normal.z < -1e-6) low = std::max(low, rest / p.normal.z);
                 else if (rest < -0.01) inside = false;
-                if (!inside || low >= high) break;
+                if (low >= high) inside = false;
             }
-            i = end;
-            if (inside && low < high && low > -1e8 && high < 1e8) column.emplace_back(low, high);
+            i = s.end;
+            if (inside && low > -1e8 && high < 1e8) column.push_back({low, high, s.hidden});
         }
         std::optional<double> best;
-        for (const auto& [low, high] : column) {
-            // Not where something else stands on it.
-            if (std::any_of(column.begin(), column.end(), [&, top = high](const auto& c) { return c.first < top + 0.5 && c.second > top + 0.5; })) continue;
-            if (!best || std::abs(high - near) < std::abs(*best - near)) best = high;
+        for (const Part& part : column) {
+            // Not the hidden floor below painted ground, and not where something else stands on it.
+            if (part.hidden && part.high < sheet) continue;
+            if (std::any_of(column.begin(), column.end(), [&](const Part& c) { return c.low < part.high + 0.5 && c.high > part.high + 0.5; })) continue;
+            if (!best || std::abs(part.high - near) < std::abs(*best - near)) best = part.high;
         }
         return best;
     };
@@ -218,21 +276,44 @@ FenceLine posts_of(const Fence& f, const GroundAt& ground) {
         if (corners.size() < most_corners && std::isfinite(c.x + c.y + c.z) && (corners.empty() || flat(c - corners.back()) >= post_width(f.kind) + 1)) corners.push_back(c);
     }
     if (corners.size() < 2) return out;
-    const auto on_ground = [&](Vec3 p, double near, double reach) {
-        if (f.ground && ground) if (const auto z = ground(p.x, p.y, near); z && std::abs(*z - near) <= reach) p.z = *z;
-        return p;
+    const auto height = [&](Vec3 p, double near, double reach) -> std::optional<double> {
+        if (!f.ground || !ground) return std::nullopt;
+        const auto z = ground(p.x, p.y, near);
+        return z && std::abs(*z - near) <= reach ? z : std::nullopt;
     };
-    out.posts.push_back(on_ground(corners[0], corners[0].z, 128)), out.corners.push_back(0);
+    for (Vec3& c : corners) c.z = height(c, c.z, 128).value_or(c.z);
+    out.posts.push_back(corners[0]), out.corners.push_back(0);
     for (std::size_t i = 1; i < corners.size(); ++i) {
         const Vec3 a = corners[i - 1], b = corners[i];
-        const double size = flat(b - a), left = static_cast<double>(most_posts - out.posts.size() - (corners.size() - i));
-        const int count = static_cast<int>(std::clamp(std::ceil(size / std::max(f.spacing, 8.0) - 1e-6), 1.0, std::max(left, 1.0)));
-        for (int k = 1; k <= count; ++k) {
-            const Vec3 p = a + (b - a) * (static_cast<double>(k) / count);
+        const std::size_t kept = corners.size() - i, left = most_posts > out.posts.size() + kept ? most_posts - out.posts.size() - kept : 1;
+        const double size = flat(b - a);
+        const int count = static_cast<int>(std::clamp(std::ceil(size / std::max(f.spacing, 8.0) - 1e-6), 1.0, static_cast<double>(left)));
+        std::vector<Vec3> side{a};
+        for (int k = 1; k < count; ++k) {
+            Vec3 p = a + (b - a) * (static_cast<double>(k) / count);
             // The ground goes on from the last post, up or down a hill that the corners know nothing about.
-            const double near = f.ground ? out.posts.back().z : p.z;
-            out.posts.push_back(k == count ? on_ground(p, p.z, 128) : on_ground(p, near, size / count * 2 + 32));
+            p.z = height(p, side.back().z, size / count * 2 + 32).value_or(p.z);
+            side.push_back(p);
         }
+        side.push_back(b);
+        // The boards are straight, and a hill between two posts would cover them. One
+        // more post goes where the ground is furthest away from them.
+        const double shortest = std::max(post_width(f.kind) * 3, 16.0), most = f.kind == FenceKind::planks || f.kind == FenceKind::wall ? 6 : 12;
+        for (std::size_t k = 0; f.ground && ground && k + 1 < side.size();) {
+            const Vec3 from = side[k], way = side[k + 1] - from;
+            const double length = flat(way);
+            double worst = most;
+            std::optional<Vec3> post;
+            for (double d = shortest; side.size() <= left && d <= length - shortest + 1e-6; d += 8) {
+                Vec3 p = from + way * (d / length);
+                const auto z = height(p, p.z, length + 32);
+                if (!z || std::abs(*z - p.z) <= worst) continue;
+                worst = std::abs(*z - p.z), p.z = *z, post = p;
+            }
+            if (post) side.insert(side.begin() + static_cast<std::ptrdiff_t>(k) + 1, *post);
+            else ++k;
+        }
+        out.posts.insert(out.posts.end(), side.begin() + 1, side.end());
         out.corners.push_back(static_cast<int>(out.posts.size()) - 1);
     }
     for (Vec3& p : out.posts) p = eighth(p);

@@ -8,6 +8,7 @@
 #include "map/io.h"
 #include "map/small_detail.h"
 #include "map/stairs.h"
+#include "map/terrain.h"
 #include "map/check.h"
 #include "map/catalogue.h"
 
@@ -372,6 +373,63 @@ TEST_CASE("Fences follow the ground, and get more posts when they grow", "[quick
         for (const FoundFence& f : find_fences(w.document, std::span(&id, 1))) {
             MapEdit e(w.document, "Test");
             static_cast<void>(change_fence(w.document, e, id, f.fence));
+        }
+    }
+}
+
+TEST_CASE("Fences stand on painted hills, whatever kind is chosen", "[quick][building]") {
+    World w;
+    w.box({-16, -16, -16}, {0, 0, 0}); // the map needs its first entity
+    TerrainSpec spec;
+    spec.x0 = spec.y0 = -1024, spec.x1 = spec.y1 = 1024, spec.texture = "test/grass";
+    std::vector<ObjectId> made;
+    w.edit([&](MapEdit& e) -> Status {
+        auto r = add_terrain(w.document, e, spec);
+        if (!r) return r.error();
+        made = *r;
+        return {};
+    });
+    // Hills, and valleys that come close to the hidden floor 256 below.
+    const auto hill = [](double x, double y) { return 170 * std::sin(x / 210) * std::cos(y / 260) - 40; };
+    w.edit([&](MapEdit& e) {
+        std::vector<ObjectId> patches;
+        for (const PrimitivePtr& p : w.entity(made[0]).primitives) if (p->patch()) patches.push_back(p->id);
+        return e.change(patches, [&](Primitive& p) -> Status {
+            for (PatchPoint& q : std::get<Patch>(p.data).points) q.position.z = hill(q.position.x, q.position.y);
+            return {};
+        });
+    });
+    const auto ground = ground_of(w.document.content());
+    for (double x = -900; x < 900; x += 37) for (double y = -900; y < 900; y += 131) {
+        const auto z = ground(x, y, -256); // the hidden floor is closer, and still not the ground
+        REQUIRE(z);
+        CHECK(std::abs(*z - hill(x, y)) < 14);
+    }
+    Fence f = usual_fence(FenceKind::fence);
+    f.corners = {{-800, -300, *ground(-800, -300, 0)}, {700, -200, *ground(700, -200, 0)}, {650, 600, *ground(650, 600, 0)}};
+    ObjectId id = 0;
+    w.edit([&](MapEdit& e) -> Status {
+        const auto r = add_fence(w.document, e, f, "test/wood");
+        if (r) id = *r;
+        return r ? Status() : Status(r.error());
+    });
+    // The way the Inspector does it, twice around, so that nothing sinks bit by bit.
+    for (int round = 0; round < 2; ++round) for (const FenceKind kind : {FenceKind::planks, FenceKind::wall, FenceKind::railing, FenceKind::fence}) {
+        CAPTURE(to_string(kind), round);
+        FoundFence now = find_fences(w.document, std::span(&id, 1)).at(0);
+        const Fence usual = usual_fence(kind);
+        now.fence.kind = kind, now.fence.height = usual.height, now.fence.spacing = usual.spacing;
+        w.edit([&](MapEdit& e) { return change_fence(w.document, e, id, now.fence); });
+        now = find_fences(w.document, std::span(&id, 1)).at(0);
+        CHECK(now.as_made);
+        CHECK(now.line.posts.size() < 200);
+        const auto& at = now.line.posts;
+        for (std::size_t i = 0; i < at.size(); ++i) {
+            CHECK(std::abs(*ground(at[i].x, at[i].y, at[i].z) - at[i].z) < 0.6);
+            for (double t = 0; i + 1 < at.size() && t < 1; t += 0.125) {
+                const Vec3 p = at[i] + (at[i + 1] - at[i]) * t;
+                CHECK(std::abs(*ground(p.x, p.y, p.z) - p.z) < 13);
+            }
         }
     }
 }

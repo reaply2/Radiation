@@ -25,6 +25,12 @@ also: Fence, Planks, Picket fence, Wooden fence, Randomize, Broken fence, Missin
 | Randomize | Boards that are not all the same. See below |
 | Texture | What it is made of. Paint it afterwards to give posts and boards different ones |
 
+## On hills
+
+![All four kinds on painted ground.](fence-hills.png)
+
+The posts stand on blocks and on painted ground. Boards are straight, so where a hill or a hollow lies between two posts, the fence gets one more post there. Without that, the ground would cover the boards. A fence from an older version that is partly in the ground: select it and press **Fit to the ground again**.
+
 ## Old and uneven fences
 
 ![The same fence, even and randomized.](fence-random.png)
