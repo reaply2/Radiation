@@ -123,7 +123,7 @@ cmake --build --preset linux-release
 
 ### The map compiler
 
-Radiation starts `q3map2` as a separate program. Use the one that comes with [NetRadiant-custom](https://github.com/Garux/netradiant-custom), or build it from that source with GCC or Clang. `STB` is a folder with `stb_image.h`:
+Radiation starts `q3map2` as a separate program. Use the one that comes with [NetRadiant-custom](https://github.com/Garux/netradiant-custom), or build it from that source with GCC 14 or newer. `STB` is a folder with `stb_image.h`:
 
 ```sh
 cmake -S tools/q3map2 -B build/q3map2 -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=<source> -DSTB=<folder>

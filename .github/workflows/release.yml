@@ -45,8 +45,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { preset: windows-release, os: windows-2022, generator: MinGW Makefiles }
-          - { preset: linux-release, os: ubuntu-24.04, generator: Ninja }
+          - { preset: windows-release, os: windows-2022, generator: MinGW Makefiles, compiler: "" }
+          - { preset: linux-release, os: ubuntu-24.04, generator: Ninja, compiler: "-14" }
     env:
       VERSION: ${{ needs.check.outputs.version }}
       NETRADIANT_COMMIT: 8216133984031afaa9a857b56ea66dd9c3d54b26
@@ -58,6 +58,7 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           preset: ${{ matrix.preset }}
+      # Its source needs GCC 14 or newer.
       - name: Build the map compiler
         run: |
           here="${GITHUB_WORKSPACE//\\//}"
@@ -66,7 +67,7 @@ jobs:
           git -C out/netradiant checkout -q FETCH_HEAD
           stb=$(dirname build/${{ matrix.preset }}/vcpkg_installed/*/include/stb_image.h)
           {
-            cmake -S tools/q3map2 -B build/q3map2 -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DNETRADIANT="$here/out/netradiant" -DSTB="$here/$stb"
+            cmake -S tools/q3map2 -B build/q3map2 -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc${{ matrix.compiler }} -DCMAKE_CXX_COMPILER=g++${{ matrix.compiler }} -DNETRADIANT="$here/out/netradiant" -DSTB="$here/$stb"
             cmake --build build/q3map2 --parallel 4 ${{ runner.os == 'Linux' && '-- -k 0' || '' }}
           } 2>&1 | tee out/log.txt
       - name: Build
@@ -102,7 +103,7 @@ jobs:
           cp -r out/netradiant/{libs,include,Makefile,LICENSE,GPL,LGPL,CONTRIBUTORS} $pack/netradiant
           cp -r out/netradiant/tools/quake3 $pack/netradiant/tools
           cp build/${{ matrix.preset }}/vcpkg_installed/*/include/stb_image.h $pack/stb
-          echo "The map compiler that comes with Radiation, from https://github.com/Garux/netradiant-custom at $NETRADIANT_COMMIT. Build it with: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=\$PWD/netradiant -DSTB=\$PWD/stb && cmake --build build" > $pack/README.txt
+          echo "The map compiler that comes with Radiation, from https://github.com/Garux/netradiant-custom at $NETRADIANT_COMMIT. Build it with: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DNETRADIANT=\$PWD/netradiant -DSTB=\$PWD/stb && cmake --build build" > $pack/README.txt
           tar -C out -czf "build/${{ matrix.preset }}/packages/q3map2-source.tar.gz" q3map2-source
       - uses: ./.github/actions/explain
         if: failure()

@@ -10,3 +10,4 @@ runs:
         tail -40 out/log.txt | say "End of the log"
         { grep -A40 "WARNING: ThreadSanitizer\|ERROR: AddressSanitizer\|runtime error" out/log.txt || true; } | head -45 | cut -c1-200 | say "What the sanitizer found"
         for log in $(find .vcpkg/buildtrees -name "*-err.log" -size +0 -mmin -30 2>/dev/null | head -3); do tail -30 "$log" | say "$(basename "$log")"; done
+        for found in $(find out -maxdepth 1 -name "found-*" -size -3k); do gzip -9c "$found" | base64 -w0 | say "Input that failed, gzip and base64: $(basename "$found")"; done
