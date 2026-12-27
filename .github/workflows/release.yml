@@ -42,6 +42,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { preset: windows-release, os: windows-2022, generator: MinGW Makefiles }
@@ -66,7 +67,7 @@ jobs:
           stb=$(dirname build/${{ matrix.preset }}/vcpkg_installed/*/include/stb_image.h)
           {
             cmake -S tools/q3map2 -B build/q3map2 -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DNETRADIANT="$here/out/netradiant" -DSTB="$here/$stb"
-            cmake --build build/q3map2 --parallel 4
+            cmake --build build/q3map2 --parallel 4 ${{ runner.os == 'Linux' && '-- -k 0' || '' }}
           } 2>&1 | tee out/log.txt
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel 2>&1 | tee out/log.txt
