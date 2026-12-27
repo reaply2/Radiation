@@ -90,8 +90,10 @@ jobs:
           {
             sudo apt-get install -y "./build/${{ matrix.preset }}/packages/Radiation-$VERSION-linux-x64.deb"
             radiation --version | grep -F "$VERSION"
-            dpkg -L radiation | grep -E "/q3map2$|/manual/|radiation.desktop" | head -5
-            test -x "$(dirname "$(readlink -f /usr/bin/radiation)")/q3map2"
+            folder=$(dirname "$(readlink -f /usr/bin/radiation)")
+            test -x "$folder/q3map2" && test -s "$folder/manual/index.html" && test -s "$folder/docs/editor.md" && test -s /usr/share/applications/radiation.desktop
+            mkdir out/unpacked && tar -C out/unpacked -xzf "build/${{ matrix.preset }}/packages/Radiation-$VERSION-linux-x64.tar.gz"
+            "out/unpacked/Radiation-$VERSION-linux-x64/bin/radiation" --version | grep -F "$VERSION"
           } 2>&1 | tee out/log.txt
       # Its licence asks for this next to the program.
       - name: Pack the source of the map compiler

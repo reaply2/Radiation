@@ -12,7 +12,7 @@ else()
 endif()
 install(TARGETS Radiation spline-mcp RUNTIME DESTINATION ${app_folder} COMPONENT app)
 install(DIRECTORY data DESTINATION ${app_folder} COMPONENT app)
-install(DIRECTORY docs/ DESTINATION ${app_folder}/docs COMPONENT app FILES_MATCHING PATTERN "editor.md" PATTERN "mcp.md")
+install(FILES docs/editor.md docs/mcp.md DESTINATION ${app_folder}/docs COMPONENT app)
 install(DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/manual DESTINATION ${app_folder} COMPONENT app)
 install(FILES LICENSE THIRD_PARTY.md README.md DESTINATION ${app_folder} COMPONENT app)
 # The map compiler, when tools/q3map2 was built.
