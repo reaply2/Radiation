@@ -111,6 +111,32 @@ TEST_CASE("Paint on the ground is kept in the file and becomes shaders for the c
     CHECK(p.comments.empty());
 }
 
+TEST_CASE("A picture beside the map that says where textures go is found", "[build][indexmap]") {
+    TempDir dir;
+    // The old way to paint ground, with a picture beside the map.
+    dir.write("maps/Old.PCX", "a picture");
+    CompileRequest old;
+    old.source_folder = dir / "maps";
+    old.work_folder = dir / "work_old";
+    old.map = Ground({0, 0, 1024, 1024, 0, 64, "test/grass", 256, true, "test/sky", 512}).document.content();
+    Entity& ground = *std::find_if(old.map.entities.begin(), old.map.entities.end(), [](const Entity& e) { return !e.primitives.empty(); });
+    ground.keys.push_back({"alphamap", "old.pcx", {}, {}, {}});
+    CHECK(add_index_maps(old, nullptr).empty());
+    const std::string first = *ground.find("alphamap");
+    CHECK(dir.read("work_old/etmain/" + first) == "a picture");
+    dir.write("maps/Old.PCX", "another");
+    ground.keys.back().value = "C:\\somewhere\\old.pcx";
+    CHECK(add_index_maps(old, nullptr).empty());
+    CHECK(*ground.find("alphamap") != first);
+    // One that is nowhere does not stop the compiler, and is said.
+    ground.keys.back().value = "../secret.pcx";
+    dir.write("secret.pcx", "x");
+    const auto notes = add_index_maps(old, nullptr);
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].find("secret.pcx") != std::string::npos);
+    CHECK_FALSE(ground.find("alphamap"));
+}
+
 TEST_CASE("The compiled ground can be read with its light, portals and visibility", "[terrain][build][q3map2]") {
     fs::path compiler = test_program.parent_path().parent_path().parent_path() / "q3map2" / "q3map2.exe";
     if (!fs::exists(compiler)) SKIP("There is no q3map2. tools/q3map2 builds one.");
@@ -565,4 +591,36 @@ TEST_CASE("A picture of any shape becomes a loading picture", "[package][picture
         }
     }
     CHECK(fit_picture({}, 4.0 / 3, 512, PictureFit::cut).rgba.empty());
+}
+
+// SPLINE_REAL_MAP=<map file> SPLINE_GAME=<folder with etmain> spline_tests "[realcompile]"
+TEST_CASE("A real map is compiled", "[.][realcompile]") {
+    const char *file = std::getenv("SPLINE_REAL_MAP"), *game = std::getenv("SPLINE_GAME");
+    if (!file || !game) SKIP("Set SPLINE_REAL_MAP and SPLINE_GAME.");
+    TempDir dir;
+    const std::filesystem::path source = path_from_utf8(file);
+    const auto text = read_file(source, 256u << 20);
+    REQUIRE(text);
+    auto map = parse_map(*text);
+    REQUIRE(map);
+    CompileRequest r;
+    r.map = map->map;
+    r.name = map_name(source);
+    r.source_folder = source.parent_path();
+    r.compiler = test_program.parent_path().parent_path().parent_path() / "q3map2" / "q3map2.exe";
+    r.profile.base_path = path_from_utf8(game);
+    r.work_folder = dir / "work";
+    r.preset = standard_presets()[0];
+    r.small_detail = !std::getenv("SPLINE_NO_DETAIL");
+    for (const std::string& note : add_blends(r)) WARN(note);
+    std::string printed;
+    JobSystem jobs(4);
+    std::optional<Result<CompileResult>> out;
+    jobs.submit("compile", [&](Job& own) { out = compile_map(r, own, [&](std::string_view t) { printed += t; }); })->wait();
+    WARN(printed.substr(printed.size() > 1500 ? printed.size() - 1500 : 0));
+    if (!*out) FAIL(out->error().text());
+    for (const LogItem& i : (*out)->items) if (i.severity == Severity::error) WARN(i.text);
+    if (!(*out)->leak_line.empty()) for (const Vec3 p : {(*out)->leak_line.front(), (*out)->leak_line.back()}) WARN("hole line " << p.x << " " << p.y << " " << p.z);
+    CHECK((*out)->too_much == "");
+    WARN((*out)->seconds << " s, leaked " << (*out)->leaked << ", " << path_to_utf8((*out)->bsp));
 }

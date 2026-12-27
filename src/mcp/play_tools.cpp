@@ -30,6 +30,7 @@ Result<json> compile(Workspace& ws, const json& args) {
     r.map = (*doc)->map.content(); // shares all brushes, and later edits do not touch it
     r.profile = **profile;
     r.name = map_name(args.contains("name") ? path_from_utf8(args["name"].get<std::string>()) : (*doc)->path);
+    r.source_folder = (*doc)->path.parent_path();
     r.compiler = find_compiler(r.profile, ws.config().program_folder);
     r.work_folder = work_root() / (r.name + "-" + std::to_string(hash64(path_to_utf8((*doc)->path) + (*doc)->id) % 100000000));
     r.from_scratch = args.value("from_scratch", false);

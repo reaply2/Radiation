@@ -65,6 +65,7 @@ CompileRequest Play::request() const {
     CompileRequest r;
     if (const GameProfile* profile = editor_.settings.active()) r.profile = editor_.with_imported(*profile);
     r.name = map_name(editor_.path());
+    r.source_folder = editor_.path().parent_path();
     r.compiler = compiler();
     r.preset = preset();
     r.small_detail = editor_.settings.small_detail;

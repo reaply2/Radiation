@@ -21,7 +21,7 @@ When you change only things, such as a spawn point, the editor needs none of the
 
 Crates, pillars, beams, steps and fences hide nothing behind them, but as structural blocks they divide the map into more parts. That makes the visibility slow, and the game too. So the editor finds them, and lets them count as **detail** when it compiles. The first line of the log says how many. In a test with 24 pillars, stairs and fences, the map had 147 passages between its parts instead of 1,240.
 
-- Only small blocks inside of the map count. One that could close a hole stays as it is.
+- Only small blocks inside of the map count. One that could close a hole stays as it is. If the compiler finds a hole after all, it runs again with the blocks as they are in your map.
 - Your map file is not changed. It happens only in the copy for the compiler.
 - To turn it off, untick **Count as detail** under **Options** in the Compile window.
 - When the map has a hole, nothing is changed. See [Leaks](leak).

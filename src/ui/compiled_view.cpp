@@ -22,7 +22,9 @@ struct Sorted {
     std::vector<Run> runs;
 };
 
-Sorted sort_by_shader(const BspMap& map, const std::string& own_shaders) {
+// `made` are the shaders that q3map2 wrote. It makes copies of shaders with light
+// pictures in files, and calls them <map>/<number>.
+Sorted sort_by_shader(const BspMap& map, const std::string& own_shaders, const std::string& made) {
     std::map<std::string, std::pair<std::string, std::string>> made_of;
     if (auto script = parse_shader_script(own_shaders)) {
         const auto plain = [](const std::string& image) { return image.substr(0, image.rfind('.')); };
@@ -40,6 +42,17 @@ Sorted sort_by_shader(const BspMap& map, const std::string& own_shaders) {
             made_of[ascii_lower(own_shaders.substr(end + 1, next - end - 1))] = {own_shaders.substr(at + copy_mark.size(), end - at - copy_mark.size()), {}};
         }
     }
+    std::map<std::string, std::pair<std::string, std::string>> copies;
+    if (auto script = parse_shader_script(made)) for (const ShaderDef& def : script->shaders) {
+        std::pair<std::string, std::string> pictures;
+        for (const ShaderStage& s : def.stages) {
+            if (s.map.empty() || s.map[0] == '$' || s.map == "-" || ascii_lower(s.map).starts_with("maps/")) continue;
+            const std::string image = s.map.substr(0, s.map.rfind('.'));
+            if (pictures.first.empty()) pictures.first = image;
+            else if (pictures.second.empty() && s.blend == BlendMode::alpha) pictures.second = image; // the other texture of painted ground
+        }
+        if (!pictures.first.empty()) copies[ascii_lower(def.name)] = std::move(pictures);
+    }
     std::vector<std::vector<std::uint32_t>> by_shader(map.shaders.size());
     for (std::uint32_t s = 0; s < map.surfaces.size(); ++s) {
         if (map.surfaces[s].count > 0 && map.surfaces[s].shader < by_shader.size()) by_shader[map.surfaces[s].shader].push_back(s);
@@ -54,8 +67,10 @@ Sorted sort_by_shader(const BspMap& map, const std::string& own_shaders) {
         }
         const std::string name = ascii_lower(map.shaders[i]);
         const auto it = name.starts_with("textures/spline/") ? made_of.find(name) : made_of.end();
+        const auto copy = copies.find(name);
         const auto count = static_cast<std::uint32_t>(out.indices.size()) - first;
-        if (it != made_of.end()) out.runs.push_back({it->second.first, it->second.second, first, count});
+        if (copy != copies.end()) out.runs.push_back({copy->second.first, copy->second.second, first, count});
+        else if (it != made_of.end()) out.runs.push_back({it->second.first, it->second.second, first, count});
         else out.runs.push_back({name, {}, first, count});
     }
     return out;
@@ -84,8 +99,11 @@ void CompiledView::load(const std::filesystem::path& bsp) {
         if (const auto data = read_file(bsp, 512u << 20)) {
             if (auto made = parse_bsp(*data)) {
                 map = std::make_shared<BspMap>(std::move(*made));
-                const auto own = read_file(bsp.parent_path().parent_path() / "scripts" / (std::filesystem::path("spline_") += bsp.stem()).concat(".shader"), 16u << 20);
-                *sorted = sort_by_shader(*map, own ? *own : std::string());
+                const auto shaders = [&](const char* start) {
+                    auto text = read_file(bsp.parent_path().parent_path() / "scripts" / (std::filesystem::path(start) += bsp.stem()).concat(".shader"), 16u << 20);
+                    return text ? std::move(*text) : std::string();
+                };
+                *sorted = sort_by_shader(*map, shaders("spline_"), shaders("q3map2_"));
             }
             else problem = made.error().text();
         }

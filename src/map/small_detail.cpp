@@ -226,21 +226,31 @@ SmallBlocks find_small_blocks(const MapContent& map) {
     return out;
 }
 
-std::size_t make_small_detail(MapContent& map, std::vector<std::string>* notes) {
-    const SmallBlocks small = find_small_blocks(map);
-    const std::unordered_set<ObjectId> ids(small.found.begin(), small.found.end());
-    if (ids.empty()) return 0;
+namespace {
+void set_detail(MapContent& map, const std::vector<ObjectId>& blocks, bool on) {
+    const std::unordered_set<ObjectId> ids(blocks.begin(), blocks.end());
     for (Entity& e : map.entities) {
         for (PrimitivePtr& p : e.primitives) {
             if (!ids.contains(p->id)) continue;
             Primitive changed = *p;
             changed.raw = {}; // or the old text would be written
-            for (Face& f : std::get<Brush>(changed.data).faces) f.flags[0] |= contents_detail;
+            for (Face& f : std::get<Brush>(changed.data).faces) f.flags[0] = on ? f.flags[0] | contents_detail : f.flags[0] & ~contents_detail;
             p = std::make_shared<const Primitive>(std::move(changed));
         }
     }
-    if (notes) notes->push_back(std::to_string(ids.size()) + " of " + std::to_string(small.structural) + " blocks are small and count as detail, which makes the map faster. Your map file stays as it is.");
-    return ids.size();
+}
+} // namespace
+
+void undo_small_detail(MapContent& map, const std::vector<ObjectId>& changed) { set_detail(map, changed, false); }
+
+std::size_t make_small_detail(MapContent& map, std::vector<std::string>* notes, std::vector<ObjectId>* changed) {
+    SmallBlocks small = find_small_blocks(map);
+    if (small.found.empty()) return 0;
+    set_detail(map, small.found, true);
+    const std::size_t count = small.found.size();
+    if (changed) *changed = std::move(small.found);
+    if (notes) notes->push_back(std::to_string(count) + " of " + std::to_string(small.structural) + " blocks are small and count as detail, which makes the map faster. Your map file stays as it is.");
+    return count;
 }
 
 } // namespace spline

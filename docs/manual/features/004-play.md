@@ -44,5 +44,6 @@ A second Play is quicker. The editor remembers what it compiled and skips the st
 - **The game starts but stops with an error:** look at [Problems](problems), then at the problems of the [Script window](script-problems). A script with an unknown word stops the game.
 - **You see an old version of the map:** a pk3 file with the same map lies in your game folder and hides the new one. The editor warns about this and names the file.
 - **Everything is black:** there is no light in the map. Place one, or give the map a sky that shines.
+- **The ground needs a picture:** older maps, such as goldrush, paint their ground with a small picture like `goldrush.pcx`. Keep it in the same folder as the map. Without it the map still compiles, but the ground keeps the textures of its blocks, and a message names the missing file.
 - **The compiler is missing:** the editor comes with one. If it says that it cannot find it, choose `q3map2.exe` in **File > Game folders... > Programs and more folders**.
 

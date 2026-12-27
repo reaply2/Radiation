@@ -35,9 +35,11 @@ struct CompileRequest {
     std::string name;
     GameProfile profile;
     std::filesystem::path compiler, work_folder;
+    std::filesystem::path source_folder; // of the map file, for pictures that lie beside it. May be empty
     CompilePreset preset;
     bool from_scratch = false; // do not skip anything
     bool small_detail = true;  // small blocks inside of the map count as detail. add_blends does it, in this copy
+    std::vector<ObjectId> made_detail; // the blocks that it was. A leak after that takes it back
     std::vector<std::string> news; // for the beginning of the log, about what was done to the copy
 };
 
@@ -72,6 +74,13 @@ struct CompileResult {
 // to `output` in pieces, and to a log file in the work folder.
 Result<CompileResult> compile_map(const CompileRequest& request, Job& job, const std::function<void(std::string_view)>& output);
 std::vector<ProcessOptions> compile_commands(const CompileRequest& request); // the same, only to look at
+
+// Old ways to paint ground name a small picture that says which texture goes
+// where ("alphamap" or "_indexmap", see LoadEntityIndexMap in map.cpp of q3map2),
+// and people keep it beside the map. This puts a copy where the compiler looks.
+// Without the picture the ground keeps the textures of its sides, because the
+// compiler would stop. Returns notes for people. add_blends calls it.
+std::vector<std::string> add_index_maps(CompileRequest& request, const Vfs* vfs);
 
 // For patches with two textures: changes the map of the request, and writes the
 // pictures and shaders that the compiler and the game need. Without `vfs` it

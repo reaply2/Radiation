@@ -5205,6 +5205,70 @@ TEST_CASE("The Release window writes what the limbo screen says", "[window][rele
     CHECK(w.dir.read("beach.objdata") == "wm_objective_axis_desc nine \"a\"\n");
 }
 
+// A copy of somebody's map, with the files beside it. SPLINE_REAL_MAP=<map file>
+TEST_CASE("The buttons for pictures and Play work on a real map", "[.][realbuttons]") {
+    const char *game = std::getenv("SPLINE_GAME"), *folder = std::getenv("SPLINE_KEEP_PICTURES"), *server = std::getenv("SPLINE_SERVER"), *file = std::getenv("SPLINE_REAL_MAP");
+    if (!game || !folder || !server || !file) SKIP("SPLINE_GAME, SPLINE_KEEP_PICTURES, SPLINE_SERVER and SPLINE_REAL_MAP are not set.");
+    Window w(game);
+    Editor& editor = w.app->editor();
+    Play& play = w.app->workbench().play();
+    ReleasePanel& release = w.app->workbench().release();
+    const std::filesystem::path home = path_from_utf8(folder) / "home", source = path_from_utf8(file);
+    editor.settings.profiles[0].home_path = home;
+    for (const auto& e : std::filesystem::directory_iterator(source.parent_path())) {
+        if (e.path() == source || e.path().extension() == ".pcx") std::filesystem::copy_file(e.path(), w.dir / e.path().filename().string());
+    }
+    editor.open(w.dir / source.filename().string());
+    REQUIRE(w.app->settle(120));
+    w.app->workbench().views().frame_all();
+    const auto wait = [&](const char* what) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(4);
+        do w.app->settle(0.1);
+        while (std::chrono::steady_clock::now() < end && (release.busy() || play.busy()));
+        std::printf("%s: %s\n", what, play.verdict().c_str());
+        CHECK_FALSE(release.busy());
+        w.app->settle(1);
+    };
+    const std::filesystem::path shots = play.output() / "etmain" / "levelshots";
+    const std::string name = map_name(source);
+    release.make_radar();
+    wait("Command map like Counter-Strike 2");
+    CHECK(std::filesystem::exists(shots / (name + "_cc.tga")));
+    std::filesystem::copy_file(shots / (name + "_cc.tga"), path_from_utf8(folder) / "radar.tga", std::filesystem::copy_options::overwrite_existing);
+    release.make_command_map();
+    wait("Command map");
+    const auto map = read_file(shots / (name + "_cc.tga"), 64u << 20);
+    REQUIRE(map);
+    CHECK(static_cast<int>((*map)[16]) == 24); // not the one from before
+    release.make_loading_picture();
+    wait("Loading picture");
+    CHECK(std::filesystem::exists(shots / (name + ".tga")));
+    for (const std::string& end : {std::string("_cc"), std::string()}) {
+        const auto data = read_file(shots / (name + end + ".tga"), 64u << 20);
+        REQUIRE(data);
+        const auto image = decode_image(*data);
+        REQUIRE(image);
+        CHECK(save_file(path_from_utf8(folder) / (name + end + ".png"), encode_png(*image)));
+    }
+    GameProfile profile = editor.settings.profiles[0];
+    profile.executable = path_from_utf8(server);
+    auto command = launch_command(profile, name, home, editor.settings.play);
+    REQUIRE(command);
+    command->hidden = true;
+    auto& a = command->arguments;
+    a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_gametype", "2"});
+    std::string output;
+    // This server often crashes when a program reads its output, also with maps of the game (docs/STATUS.md).
+    for (int run = 0; run < 6 && (run == 0 || output.find("signal 11") != std::string::npos); ++run) {
+        output.clear();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
+    }
+    CHECK(save_file(path_from_utf8(folder) / "game.txt", output));
+    CHECK(output.find("signal 11") == std::string::npos);
+    CHECK(output.find("Game Initialization completed") != std::string::npos);
+}
+
 TEST_CASE("The command map in the style of Counter-Strike 2 needs one click", "[window][release]") {
     Window w;
     Editor& editor = w.app->editor();

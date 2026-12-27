@@ -13,7 +13,9 @@ struct SmallBlocks {
     bool closed = false;        // false when the map has a hole, and then nothing is found
 };
 SmallBlocks find_small_blocks(const MapContent& map);
-// For the copy of a map that goes to the compiler. Counts them.
-std::size_t make_small_detail(MapContent& map, std::vector<std::string>* notes = nullptr);
+// For the copy of a map that goes to the compiler. Counts them, and tells which.
+std::size_t make_small_detail(MapContent& map, std::vector<std::string>* notes = nullptr, std::vector<ObjectId>* changed = nullptr);
+// Takes it back for these blocks.
+void undo_small_detail(MapContent& map, const std::vector<ObjectId>& changed);
 
 } // namespace spline

@@ -252,6 +252,49 @@ bool open_place(std::string_view bsp, Vec3 place) {
     return leaf < leafs.count && number(leafs.from + leaf * leafs.record) >= 0;
 }
 
+std::vector<std::string> add_index_maps(CompileRequest& r, const Vfs* vfs) {
+    std::vector<std::string> notes;
+    std::vector<fs::path> beside; // the files in the folder of the map, read once
+    bool listed = false;
+    for (Entity& e : r.map.entities) {
+        if (e.primitives.empty()) continue;
+        const auto is_picture = [](const KeyValue& kv) { return iequals(kv.key, "_indexmap") || iequals(kv.key, "alphamap"); };
+        for (KeyValue& kv : e.keys) {
+            if (!is_picture(kv) || kv.value.empty()) continue;
+            std::string wanted = kv.value;
+            std::replace(wanted.begin(), wanted.end(), '\\', '/');
+            const std::string name = wanted.substr(wanted.rfind('/') + 1);
+            if (!listed) {
+                listed = true;
+                std::error_code ec;
+                if (!r.source_folder.empty()) for (fs::directory_iterator at(r.source_folder, ec), end; !ec && at != end; at.increment(ec)) {
+                    std::error_code own;
+                    if (at->is_regular_file(own)) beside.push_back(at->path());
+                }
+            }
+            // Only the name counts, so that a map cannot ask for files elsewhere. Windows does not tell capitals apart, and Linux does.
+            const auto found = std::find_if(beside.begin(), beside.end(), [&](const fs::path& p) { return iequals(path_to_utf8(p.filename()), name); });
+            if (found != beside.end()) {
+                const auto data = read_file(*found, 16u << 20);
+                if (data) {
+                    // A changed picture has another name, so the map is compiled again.
+                    const std::string copy = "spline/index_" + hex(hash64(*data)) + ascii_lower(path_to_utf8(found->extension()));
+                    std::error_code ec;
+                    fs::create_directories(r.work_folder / "etmain" / "spline", ec);
+                    if (const Status s = save_file(r.work_folder / "etmain" / copy, *data, {.backups = 0}); s) {
+                        kv.value = copy, kv.raw = {};
+                        continue;
+                    } else notes.push_back(s.error().text());
+                } else notes.push_back(data.error().text());
+            } else if (vfs && !vfs->find_all(wanted).empty()) continue;
+            notes.push_back("The ground needs the picture " + name + ", which says where each of its textures goes, and it was not found. The ground keeps the textures of its blocks. Copy " + name + " into the folder of the map.");
+            kv.key.clear();
+        }
+        std::erase_if(e.keys, [](const KeyValue& kv) { return kv.key.empty(); });
+    }
+    return notes;
+}
+
 std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs> vfs, const ShaderIndex* shaders) {
     // Only maps that need it wait for the list of the game files.
     const auto uses_pak = [&](ShaderId id) { return ascii_lower(r.map.shaders.name(id)).starts_with(pak_folder.substr(9)); };
@@ -272,11 +315,16 @@ std::vector<std::string> add_blends(CompileRequest& r, std::shared_ptr<const Vfs
         }
     }
     std::vector<std::string> model_notes;
+    const bool pictures = std::any_of(r.map.entities.begin(), r.map.entities.end(), [](const Entity& e) { return !e.primitives.empty() && (e.find("_indexmap") || e.find("alphamap")); });
+    if (pictures) {
+        if (!vfs) if (auto mounted = Vfs::mount(r.profile)) vfs = *mounted;
+        model_notes = add_index_maps(r, vfs.get());
+    }
     add_map_area(r.map); // or shells of a mortar are lost above the sky
     add_bullet_walls(r.map, r.profile.kind, &model_notes);
     if (models && vfs && shaders) add_solids(r.map, *vfs, *shaders, &model_notes);
     BlendFiles files = any ? prepare_blends(r.map, look_up_in(vfs, shaders)) : BlendFiles{};
-    if (r.small_detail) make_small_detail(r.map, &r.news);
+    if (r.small_detail) make_small_detail(r.map, &r.news, &r.made_detail);
     files.notes.insert(files.notes.end(), model_notes.begin(), model_notes.end());
     // Our own plants are in no folder where the compiler could find them.
     for (const Entity& e : r.map.entities) {
@@ -402,7 +450,9 @@ Result<CompileResult> compile_map(const CompileRequest& r, Job& job, const std::
     };
     constexpr std::array<const char*, 3> names = {"Shapes", "Visibility", "Light"};
     constexpr std::array<float, 4> parts = {0, 0.2f, 0.45f, 1};
-    for (const ProcessOptions& command : commands) {
+    bool took_back = r.made_detail.empty() || result.plan.need != CompileNeed::everything;
+    for (std::size_t next = 0; next < commands.size(); ++next) {
+        const ProcessOptions& command = commands[next];
         const auto& a = command.arguments;
         const std::size_t stage = std::find(a.begin(), a.end(), "-light") != a.end() ? 2 : std::find(a.begin(), a.end(), "-vis") != a.end() ? 1 : 0;
         // Without a closed map there are no portals, and vis would only fail.
@@ -433,6 +483,17 @@ Result<CompileResult> compile_map(const CompileRequest& r, Job& job, const std::
             result.bsp.clear();
             result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             return result;
+        }
+        // Blocks that we called detail may have closed the map after all. Then once more as the map says.
+        if (stage == 0 && log.leaked() && !took_back) {
+            took_back = true;
+            MapContent as_it_was = r.map;
+            undo_small_detail(as_it_was, r.made_detail);
+            if (auto saved = save_file(file(".map"), write_map(as_it_was), {.backups = 0}); !saved) return saved.error();
+            for (const char* ending : {".bsp", ".lin", ".prt", ".srf"}) fs::remove(file(ending), ec);
+            log = CompileLog{};
+            print("\nThere is a hole when small blocks count as detail, so this is done again with the blocks as they are in your map.\n");
+            --next;
         }
     }
     result.items = log.items();

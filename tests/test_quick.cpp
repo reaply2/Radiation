@@ -252,8 +252,12 @@ TEST_CASE("Only small blocks inside of a closed map become detail", "[quick][bui
     CHECK(in(pillar));
     CHECK(find_small_blocks(w.document.content()).found.size() == 2);
     MapContent copy = w.document.content();
-    CHECK(make_small_detail(copy) == 2);
+    std::vector<ObjectId> changed;
+    CHECK(make_small_detail(copy, nullptr, &changed) == 2);
     CHECK(count_objects(copy).detail_brushes == 2);
+    MapContent back = copy;
+    undo_small_detail(back, changed);
+    CHECK(count_objects(back).detail_brushes == 0);
     CHECK(count_objects(w.document.content()).detail_brushes == 0);
     CHECK(write_map(copy) != write_map(w.document.content()));
     // A small block that closes a hole in the wall stays structural.
