@@ -32,6 +32,9 @@ else()
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # GCC 13 takes the inactive members of a std::variant for used ones.
         target_compile_options(spline_options INTERFACE -Wno-maybe-uninitialized)
+        if(SPLINE_SANITIZER) # and with the checks of a sanitizer in between, it invents reads past the end of a list with one entry
+            target_compile_options(spline_options INTERFACE -Wno-array-bounds -Wno-stringop-overflow -Wno-stringop-overread)
+        endif()
     endif()
     if(WIN32)
         target_compile_definitions(spline_options INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)

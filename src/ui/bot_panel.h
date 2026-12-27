@@ -39,8 +39,6 @@ private:
     double spacing_ = 224;
     int new_type_ = 0;
     std::string new_name_ = "Place", filter_;
-    std::uint64_t field_version_ = UINT64_MAX;
-    std::string field_goal_;
 };
 
 } // namespace spline

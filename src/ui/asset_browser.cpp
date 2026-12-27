@@ -151,7 +151,7 @@ const Thumbnails::Picture* Thumbnails::get(const std::string& name, int turn) {
     editor_.jobs.submit("Make thumbnail", [this, alive = std::weak_ptr<bool>(alive_), name, key, turn, side = side_, gain = brightness_, assets = editor_.assets, cache = editor_.data_folder.empty() ? std::filesystem::path() : editor_.data_folder / "thumbnails", generation = generation_, prefabs = editor_.prefab_folder(), prefab, &jobs = editor_.jobs](Job&) {
         auto image = std::make_shared<Image>();
         std::string facts;
-        char text[96];
+        char text[96] = "";
         if (prefab) {
             if (const auto data = read_file(prefabs / (name.substr(8) + ".png"), 16u << 20)) {
                 if (auto picture = decode_image(*data)) *image = std::move(*picture);
@@ -183,7 +183,7 @@ const Thumbnails::Picture* Thumbnails::get(const std::string& name, int turn) {
             if (auto made = make_preview(*assets->vfs, assets->shaders, name, side, turn)) {
                 *image = std::move(made->image);
                 if (made->triangles > 0) std::snprintf(text, sizeof text, "%.0f x %.0f x %.0f units, %zu triangles", made->size.x, made->size.y, made->size.z, made->triangles);
-                else std::snprintf(text, sizeof text, made->width > 0 ? "%d x %d" : "", made->width, made->height);
+                else if (made->width > 0) std::snprintf(text, sizeof text, "%d x %d", made->width, made->height);
                 facts = text;
             }
         } else if (auto made = make_thumbnail(*assets->vfs, assets->shaders, name, cache)) *image = std::move(*made);

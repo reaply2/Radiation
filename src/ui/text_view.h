@@ -114,7 +114,6 @@ private:
     ImVec2 offers_low_{}, offers_high_{};
     std::optional<ArgHelp> args_;
     bool args_open_ = false;
-    std::size_t hover_at_ = 0;
 
     bool find_open_ = false, replace_open_ = false, exact_ = false;
     std::string find_, with_;

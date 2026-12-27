@@ -59,7 +59,7 @@ private:
     SDL_Window* window_;
     JobPtr job_;
     std::vector<PlaceFound> found_;
-    std::string problem_, hint_, about_, asked_;
+    std::string problem_, hint_, about_;
     GeoPoint chosen_;
     std::string chosen_name_;
     bool has_place_ = false;

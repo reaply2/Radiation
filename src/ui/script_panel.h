@@ -263,7 +263,6 @@ private:
     std::size_t skip_ = 0;
     int step_ = 0, seed_ = 1;
     bool scroll_step_ = false;
-    std::string event_text_;
 
     bool bottom_open_ = false; // the text, the test run and the problems
     std::optional<Hint> hint_;

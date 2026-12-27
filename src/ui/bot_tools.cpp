@@ -355,7 +355,7 @@ const std::vector<OverlayLine>& BotTools::lines(bool& changed) {
 void BotTools::draw(const PaneInput& pane, ImDrawList* list, bool active) {
     const BotSession& bots = editor_.bots;
     const float unit = ImGui::GetFontSize();
-    ImVec2 a, b;
+    ImVec2 a;
     // The chosen points: how near a bot must come, and where it looks.
     if (bots.selection.size() <= 200) {
         for (const WayId id : bots.selection) {

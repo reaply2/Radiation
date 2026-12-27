@@ -826,7 +826,7 @@ void MapRenderer::draw_game(const Scene& scene, const View& view, const DrawOpti
     const auto wrap = [](double v) { return static_cast<float>(v - std::floor(v)); };
     gl::ProgramUniformMatrix4fv(id, place("to_clip"), 1, GL_FALSE, view.matrix.data());
     gl::ProgramUniform3f(id, place("eye"), static_cast<float>(view.eye.x), static_cast<float>(view.eye.y), static_cast<float>(view.eye.z));
-    enum Kind { whole, second, clear };
+    enum Kind { whole, second, glassy };
     const auto pass = [&](Kind wanted) {
         gl::UseProgram(id);
         gl::BindVertexArray(compiled_array_);
@@ -837,7 +837,7 @@ void MapRenderer::draw_game(const Scene& scene, const View& view, const DrawOpti
             const Materials::Material& m = materials[part.material];
             const Surface& s = m.surface;
             const bool blended = !s.sky && (s.blend != BlendMode::none || s.opacity < 1);
-            if (s.tool || s.fog || (s.sky && !options.sky) || wanted != (part.over ? second : blended ? clear : whole)) continue;
+            if (s.tool || s.fog || (s.sky && !options.sky) || wanted != (part.over ? second : blended ? glassy : whole)) continue;
             const double t = options.seconds;
             gl::ProgramUniform1i(id, place("kind"), s.sky ? (m.sky_box ? 2 : 1) : s.self_lit ? 5 : 0);
             gl::ProgramUniform1i(id, place("over"), part.over);
@@ -850,7 +850,7 @@ void MapRenderer::draw_game(const Scene& scene, const View& view, const DrawOpti
             if (m.sky_box) gl::BindTextureUnit(1, m.sky_box);
             if (s.two_sided || blended) gl::Disable(GL_CULL_FACE);
             else gl::Enable(GL_CULL_FACE);
-            if (wanted == clear) set_blend(s.blend);
+            if (wanted == glassy) set_blend(s.blend);
             gl::DrawElements(GL_TRIANGLES, static_cast<GLsizei>(part.count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(static_cast<std::size_t>(part.first) * sizeof(std::uint32_t)));
             stats_.triangles += part.count / 3;
             ++stats_.draws, ++stats_.batches;
@@ -896,7 +896,7 @@ void MapRenderer::draw_game(const Scene& scene, const View& view, const DrawOpti
     }
     gl::Enable(GL_BLEND);
     gl::DepthMask(GL_FALSE);
-    pass(clear);
+    pass(glassy);
     gl::DepthMask(GL_TRUE);
     gl::Disable(GL_BLEND);
     gl::Disable(GL_CULL_FACE);

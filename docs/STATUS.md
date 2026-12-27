@@ -1,6 +1,6 @@
 # Status
 
-Last update: 2026-12-26. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map), 4 (Play a map), 5 (Script a map), 6 (Bots) and 7 (Polish and release) are built and tested on Windows. Milestone 7 was tested less than the others, because the user asked for speed. A room from the editor, and a map with all ready-made objectives and their script, run in ET: Legacy 2.83.2. **Linux and the original game 2.60b have never been tried.** The project is local only, without a remote repository.
+Last update: 2026-12-26. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map), 4 (Play a map), 5 (Script a map), 6 (Bots) and 7 (Polish and release) are built and tested on Windows. Milestone 7 was tested less than the others, because the user asked for speed. A room from the editor, and a map with all ready-made objectives and their script, run in ET: Legacy 2.83.2. **Linux builds and passes the tests without a screen on GitHub, debug and release, but nobody has started the editor there. Linux and the original game 2.60b have never been tried.** The project is local only, without a remote repository.
 
 ## Works, checked on Windows 11 with Visual Studio 2022
 
