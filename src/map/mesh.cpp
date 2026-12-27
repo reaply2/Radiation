@@ -105,7 +105,7 @@ void patch_mesh(const Patch& patch, Mesh& mesh, bool blends) {
                 bend = std::max(bend, length(at(i) - at(i + 1) * 2 + at(i + 2)));
             }
         }
-        return std::clamp(static_cast<int>(std::ceil(std::sqrt(bend / 8))), 1, 16);
+        return static_cast<int>(std::clamp(std::ceil(std::sqrt(bend / 8)), 1.0, 16.0)); // a damaged file can bend further than an int holds
     };
     const auto blend = blends && !patch.comments.empty() ? blend_of(patch) : std::nullopt;
     // Paint on a middle point would not be seen without a step there.

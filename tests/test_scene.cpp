@@ -79,6 +79,10 @@ TEST_CASE("Patches become smooth surfaces", "[mesh]") {
     }
     CHECK(top == Catch::Approx(32).margin(1)); // a quadratic curve reaches half way to its middle point
     CHECK(mesh.indices.size() % 3 == 0);
+    Patch far = patch; // found by a fuzzer: a bend that no int holds
+    far.points[4].position.z = 1e75;
+    build_mesh(wrap(far), mesh);
+    CHECK(mesh.indices.size() == 16u * 16 * 6);
     patch.points.resize(8); // broken sizes must not read past the end
     patch.width = 2, patch.height = 4;
     build_mesh(wrap(patch), mesh);
