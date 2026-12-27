@@ -1,0 +1,31 @@
+name: Get ready to build
+description: Gets the libraries that a preset needs and configures it
+inputs:
+  preset:
+    description: A name from CMakePresets.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Get what the libraries need
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config autoconf autoconf-archive automake libtool libltdl-dev python3-venv libx11-dev libxext-dev libxft-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev libibus-1.0-dev
+    - uses: actions/cache@v6
+      with:
+        path: .vcpkg-cache
+        key: vcpkg-${{ inputs.preset }}-${{ hashFiles('vcpkg.json') }}
+        restore-keys: vcpkg-${{ inputs.preset }}-
+    - name: Get vcpkg
+      shell: bash
+      run: |
+        mkdir -p .vcpkg-cache out
+        echo "VCPKG_BINARY_SOURCES=clear;files,$GITHUB_WORKSPACE/.vcpkg-cache,readwrite" >> "$GITHUB_ENV"
+        commit=$(sed -n 's/.*"builtin-baseline": "\([0-9a-f]*\)".*/\1/p' vcpkg.json)
+        git init -q .vcpkg && cd .vcpkg
+        git remote add origin https://github.com/microsoft/vcpkg.git
+        git fetch -q --depth 1 origin "$commit" && git checkout -q FETCH_HEAD
+        if [ "$RUNNER_OS" = Windows ]; then ./bootstrap-vcpkg.bat -disableMetrics; else ./bootstrap-vcpkg.sh -disableMetrics; fi
+    - name: Prepare
+      shell: bash
+      run: cmake --preset ${{ inputs.preset }} 2>&1 | tee out/log.txt

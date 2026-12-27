@@ -139,6 +139,7 @@ TEST_CASE("A picture beside the map that says where textures go is found", "[bui
 
 TEST_CASE("The compiled ground can be read with its light, portals and visibility", "[terrain][build][q3map2]") {
     fs::path compiler = test_program.parent_path().parent_path().parent_path() / "q3map2" / "q3map2.exe";
+    if (!fs::exists(compiler)) compiler.replace_extension();
     if (!fs::exists(compiler)) SKIP("There is no q3map2. tools/q3map2 builds one.");
     TempDir dir;
     std::string picture("\0\0\2\0\0\0\0\0\0\0\0\0\x10\0\x10\0\x18\x00", 18);

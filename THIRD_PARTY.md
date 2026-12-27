@@ -30,7 +30,7 @@ Versions are pinned by the vcpkg baseline in `vcpkg.json`. vcpkg downloads them,
 
 | Program | Licence | How it is used |
 |---|---|---|
-| q3map2 from Garux/netradiant-custom | GPL-2.0-or-later, with BSD parts | `tools/q3map2` builds it from a copy that you provide. It runs as a separate program. The installer contains it when it was built. Whoever gives that installer away must offer this source as well. `tools/q3map2/CMakeLists.txt` moves one call in a copy of `bsp.cpp`. The replacements in `tools/q3map2/shim` are our own |
+| q3map2 from Garux/netradiant-custom | GPL-2.0-or-later, with BSD parts | `tools/q3map2` builds it from a copy that you provide. It runs as a separate program. The installer contains it when it was built. Whoever gives that installer away must offer this source as well. The Releases page has it as `q3map2-source.tar.gz`. `tools/q3map2/CMakeLists.txt` moves one call in a copy of `bsp.cpp`. The replacements in `tools/q3map2/shim` are our own |
 | Assimp and Crunch, part of the same source | BSD-3-Clause, Zlib | Linked into that q3map2 |
 
 ## Sources we read

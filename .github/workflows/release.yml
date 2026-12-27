@@ -1,0 +1,137 @@
+# Makes the downloads. When main has a version that was not released yet, this
+# builds it for Windows and Linux and puts it on the Releases page. So a new
+# release needs only a new version, in the files that the first job looks at,
+# and new text in docs/release-notes.md.
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      fresh: ${{ steps.look.outputs.fresh }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: look
+        name: Is this version new?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^project(Radiation VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          for file in vcpkg.json data/places.json src/app/radiation.rc README.md docs/release-notes.md; do
+            grep -qF "$version" "$file" || { echo "::error file=$file::This file has another version than CMakeLists.txt, which says $version."; exit 1; }
+          done
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<< "$released"; then fresh=false; else fresh=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "fresh=$fresh" >> "$GITHUB_OUTPUT"
+          echo "Version $version, new: $fresh" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: check
+    if: needs.check.outputs.fresh == 'true'
+    name: ${{ matrix.preset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        include:
+          - { preset: windows-release, os: windows-2022, generator: MinGW Makefiles }
+          - { preset: linux-release, os: ubuntu-24.04, generator: Ninja }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      NETRADIANT_COMMIT: 8216133984031afaa9a857b56ea66dd9c3d54b26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/prepare
+        with:
+          preset: ${{ matrix.preset }}
+      - name: Build the map compiler
+        run: |
+          here="${GITHUB_WORKSPACE//\\//}"
+          git init -q out/netradiant
+          git -C out/netradiant fetch -q --depth 1 https://github.com/Garux/netradiant-custom.git "$NETRADIANT_COMMIT"
+          git -C out/netradiant checkout -q FETCH_HEAD
+          stb=$(dirname build/${{ matrix.preset }}/vcpkg_installed/*/include/stb_image.h)
+          {
+            cmake -S tools/q3map2 -B build/q3map2 -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DNETRADIANT="$here/out/netradiant" -DSTB="$here/$stb"
+            cmake --build build/q3map2 --parallel 4
+          } 2>&1 | tee out/log.txt
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }} --parallel 2>&1 | tee out/log.txt
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure --parallel 4 2>&1 | tee out/log.txt
+      - name: Pack
+        run: cmake --build --preset ${{ matrix.preset }} --target package_all 2>&1 | tee out/log.txt
+      - name: Try the Windows download
+        if: runner.os == 'Windows'
+        run: |
+          {
+            mkdir out/unpacked && cd out/unpacked && 7z x "../../build/${{ matrix.preset }}/packages/Radiation-$VERSION-win64.zip" > /dev/null && cd ../..
+            program=$(find out/unpacked -name Radiation.exe) && test "$(find out/unpacked -name q3map2.exe | wc -l)" = 1
+            "$program" --version | grep -F "$VERSION"
+          } 2>&1 | tee out/log.txt
+      - name: Try the Linux download
+        if: runner.os == 'Linux'
+        run: |
+          {
+            sudo apt-get install -y "./build/${{ matrix.preset }}/packages/Radiation-$VERSION-linux-x64.deb"
+            radiation --version | grep -F "$VERSION"
+            dpkg -L radiation | grep -E "/q3map2$|/manual/|radiation.desktop" | head -5
+            test -x "$(dirname "$(readlink -f /usr/bin/radiation)")/q3map2"
+          } 2>&1 | tee out/log.txt
+      # Its licence asks for this next to the program.
+      - name: Pack the source of the map compiler
+        if: runner.os == 'Linux'
+        run: |
+          pack=out/q3map2-source
+          mkdir -p $pack/netradiant/tools $pack/stb
+          cp -r tools/q3map2/. LICENSE $pack
+          cp -r out/netradiant/{libs,include,Makefile,LICENSE,GPL,LGPL,CONTRIBUTORS} $pack/netradiant
+          cp -r out/netradiant/tools/quake3 $pack/netradiant/tools
+          cp build/${{ matrix.preset }}/vcpkg_installed/*/include/stb_image.h $pack/stb
+          echo "The map compiler that comes with Radiation, from https://github.com/Garux/netradiant-custom at $NETRADIANT_COMMIT. Build it with: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNETRADIANT=\$PWD/netradiant -DSTB=\$PWD/stb && cmake --build build" > $pack/README.txt
+          tar -C out -czf "build/${{ matrix.preset }}/packages/q3map2-source.tar.gz" q3map2-source
+      - uses: ./.github/actions/explain
+        if: failure()
+      - uses: actions/upload-artifact@v7
+        with:
+          name: download-${{ matrix.preset }}
+          if-no-files-found: error
+          path: |
+            build/*/packages/*.exe
+            build/*/packages/*.zip
+            build/*/packages/*.deb
+            build/*/packages/*.tar.gz
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: downloads
+          merge-multiple: true
+      - name: Put them on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          mkdir files && find downloads -type f -exec mv {} files/ \;
+          for name in "Radiation-$VERSION-setup.exe" "Radiation-$VERSION-win64.zip" "Radiation-$VERSION-linux-x64.deb" "Radiation-$VERSION-linux-x64.tar.gz" q3map2-source.tar.gz; do test -s "files/$name"; done
+          (cd files && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "v$VERSION" files/* --target "$GITHUB_SHA" --title "Radiation $VERSION" --notes-file docs/release-notes.md

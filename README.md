@@ -6,9 +6,21 @@
 
 ![The window of Radiation](docs/manual/pictures/window.png)
 
-[Features](#features) · [Screenshots](#screenshots) · [System requirements](#system-requirements) · [Compile it](#compile-it) · [Guide](docs/editor.md) · [Licence](#licence)
+[Download](https://github.com/reaply2/Radiation/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [System requirements](#system-requirements) · [Compile it](#compile-it) · [Guide](docs/editor.md) · [Licence](#licence)
 
-> **State of the project:** version 0.7.0. It is built and tested on Windows 11. The Linux version has not been used by anyone yet, so expect problems there and please report them. [docs/STATUS.md](docs/STATUS.md) says exactly what was checked and what was not.
+> **State of the project:** version 0.8.0. It is built and tested on Windows 11. The Linux version has not been used by anyone yet, so expect problems there and please report them. [docs/STATUS.md](docs/STATUS.md) says exactly what was checked and what was not.
+
+## Download
+
+Get it from the [Releases page](https://github.com/reaply2/Radiation/releases/latest):
+
+| System | File |
+|---|---|
+| Windows 10 or 11 | `Radiation-…-setup.exe` installs without an administrator. `Radiation-…-win64.zip` only needs to be unpacked |
+| Ubuntu 24.04 or newer, Debian 13 | `Radiation-…-linux-x64.deb` |
+| Other 64-bit Linux with glibc 2.39 or newer | `Radiation-…-linux-x64.tar.gz`, then start `bin/radiation` in it |
+
+The map compiler `q3map2` is included. Windows may warn about an unknown program, because the setup is not signed. The same page has the checksums.
 
 ## Features
 
@@ -69,11 +81,11 @@ The pictures use small textures and models made for this project. With your game
 | Memory and processor | No lowest value was measured. The speed targets are for a processor with 6 cores, a GTX 1660, 16 GB of memory and an SSD |
 | Game | Your own copy of **Wolfenstein: Enemy Territory 2.60b** or **ET: Legacy**, for its textures and models and to play the map. No files of the game are in this repository |
 | Internet | Only for real places and the World tab |
-| To compile maps | `q3map2`, see [below](#the-map-compiler) |
+| To compile maps | `q3map2`. The downloads include it. If you compile the editor yourself, see [below](#the-map-compiler) |
 
 ## Compile it
 
-There is no download yet, so you compile the editor yourself. The first time takes long, because [vcpkg](https://github.com/microsoft/vcpkg) also builds the libraries.
+You only need this to change the editor. The [downloads](#download) are ready to use. The first time takes long, because [vcpkg](https://github.com/microsoft/vcpkg) also builds the libraries.
 
 ### Windows
 
@@ -127,6 +139,8 @@ cmake --build --preset windows-release --target package_all    # or linux-releas
 It writes into `build/<preset>/packages`: on Windows an installer that needs no administrator, a `.zip` and the plain folder, on Linux a `.tar.gz` and a `.deb`. If `q3map2` was built before, it is included. Then its licence asks you to offer its source too.
 
 ## For developers
+
+For a new release, raise the version in `CMakeLists.txt`, `vcpkg.json`, `data/places.json`, `src/app/radiation.rc` and here, write [docs/release-notes.md](docs/release-notes.md), and push to `main`. [release.yml](.github/workflows/release.yml) then builds and tests the Windows and Linux downloads and puts them on the Releases page. A version that is already there is never replaced.
 
 ```sh
 cmake --preset windows-debug                   # or linux-debug
