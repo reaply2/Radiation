@@ -62,12 +62,12 @@ The game shows the loading picture 4 wide and 3 high. **Imported picture** says 
 
 | In the picture | What it is in your map |
 |---|---|
-| Dark blue to olive | Ground that players reach from a spawn point. Blue is low, olive is high |
-| Empty | Buildings, walls higher than 144 units, and everything that nobody reaches |
-| Grey | Things to hide behind, such as crates and low walls. Lighter ones are higher |
+| Blue green, slate, grey, brown | Ground that players reach from a spawn point, from low to high |
+| Empty | Buildings, thick walls higher than 144 units, and everything that nobody reaches |
+| Grey | Things to hide behind, such as crates, fences and thin walls. Lighter ones are higher |
 | Stripes | A way above another one, such as a bridge |
 | Green line | Where a team begins. Spawn points close together share a zone |
-| Orange line | An objective: its `trigger_objective_info` |
+| Orange line | An objective: its `trigger_objective_info`. Those that overlap share one line, and one that covers more than half of the map is left out |
 | Black line | A door |
 
 If it says that nobody can stand anywhere, place Allies or Axis on the ground first. If something is missing, players cannot get there on foot, on a ladder or with a jump. Press the button again after you changed the map.

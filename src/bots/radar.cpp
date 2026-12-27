@@ -14,19 +14,21 @@
 namespace spline {
 namespace {
 
-// Measured in de_dust2_radar_psd, 1024 pixels wide.
+// Measured in the originals, which are 1024 pixels wide. The colours are those of Mirage.
 struct Colour {
     float r, g, b;
 };
-constexpr Colour heights[4] = {{44, 76, 85}, {64, 85, 87}, {80, 89, 78}, {91, 102, 73}}; // lowest to highest, evenly apart
-constexpr double usual_range = 330;            // of the heights in Dust II
-constexpr Colour outline{69, 69, 69}, low_cover{89, 89, 89}, high_cover{124, 124, 124}, door_colour{18, 18, 20};
-constexpr Colour base_line{25, 176, 23}, objective_line{228, 83, 0}; // where one buys, and where the bomb goes
-constexpr float outline_width = 2.2f;          // pixels
-constexpr float glow_inside[] = {.44f, .42f, .36f, .29f, .24f, .18f, .13f, .09f, .045f, .03f, 0};
-constexpr float glow_outside[] = {.40f, .27f, .18f, .14f, .08f, .04f, 0};
-constexpr float shadow[] = {.28f, .14f, .09f, .05f, .025f, .01f, 0}; // beside something higher
-constexpr double hatch_x = 17, hatch_y = 13.5; // from one stripe to the next, along each axis
+constexpr Colour heights[5] = {{44, 68, 74}, {64, 73, 79}, {84, 84, 84}, {100, 90, 82}, {118, 99, 87}}; // lowest to highest
+constexpr double usual = 1.35;                 // which of them the usual height gets
+constexpr double colour_step = 90;             // at least so many units from one to the next
+constexpr Colour low_cover{104, 104, 104}, high_cover{140, 140, 140}, wall_colour{112, 112, 112}, door_colour{18, 18, 20};
+constexpr Colour base_line{72, 158, 66}, objective_line{190, 104, 58}; // where one buys, and where the bomb goes
+constexpr float outline_shade = 0.70f;         // of the last pixel of the ground
+constexpr float rim_light[] = {.055f, .055f, .05f, .04f, .03f, .02f, .01f, 0}; // along the outline
+constexpr float glow_inside[] = {.50f, .34f, .20f, .11f, .05f, .02f, 0};
+constexpr float glow_outside[] = {.42f, .22f, .10f, .03f, 0};
+constexpr float shadow[] = {.30f, .20f, .13f, .08f, .045f, .02f, .01f, 0}; // beside something higher
+constexpr double hatch_x = 11, hatch_y = 8.5; // from one stripe to the next, along each axis
 constexpr float dash = 8, dash_gap = 9;
 
 constexpr int size = 1024, fine = 2, side = size * fine; // drawn twice as large, for smooth edges
@@ -340,13 +342,15 @@ public:
         find_ground();
         close_joints();
         find_cover();
+        thin_walls();
         clean();
         measure();
         choose_heights();
         paint();
-        for (const Zone& z : zones) {
-            if (draw_zone(z)) ++(z.objective ? out.objectives : out.bases);
-        }
+        std::size_t ignored = 0, too_large = 0;
+        out.bases = draw_zones(zones, false, ignored), out.objectives = draw_zones(zones, true, too_large);
+        if (too_large > 0) out.notes.push_back("An objective covers more than half of the map, so the command map has no orange zone for it. Make its trigger_objective_info smaller to show the place.");
+        else if (out.objectives == 0) out.notes.push_back("The map has no objectives with a trigger_objective_info, so no orange zone is drawn.");
         doors();
         finish(out.image);
     }
@@ -497,7 +501,103 @@ private:
         }
     }
 
-    // Specks go, and long thin things are walls, which are darker.
+    // Walls between two ways that are only a few pixels wide become grey bars. Empty places are large.
+    void thin_walls() {
+        constexpr float narrow = 3.5f * fine; // from the middle
+        Grid d(count), wide(count);
+        for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == nothing ? far_away : 0;
+        distances(d);
+        for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > narrow ? 0 : far_away;
+        distances(wide);
+        std::vector<std::uint8_t> seen(count, 0);
+        const auto thin = [&](std::size_t i) { return kind_[i] == nothing && wide[i] > narrow + 1; };
+        std::vector<std::uint32_t> part;
+        for (std::size_t s = 0; s < count; ++s) {
+            if (seen[s] || !thin(s)) continue;
+            part.assign(1, static_cast<std::uint32_t>(s));
+            seen[s] = 1;
+            int x0 = side, x1 = 0, y0 = side, y1 = 0;
+            float ground = none;
+            for (std::size_t n = 0; n < part.size(); ++n) {
+                const int x = static_cast<int>(part[n] % side), y = static_cast<int>(part[n] / side);
+                x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+                for (const auto& b : beside) {
+                    if (!inside(x + b[0], y + b[1])) continue;
+                    const std::size_t to = at(x + b[0], y + b[1]);
+                    if (kind_[to] != nothing) ground = std::isnan(ground) ? top_[to] : std::max(ground, top_[to]);
+                    if (seen[to] || !thin(to)) continue;
+                    seen[to] = 1;
+                    part.push_back(static_cast<std::uint32_t>(to));
+                }
+            }
+            // The corners of large empty places are thin too, but short.
+            if (std::hypot(x1 - x0, y1 - y0) < 8 * fine || std::isnan(ground)) continue;
+            for (const std::uint32_t i : part) kind_[i] = wall, top_[i] = ground + static_cast<float>(highest_cover), rise_[i] = static_cast<float>(highest_cover), below_[i] = none, steep_[i] = 1;
+        }
+        // Their ends, up to the large empty place.
+        const auto held = [&](int x, int y) {
+            for (int a = 0; a < 8; a += 2) {
+                const auto near_one = [&](int sign) {
+                    for (int n = 1; n <= static_cast<int>(narrow) * 2; ++n) {
+                        const int u = x + sign * n * beside[a][0], v = y + sign * n * beside[a][1];
+                        if (!inside(u, v)) return false;
+                        if (const std::uint8_t k = kind_[at(u, v)]; k == path || k == cover) return true;
+                    }
+                    return false;
+                };
+                if (near_one(1) && near_one(-1)) return true;
+            }
+            return false;
+        };
+        part.clear();
+        for (std::size_t i = 0; i < count; ++i) if (kind_[i] == wall) part.push_back(static_cast<std::uint32_t>(i));
+        for (std::size_t n = 0; n < part.size(); ++n) {
+            const int x = static_cast<int>(part[n] % side), y = static_cast<int>(part[n] / side);
+            for (int b = 0; b < 4; ++b) {
+                const int u = x + beside[b][0], v = y + beside[b][1];
+                if (!inside(u, v) || kind_[at(u, v)] != nothing || !held(u, v)) continue;
+                const std::size_t j = at(u, v), i = part[n];
+                kind_[j] = wall, top_[j] = top_[i], rise_[j] = rise_[i], below_[j] = none, steep_[j] = 1;
+                part.push_back(static_cast<std::uint32_t>(j));
+            }
+        }
+        // Fences and the ground that is shut in between two walls: at least two pixels wide.
+        for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == path ? far_away : 0;
+        distances(d);
+        for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > 1.5f * fine ? 0 : far_away;
+        distances(wide);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (kind_[i] != path || wide[i] <= 2.5f * fine) continue;
+            const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+            for (const auto& b : beside) {
+                const int u = std::clamp(x + b[0] * 2, 0, side - 1), v = std::clamp(y + b[1] * 2, 0, side - 1);
+                if (const std::size_t j = at(u, v); kind_[j] == wall) {
+                    kind_[i] = wall, top_[i] = top_[j], rise_[i] = rise_[j], below_[i] = none, steep_[i] = 1;
+                    break;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == cover ? far_away : 0;
+        distances(d);
+        for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > 1.2f * fine ? 0 : far_away;
+        distances(wide);
+        std::vector<std::pair<std::size_t, std::size_t>> grow;
+        for (int y = 1; y < side - 1; ++y) {
+            for (int x = 1; x < side - 1; ++x) {
+                if (kind_[at(x, y)] != path) continue;
+                for (const auto& b : beside) {
+                    const std::size_t j = at(x + b[0], y + b[1]);
+                    if (kind_[j] == cover && wide[j] > 2.4f * fine) {
+                        grow.emplace_back(at(x, y), j);
+                        break;
+                    }
+                }
+            }
+        }
+        for (const auto& [i, j] : grow) kind_[i] = cover, top_[i] = top_[j], rise_[i] = rise_[j], below_[i] = none, steep_[i] = 1;
+    }
+
+    // Specks go.
     void clean() {
         std::vector<std::uint8_t> seen(count, 0);
         std::vector<std::uint32_t> part;
@@ -507,10 +607,8 @@ private:
                 if (seen[s] || !same(s)) continue;
                 part.assign(1, static_cast<std::uint32_t>(s));
                 seen[s] = 1;
-                int x0 = side, x1 = 0, y0 = side, y1 = 0;
                 for (std::size_t n = 0; n < part.size(); ++n) {
                     const int x = static_cast<int>(part[n] % side), y = static_cast<int>(part[n] / side);
-                    x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
                     for (int d = 0; d < 4; ++d) {
                         if (!inside(x + beside[d][0], y + beside[d][1])) continue;
                         const std::size_t to = at(x + beside[d][0], y + beside[d][1]);
@@ -519,22 +617,19 @@ private:
                         part.push_back(static_cast<std::uint32_t>(to));
                     }
                 }
-                then(std::hypot(x1 - x0 + 1, y1 - y0 + 1));
+                then();
             }
         };
         const double speck = 24 * 24 / (unit_ * unit_);
-        parts([&](std::size_t i) { return !std::isnan(below_[i]); }, [&](double) {
+        parts([&](std::size_t i) { return !std::isnan(below_[i]); }, [&] {
             if (static_cast<double>(part.size()) < 2 * speck) for (const std::uint32_t i : part) below_[i] = none;
         });
-        parts([&](std::size_t i) { return kind_[i] != nothing; }, [&](double) {
+        parts([&](std::size_t i) { return kind_[i] != nothing; }, [&] {
             if (static_cast<double>(part.size()) < 4 * speck) for (const std::uint32_t i : part) kind_[i] = nothing;
         });
         small_.assign(count, 0);
-        parts([&](std::size_t i) { return kind_[i] == nothing; }, [&](double) {
+        parts([&](std::size_t i) { return kind_[i] == nothing; }, [&] {
             if (static_cast<double>(part.size()) < 16 * speck) for (const std::uint32_t i : part) small_[i] = 1;
-        });
-        parts([&](std::size_t i) { return kind_[i] == cover; }, [&](double length) {
-            if (length * unit_ > 160 && static_cast<double>(part.size()) < 0.14 * length * length) for (const std::uint32_t i : part) kind_[i] = wall;
         });
     }
 
@@ -565,6 +660,9 @@ private:
         edge_.assign(count, 0);
         for (std::size_t i = 0; i < count; ++i) edge_[i] = kind_[i] == nothing && !small_[i] ? 0 : far_away;
         distances(edge_);
+        hatch_.assign(count, 0);
+        for (std::size_t i = 0; i < count; ++i) hatch_[i] = std::isnan(below_[i]) ? 0 : far_away;
+        distances(hatch_);
         // Shadows start beside something higher and stop at the next edge.
         shade_.assign(count, 0), rim_.assign(count, 0);
         std::vector<std::uint32_t> now, then;
@@ -608,14 +706,13 @@ private:
         if (all.empty()) return;
         std::sort(all.begin(), all.end());
         const auto part = [&](double t) { return all[static_cast<std::size_t>(t * static_cast<double>(all.size() - 1))]; };
-        const double low = part(0.02), high = part(0.98), middle = part(0.5);
-        range_ = std::max(usual_range, high - low);
-        // The usual height gets the second colour, as in Dust II, when all others still fit.
-        lowest_ = std::clamp(middle - range_ / 3, high - range_, low);
+        low_ = part(0.01), high_ = part(0.99), middle_ = part(0.5);
     }
     Colour of_height(float z) const {
-        const double t = std::clamp((z - lowest_) / range_, 0.0, 1.0) * 3;
-        const int i = std::min(static_cast<int>(t), 2);
+        // The usual height is in the lower half, and the others spread from there over all colours.
+        constexpr double above = 4 - usual;
+        const double t = z < middle_ ? usual * std::max(0.0, 1 - (middle_ - z) / std::max(colour_step * usual, middle_ - low_)) : usual + above * std::min(1.0, (z - middle_) / std::max(colour_step * above, high_ - middle_));
+        const int i = std::min(static_cast<int>(t), 3);
         return mix(heights[i], heights[i + 1], static_cast<float>(t - i));
     }
 
@@ -624,73 +721,85 @@ private:
         rows([&](int y) {
             for (int x = 0; x < side; ++x) {
                 const std::size_t i = at(x, y);
-                // Half of the line is outside of the ground, so that narrow ways stay as wide as they are.
-                constexpr float half = outline_width / 2 * fine;
-                if (out_[i] > half) continue;
+                if (kind_[i] == nothing) continue;
                 alpha_[i] = 1;
-                if (kind_[i] == nothing || in_[i] <= half) {
-                    colour_[i] = outline;
-                    continue;
-                }
                 Colour c = of_height(top_[i]);
                 if (kind_[i] == path) {
-                    if (!std::isnan(below_[i])) {
-                        // Stripes of the way below. They rise to the right.
-                        const double t = x / (hatch_x * fine) + y / (hatch_y * fine), s = t - std::floor(t);
-                        constexpr double line = 0.09;
-                        if (s < 0.5) c = lighter(of_height(below_[i]), s > 0.5 - line ? -4.0f : 0.0f);
-                        else c = lighter(c, s < 0.5 + line ? 5.0f : 0.0f);
+                    if (hatch_[i] > 1.5f * fine) {
+                        // Stripes of the way below, in the shade of the upper one. They rise to the right.
+                        const double t = x / (hatch_x * fine) + y / (hatch_y * fine);
+                        if (t - std::floor(t) < 0.45) c = times(of_height(below_[i]), 0.74f);
                     }
                     c = times(c, 1 - shade_[i]);
-                    if (rim_[i]) c = lighter(c, 3);
+                    if (rim_[i]) c = times(c, 1.05f);
                 } else {
-                    c = times(kind_[i] == wall ? low_cover : mix(low_cover, high_cover, std::clamp((rise_[i] - 24) / 40, 0.0f, 1.0f)), 1 - shade_[i] * 0.5f);
-                    if (rim_[i]) c = lighter(c, 9);
+                    c = times(kind_[i] == wall ? wall_colour : mix(low_cover, high_cover, std::clamp((rise_[i] - 24) / 48, 0.0f, 1.0f)), 1 - shade_[i]);
+                    if (rim_[i]) c = lighter(c, 6);
                 }
-                if (in_[i] <= half + fine) c = lighter(c, 6); // a light edge along the line
+                c = in_[i] <= fine ? times(c, outline_shade) : times(c, 1 + along(rim_light, static_cast<int>(std::size(rim_light)), in_[i] / fine - 1));
                 colour_[i] = c;
             }
         });
     }
 
-    // On the ground and not on the line around it. Small holes, such as posts, do not count.
-    bool filled(int x, int y) const { return edge_[at(x, y)] > (outline_width / 2 + 0.5f) * fine; }
-    bool draw_zone(const Zone& zone) {
-        const auto fits = [&](float z) { return z >= zone.low - 64 && z <= zone.high + 64; };
+    // All zones of a kind together, so that those which overlap have one line around them.
+    std::size_t draw_zones(const std::vector<Zone>& zones, bool objective, std::size_t& too_large) {
         Grid in(count, 0), out(count, far_away);
-        std::size_t cells = 0;
-        for (int y = 0; y < side; ++y) {
-            for (int x = 0; x < side; ++x) {
-                const std::size_t i = at(x, y);
-                if (!filled(x, y)) continue;
-                const bool on = kind_[i] == nothing || in_[i] <= outline_width * fine || fits(top_[i]) || (kind_[i] != path && top_[i] - highest_cover <= zone.high && top_[i] >= zone.low) || fits(below_[i]);
-                const Vec3 p{world_x(x), world_y(y), 0};
-                if (!on || !std::all_of(zone.planes.begin(), zone.planes.end(), [&](const Plane& side_of) { return side_of.distance_to(p) <= 0; })) continue;
-                in[i] = far_away, out[i] = 0;
-                ++cells;
+        std::size_t drawn = 0;
+        const auto ground = static_cast<std::size_t>(std::count_if(kind_.begin(), kind_.end(), [](std::uint8_t k) { return k != nothing; }));
+        std::vector<std::uint8_t> under(count, 0); // only the way below is in the zone
+        for (const Zone& zone : zones) {
+            if (zone.objective != objective) continue;
+            const auto fits = [&](float z) { return z >= zone.low - 64 && z <= zone.high + 64; };
+            std::vector<std::uint32_t> cells;
+            for (int y = 0; y < side; ++y) {
+                for (int x = 0; x < side; ++x) {
+                    const std::size_t i = at(x, y);
+                    if (edge_[i] <= 1.5f * fine) continue; // not on the outline. Small holes, such as posts, do not count
+                    const Vec3 p{world_x(x), world_y(y), 0};
+                    if (!std::all_of(zone.planes.begin(), zone.planes.end(), [&](const Plane& side_of) { return side_of.distance_to(p) <= 0; })) continue;
+                    if (kind_[i] == path && !fits(top_[i])) {
+                        if (!fits(below_[i])) continue;
+                    }
+                    cells.push_back(static_cast<std::uint32_t>(i));
+                }
             }
+            if (cells.size() < 16) continue;
+            // An area around the whole map, such as the ground itself that can be blown up, shows no place.
+            if (cells.size() > ground / 2) {
+                ++too_large;
+                continue;
+            }
+            for (const std::uint32_t i : cells) in[i] = far_away, under[i] = kind_[i] == path && !fits(top_[i]);
+            ++drawn;
         }
-        if (static_cast<double>(cells) < 16) return false;
+        if (drawn == 0) return 0;
+        // Parts that are too narrow for two lines go.
+        constexpr float narrow = 4 * fine;
+        distances(in);
+        for (std::size_t i = 0; i < count; ++i) out[i] = in[i] > narrow ? 0 : far_away;
+        distances(out);
+        for (std::size_t i = 0; i < count; ++i) in[i] = in[i] > 0 && out[i] <= narrow * 1.5f ? far_away : 0, out[i] = in[i] > 0 ? 0 : far_away;
         distances(in), distances(out);
-        const Colour line = zone.objective ? objective_line : base_line;
+        const Colour line = objective ? objective_line : base_line;
         rows([&](int y) {
             for (int x = 0; x < side; ++x) {
                 const std::size_t i = at(x, y);
                 // Things to hide behind stand on it.
-                if (kind_[i] != path || in_[i] <= outline_width / 2 * fine) continue;
+                if (kind_[i] != path || in_[i] <= fine) continue;
                 const bool within = in[i] > 0;
                 const float d = (within ? in[i] : out[i]) / fine;
-                const float width = zone.objective ? 1.5f : 2.0f, glow = zone.objective ? 0.75f : 1.0f; // the orange one is finer
+                constexpr float width = 1.5f;
                 float t = 0;
-                if (!within) t = along(glow_outside, static_cast<int>(std::size(glow_outside)), d - 0.5f) * glow;
-                else if (d > width) t = along(glow_inside, static_cast<int>(std::size(glow_inside)), d - width) * glow;
-                else t = 1;
+                if (!within) t = along(glow_outside, static_cast<int>(std::size(glow_outside)), d - 0.5f);
+                else if (d > width) t = along(glow_inside, static_cast<int>(std::size(glow_inside)), d - width);
+                else t = 0.92f;
                 // The zone of a lower way below a higher one has a dashed line.
-                if (t == 1 && !fits(top_[i]) && std::fmod(static_cast<float>(x + y) / fine, dash + dash_gap) > dash) t = glow_inside[0];
+                if (within && d <= width && under[i] && std::fmod(static_cast<float>(x + y) / fine, dash + dash_gap) > dash) t = 0;
                 if (t > 0) colour_[i] = mix(colour_[i], line, t);
             }
         });
-        return true;
+        return drawn;
     }
 
     void doors() {
@@ -746,9 +855,10 @@ private:
     Grid rise_;        // of cover, above the ground
     Grid in_, out_;    // to the end of the ground, from inside and from outside
     Grid edge_;        // from inside, past small holes
+    Grid hatch_;       // to the end of a way above another one, from inside
     Grid shade_, alpha_;
     std::vector<Colour> colour_;
-    double lowest_ = 0, range_ = usual_range;
+    double low_ = 0, middle_ = 0, high_ = 0; // of the ground
 };
 
 } // namespace
@@ -768,7 +878,6 @@ Result<Radar> draw_radar(const NavWorld& world, const MapContent& map, JobSystem
         reach.spread();
         Painter painter(world, reach, out.area, jobs, job);
         painter.run(zones_of(map, spawns), out);
-        if (out.objectives == 0) out.notes.push_back("The map has no objectives with a trigger_objective_info, so no orange zone is drawn.");
         return out;
     } catch (const Cancelled&) {
         return Error{ErrorCode::cancelled, "the picture was cancelled.", "", ""};

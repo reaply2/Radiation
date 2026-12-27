@@ -4,7 +4,7 @@
 // Those are drawings and no photographs. Where players can walk is filled with
 // a dark colour that changes with the height, things to hide behind are grey,
 // and everything else is transparent. Lines and shadows were measured in the
-// pictures of Dust II, Mirage and Inferno, see docs/adr/0019-radar-style.md.
+// pictures of nine maps, see docs/adr/0019-radar-style.md.
 #include "bots/nav_world.h"
 #include "core/jobs.h"
 #include "map/sky_flight.h"

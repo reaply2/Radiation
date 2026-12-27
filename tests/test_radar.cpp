@@ -91,21 +91,20 @@ TEST_CASE("The radar has the look of Counter-Strike 2", "[radar]") {
     // Houses are empty, the ground has a colour for its height, and it is flat.
     CHECK(look(radar, 1200, 600).a == 0);
     CHECK(look(radar, 1000, 2200).a == 0);
-    CHECK(about(look(radar, 300, 1700), 64, 85, 87));
-    CHECK(about(look(radar, 1200, 1390), 45, 76, 85));
+    CHECK(about(look(radar, 300, 1700), 71, 77, 81));
+    CHECK(about(look(radar, 1200, 1390), 44, 68, 74));
     const Pixel high = look(radar, 2900, 2300);
-    CHECK(high.r > 74);
-    CHECK(high.b < 84);
+    CHECK(high.r > high.b + 12); // from blue to brown
     // Crates are grey, and the ground beside them is darker.
-    CHECK(about(look(radar, 232, 2032), 124, 124, 124));
+    CHECK(about(look(radar, 232, 2032), 137, 137, 137));
     CHECK(look(radar, 262 + 5, 2032).r < 60);
-    // The low wall is a darker grey.
-    CHECK(about(look(radar, 2500, 1708), 89, 89, 89, 16));
+    // The low wall too.
+    CHECK(about(look(radar, 2500, 1708), 140, 140, 140, 12));
     // Below the bridge both colours take turns.
     int low = 0, top = 0;
     for (double x = 1520; x < 1740; x += 3) {
         const Pixel p = look(radar, x, 1390);
-        (p.r < 54 ? low : top) += 1;
+        (p.r < 50 ? low : top) += 1;
     }
     CHECK(low > 20);
     CHECK(top > 20);
@@ -115,13 +114,13 @@ TEST_CASE("The radar has the look of Counter-Strike 2", "[radar]") {
     int green = 0, orange = 0;
     for (std::size_t i = 0; i < radar.image.rgba.size(); i += 4) {
         const std::uint8_t* p = radar.image.rgba.data() + i;
-        green += p[1] > 150 && p[0] < 60 && p[2] < 60;
-        orange += p[0] > 190 && p[1] < 110 && p[2] < 40;
+        green += p[1] > 135 && p[0] < 85 && p[2] < 85;
+        orange += p[0] > 160 && p[1] < 115 && p[2] < 75;
     }
     CHECK(green > 200);
     CHECK(orange > 200);
     // The area around it
-    CHECK(about(look(radar, 300, 1050), 64, 85, 87)); // the cabinet has no zone
+    CHECK(about(look(radar, 300, 1050), 71, 77, 81)); // the cabinet has no zone
 }
 
 TEST_CASE("A radar needs a place where players begin", "[radar]") {
