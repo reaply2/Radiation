@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 
@@ -123,6 +124,25 @@ TEST_CASE("The radar has the look of Counter-Strike 2", "[radar]") {
     CHECK(about(look(radar, 300, 1050), 71, 77, 81)); // the cabinet has no zone
 }
 
+TEST_CASE("The radar shows the inside of the map, with clean edges", "[radar]") {
+    // A room in a box that is far larger, as when a map is sealed by a big hull. The floor outside is lower.
+    std::string w = box({-3000, -3000, -300}, {4000, 4000, -284}) + box({0, 0, -16}, {1024, 1024, 0});
+    w += box({-8, -8, -16}, {0, 1032, 256}) + box({1024, -8, -16}, {1032, 1032, 256}) + box({0, -8, -16}, {1024, 0, 256}) + box({0, 1024, -16}, {1024, 1032, 256}) + box({-8, -8, 256}, {1032, 1032, 264});
+    for (int i = 0; i < 6; ++i) w += box({100.0 + 140 * i, 1016, 0}, {130.0 + 140 * i, 1024, 100}); // pillars that are half in the wall
+    w += box({500, 500, 0}, {564, 564, 48}) + box({300, 500, 0}, {304, 504, 256}); // a crate and a post
+    // One spawn point is close to the wall.
+    const Radar radar = draw(entity("\"classname\" \"worldspawn\"\n", w) + point("team_CTF_redspawn", {20, 200, 32}) + point("team_CTF_bluespawn", {900, 900, 32}));
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) REQUIRE(save_file(path_from_utf8(folder) / "radar_room.png", encode_png(radar.image), {.backups = 0}));
+    CHECK(radar.area.right - radar.area.left < 1300);
+    CHECK(look(radar, -40, 512).a == 0);
+    CHECK(look(radar, 1060, 512).a == 0);
+    CHECK(look(radar, 700, 300).a == 255);
+    const Pixel crate = look(radar, 532, 532), beside = look(radar, 115, 1019), post = look(radar, 302, 502);
+    CHECK((crate.a == 255 && crate.r == crate.b && crate.r > 95));
+    CHECK((beside.r != beside.b || beside.r < 95)); // ground and no grey teeth
+    CHECK(post.a == 255);                            // no white speck
+}
+
 TEST_CASE("A radar needs a place where players begin", "[radar]") {
     JobSystem jobs(2);
     const auto map = parse_map(entity("\"classname\" \"worldspawn\"\n", box({0, 0, 0}, {512, 512, 16})));
@@ -142,5 +162,16 @@ TEST_CASE("A radar of a real map", "[.][realradar]") {
     const auto start = std::chrono::steady_clock::now();
     const Radar radar = draw(*text);
     WARN(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s, " << radar.bases << " bases, " << radar.objectives << " objectives, " << radar.area.right - radar.area.left << " units");
+    // The originals: ground 23 to 30 of 100, outline 3.5 to 4.4 and cover 1 to 7 of 100 of the ground.
+    std::size_t ground = 0, edge = 0, cover = 0;
+    const std::uint8_t* p = radar.image.rgba.data();
+    for (std::size_t i = 1024; i + 1024 < 1024 * 1024; ++i) {
+        if (p[i * 4 + 3] <= 128) continue;
+        ++ground;
+        for (const std::size_t j : {i - 1, i + 1, i - 1024, i + 1024}) if (p[j * 4 + 3] <= 128) { ++edge; break; }
+        const auto [low, high] = std::minmax({p[i * 4], p[i * 4 + 1], p[i * 4 + 2]});
+        cover += high - low < 9 && high > 88;
+    }
+    WARN("ground " << 100.0 * static_cast<double>(ground) / (1024 * 1024) << ", outline " << 100.0 * static_cast<double>(edge) / static_cast<double>(ground) << ", cover " << 100.0 * static_cast<double>(cover) / static_cast<double>(ground));
     REQUIRE(save_file(path_from_utf8(folder) / (path_to_utf8(path_from_utf8(file).stem()) + ".png"), encode_png(radar.image), {.backups = 0}));
 }

@@ -21,7 +21,7 @@ struct Colour {
 constexpr Colour heights[5] = {{44, 68, 74}, {64, 73, 79}, {84, 84, 84}, {100, 90, 82}, {118, 99, 87}}; // lowest to highest
 constexpr double usual = 1.35;                 // which of them the usual height gets
 constexpr double colour_step = 90;             // at least so many units from one to the next
-constexpr Colour low_cover{104, 104, 104}, high_cover{140, 140, 140}, wall_colour{112, 112, 112}, door_colour{18, 18, 20};
+constexpr Colour low_cover{104, 104, 104}, high_cover{140, 140, 140}, door_colour{18, 18, 20};
 constexpr Colour base_line{72, 158, 66}, objective_line{190, 104, 58}; // where one buys, and where the bomb goes
 constexpr float outline_shade = 0.70f;         // of the last pixel of the ground
 constexpr float rim_light[] = {.055f, .055f, .05f, .04f, .03f, .02f, .01f, 0}; // along the outline
@@ -65,17 +65,22 @@ public:
     bool run(const std::vector<SpawnPlace>& spawns) {
         sample();
         for (const SpawnPlace& s : spawns) {
-            for (int dy = -2; dy <= 2; ++dy) {
-                for (int dx = -2; dx <= 2; ++dx) {
-                    const int x = column_of(s.feet.x) + dx, y = row_of(s.feet.y) + dy;
-                    if (!inside(x, y)) continue;
-                    std::uint32_t best = UINT32_MAX;
-                    for (std::uint32_t n = first_[cell(x, y)]; n < first_[cell(x, y) + 1]; ++n) {
-                        if (nodes_[n].floor.z <= s.feet.z + player::step) best = n;
-                    }
-                    if (best != UINT32_MAX && nodes_[best].floor.z > s.feet.z - 256) add(best, 1);
+            // The place itself, and those around it only when there is no wall between. Behind one may be the outside of the map.
+            const auto start = [&](int dx, int dy) {
+                const int x = column_of(s.feet.x) + dx, y = row_of(s.feet.y) + dy;
+                if (!inside(x, y)) return false;
+                std::uint32_t best = UINT32_MAX;
+                for (std::uint32_t n = first_[cell(x, y)]; n < first_[cell(x, y) + 1]; ++n) {
+                    if (nodes_[n].floor.z <= s.feet.z + player::step) best = n;
                 }
-            }
+                if (best == UINT32_MAX || nodes_[best].floor.z <= s.feet.z - 256) return false;
+                const Vec3 to = feet(nodes_[best]), from = s.feet + Vec3{0, 0, 24}, over{to.x, to.y, from.z};
+                if (world_.trace(from, over, {-1, -1, -1}, {1, 1, 1}, {}) < 1 || world_.trace(over, to + Vec3{0, 0, 4}, {-1, -1, -1}, {1, 1, 1}, {}) < 1) return false;
+                add(best, 1);
+                return true;
+            };
+            if (start(0, 0)) continue;
+            for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) start(dx, dy);
         }
         if (queue_.empty()) return false;
         walk(1);
@@ -277,6 +282,7 @@ std::vector<Zone> zones_of(const MapContent& map, const std::vector<SpawnPlace>&
     // Spawn points of one team that are close together share a zone.
     std::vector<int> group(spawns.size(), -1);
     int groups = 0;
+    std::vector<int> sizes, teams;
     for (std::size_t i = 0; i < spawns.size(); ++i) {
         if (group[i] >= 0) continue;
         std::vector<std::size_t> open{i};
@@ -294,11 +300,19 @@ std::vector<Zone> zones_of(const MapContent& map, const std::vector<SpawnPlace>&
             }
         }
         ++groups;
+        sizes.push_back(static_cast<int>(std::count(group.begin(), group.end(), groups - 1)));
+        teams.push_back(spawns[i].teams);
         Zone z;
         constexpr double room = 64;
         z.planes = {{{1, 0, 0}, box.max.x + room}, {{-1, 0, 0}, -box.min.x + room}, {{0, 1, 0}, box.max.y + room}, {{0, -1, 0}, -box.min.y + room}};
         z.low = box.min.z - 72, z.high = box.max.z + 72;
         out.push_back(std::move(z));
+    }
+    // A lonely spawn point is no base when the team has a real one.
+    for (std::size_t n = out.size(); n-- > 0;) {
+        bool better = false;
+        for (std::size_t m = 0; m < sizes.size(); ++m) better |= (teams[m] == teams[n] || teams[n] == 6) && sizes[m] > 6 * sizes[n];
+        if (better) out.erase(out.begin() + static_cast<std::ptrdiff_t>(n));
     }
     std::unordered_map<std::string, const Entity*> names;
     for (const Entity& e : map.entities) {
@@ -308,10 +322,12 @@ std::vector<Zone> zones_of(const MapContent& map, const std::vector<SpawnPlace>&
         if (!iequals(e.classname(), "trigger_objective_info")) continue;
         // TANK 8, IS_HEALTHAMMOCABINET 32 and IS_COMMANDPOST 64, see SP_trigger_objective_info in g_trigger.c.
         if (static_cast<int>(number_of(e, "spawnflags")) & (8 | 32 | 64)) continue;
-        // Small things to build, such as a nest for a machine gun, are no goal of the attack.
+        // Small things that a team builds, such as a nest for a machine gun, are no goal of the attack.
         if (const std::string* target = e.find("target")) {
             const auto to = names.find(ascii_lower(*target));
-            if (to != names.end() && iequals(to->second->classname(), "func_constructible") && number_of(*to->second, "constructible_class") < 2) continue;
+            // One that stands from the start (CONSTRUCT_START_BUILT 1 in g_local.h) is there to be destroyed.
+            const bool stands = to != names.end() && static_cast<int>(number_of(*to->second, "spawnflags")) & 1;
+            if (to != names.end() && !stands && iequals(to->second->classname(), "func_constructible") && number_of(*to->second, "constructible_class") < 2) continue;
         }
         for (const PrimitivePtr& p : e.primitives) {
             const Brush* b = p->brush();
@@ -325,6 +341,10 @@ std::vector<Zone> zones_of(const MapContent& map, const std::vector<SpawnPlace>&
                 if (shape.sides[i].size() < 3) continue;
                 const Plane plane = Plane::from_points(b->faces[i].points[0], b->faces[i].points[1], b->faces[i].points[2]);
                 if (std::abs(plane.normal.z) < 0.01) z.planes.push_back(plane);
+                // Large enough to be seen: a zone shows where to go, and not the size of a crate.
+                constexpr double least = 224;
+                const Vec3 extent = shape.bounds.size();
+                if (std::abs(plane.normal.z) < 0.01) z.planes.back().dist += std::max(0.0, least - std::abs(plane.normal.x) * extent.x - std::abs(plane.normal.y) * extent.y) / 2;
             }
             out.push_back(std::move(z));
         }
@@ -342,6 +362,11 @@ public:
         find_ground();
         close_joints();
         find_cover();
+        banks();
+        trims();
+        slabs();
+        natural_edges();
+        slabs();
         thin_walls();
         clean();
         measure();
@@ -356,7 +381,7 @@ public:
     }
 
 private:
-    enum Kind : std::uint8_t { nothing, path, cover, wall };
+    enum Kind : std::uint8_t { nothing, path, cover };
     static constexpr std::size_t count = static_cast<std::size_t>(side) * side;
     static std::size_t at(int x, int y) { return static_cast<std::size_t>(y) * side + static_cast<std::size_t>(x); }
     static bool inside(int x, int y) { return x >= 0 && y >= 0 && x < side && y < side; }
@@ -370,7 +395,7 @@ private:
     }
 
     void find_ground() {
-        kind_.assign(count, nothing), top_.assign(count, none), below_.assign(count, none), steep_.assign(count, 1), rise_.assign(count, 0);
+        kind_.assign(count, nothing), top_.assign(count, none), below_.assign(count, none), steep_.assign(count, 1), rise_.assign(count, 0), bank_.assign(count, 0), under_.assign(count, none);
         jobs_.parallel_for(side, 16, [&](std::size_t from, std::size_t to) {
             std::vector<NavWorld::Span> spans;
             std::vector<NavWorld::Floor> floors;
@@ -474,7 +499,7 @@ private:
             if (hill && hill->slope < player::walkable && std::abs(hill->high - z) <= highest_cover &&
                 std::abs(hill->high - last) <= 4 + 1.5 * unit_ * std::sqrt(1 / (hill->slope * hill->slope) - 1)) {
                 below_[i] = kind_[i] == path && hill->high - top_[i] > player::heights[0] ? top_[i] : none;
-                kind_[i] = path, top_[i] = static_cast<float>(hill->high), steep_[i] = static_cast<float>(hill->slope);
+                kind_[i] = path, top_[i] = static_cast<float>(hill->high), steep_[i] = static_cast<float>(hill->slope), bank_[i] = 1;
                 go_on(hill->high);
                 continue;
             }
@@ -496,87 +521,235 @@ private:
             if (!found || top - z > highest_cover) continue;
             const Vec3 extent = objects[object].size();
             if (slope < player::walkable && std::max(extent.x, extent.y) > widest_thing) continue;
-            kind_[i] = cover, top_[i] = static_cast<float>(top), below_[i] = none, steep_[i] = 1, rise_[i] = static_cast<float>(top - z);
+            if (kind_[i] == path) under_[i] = top_[i];
+            kind_[i] = cover, top_[i] = static_cast<float>(top), below_[i] = none, steep_[i] = 1, rise_[i] = static_cast<float>(top - z), bank_[i] = slope < 0.95;
             go_on(top);
         }
     }
 
-    // Walls between two ways that are only a few pixels wide become grey bars. Empty places are large.
-    void thin_walls() {
-        constexpr float narrow = 3.5f * fine; // from the middle
-        Grid d(count), wide(count);
-        for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == nothing ? far_away : 0;
-        distances(d);
-        for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > narrow ? 0 : far_away;
-        distances(wide);
-        std::vector<std::uint8_t> seen(count, 0);
-        const auto thin = [&](std::size_t i) { return kind_[i] == nothing && wide[i] > narrow + 1; };
+    // Rocks and steep ground count where they lie between two ways. At the end
+    // of the map they are its edge, and the originals end where one can walk.
+    void banks() {
+        std::vector<std::uint32_t> gone;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!bank_[i]) continue;
+            const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+            const auto way = [&](int d, int sign) {
+                for (int n = 1; n < 48 * fine; ++n) {
+                    const int u = x + sign * n * beside[d][0], v = y + sign * n * beside[d][1];
+                    if (!inside(u, v) || kind_[at(u, v)] == nothing) return false;
+                    if (!bank_[at(u, v)]) return true;
+                }
+                return false;
+            };
+            if (!(way(0, 1) && way(0, -1)) && !(way(2, 1) && way(2, -1)) && !(way(4, 1) && way(4, -1)) && !(way(5, 1) && way(5, -1))) gone.push_back(static_cast<std::uint32_t>(i));
+        }
+        for (const std::uint32_t i : gone) kind_[i] = nothing, top_[i] = below_[i] = none, rise_[i] = 0, steep_[i] = 1;
+    }
+
+    // Skirtings, pillars that are half in a wall, and the like: too thin for
+    // cover, and along the outline. They count as ground, so that the outline is one clean line.
+    void trims() {
+        const std::vector<std::uint8_t> thin = thinner(cover, std::max(2.6f * fine, static_cast<float>(5 / unit_)));
         std::vector<std::uint32_t> part;
+        std::vector<std::uint8_t> seen(count, 0);
         for (std::size_t s = 0; s < count; ++s) {
-            if (seen[s] || !thin(s)) continue;
-            part.assign(1, static_cast<std::uint32_t>(s));
-            seen[s] = 1;
-            int x0 = side, x1 = 0, y0 = side, y1 = 0;
-            float ground = none;
-            for (std::size_t n = 0; n < part.size(); ++n) {
-                const int x = static_cast<int>(part[n] % side), y = static_cast<int>(part[n] / side);
-                x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
-                for (const auto& b : beside) {
-                    if (!inside(x + b[0], y + b[1])) continue;
-                    const std::size_t to = at(x + b[0], y + b[1]);
-                    if (kind_[to] != nothing) ground = std::isnan(ground) ? top_[to] : std::max(ground, top_[to]);
-                    if (seen[to] || !thin(to)) continue;
-                    seen[to] = 1;
-                    part.push_back(static_cast<std::uint32_t>(to));
+            if (seen[s] || !thin[s]) continue;
+            std::size_t walls = 0, ways = 0;
+            fill_part(s, part, seen, [&](std::size_t i) { return thin[i] != 0; }, [&](std::size_t to) { walls += kind_[to] == nothing, ways += kind_[to] == path; });
+            if (walls * 4 < ways) continue;
+            for (const std::uint32_t i : part) kind_[i] = path, top_[i] -= rise_[i], rise_[i] = 0, steep_[i] = 1;
+        }
+    }
+
+    // A landscape ends in triangles, where one becomes too steep to walk on. A
+    // wall is straight and stays as it is.
+    void natural_edges() {
+        constexpr int reach = 26 * fine;
+        std::vector<std::uint32_t> from(count, UINT32_MAX), now, then; // the nearest ground
+        for (std::size_t i = 0; i < count; ++i) if (kind_[i] == path) from[i] = static_cast<std::uint32_t>(i), now.push_back(static_cast<std::uint32_t>(i));
+        // A wall in the middle of the map is no end of a landscape, whatever it is made of.
+        std::vector<std::uint8_t> seen(count, 0), wide_open(count, 0);
+        std::vector<std::uint32_t> part, around;
+        for (std::size_t s = 0; s < count; ++s) {
+            if (seen[s] || kind_[s] != nothing) continue;
+            fill_part(s, part, seen, [&](std::size_t i) { return kind_[i] == nothing; }, [](std::size_t) {});
+            if (part.size() > 2500 * fine * fine) for (const std::uint32_t i : part) wide_open[i] = 1;
+        }
+        for (int step = 0; step < reach && !now.empty(); ++step) {
+            then.clear();
+            for (const std::uint32_t i : now) {
+                const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+                for (int d = 0; d < (step % 2 ? 8 : 4); ++d) {
+                    if (!inside(x + beside[d][0], y + beside[d][1])) continue;
+                    const std::size_t j = at(x + beside[d][0], y + beside[d][1]);
+                    if (!wide_open[j] || from[j] != UINT32_MAX) continue;
+                    from[j] = from[i];
+                    then.push_back(static_cast<std::uint32_t>(j)), around.push_back(static_cast<std::uint32_t>(j));
                 }
             }
-            // The corners of large empty places are thin too, but short.
-            if (std::hypot(x1 - x0, y1 - y0) < 8 * fine || std::isnan(ground)) continue;
-            for (const std::uint32_t i : part) kind_[i] = wall, top_[i] = ground + static_cast<float>(highest_cover), rise_[i] = static_cast<float>(highest_cover), below_[i] = none, steep_[i] = 1;
+            now.swap(then);
         }
-        // Their ends, up to the large empty place.
-        const auto held = [&](int x, int y) {
-            for (int a = 0; a < 8; a += 2) {
-                const auto near_one = [&](int sign) {
-                    for (int n = 1; n <= static_cast<int>(narrow) * 2; ++n) {
-                        const int u = x + sign * n * beside[a][0], v = y + sign * n * beside[a][1];
-                        if (!inside(u, v)) return false;
-                        if (const std::uint8_t k = kind_[at(u, v)]; k == path || k == cover) return true;
-                    }
-                    return false;
-                };
-                if (near_one(1) && near_one(-1)) return true;
+        // Is there more landscape, or something built?
+        std::vector<std::uint8_t> nature(count, 0);
+        jobs_.parallel_for(around.size(), 1024, [&](std::size_t a, std::size_t b) {
+            std::vector<NavWorld::Span> spans;
+            for (std::size_t n = a; n < b; ++n) {
+                const std::uint32_t i = around[n];
+                const double z = top_[from[i]] + 24;
+                world_.column(world_x(static_cast<int>(i % side)), world_y(static_cast<int>(i / side)), spans, seam);
+                const NavWorld::Span* in_way = nullptr;
+                const NavWorld::Span* below = nullptr;
+                bool built = false;
+                for (const NavWorld::Span& s : spans) {
+                    if (world_.solids()[s.solid].kind != SolidKind::solid) continue;
+                    if (s.low[0] + player::heights[0] < z && s.high > z) in_way = &s, built |= s.slope > 0.99;
+                    else if (s.high <= z && (!below || s.high > below->high)) below = &s;
+                }
+                if (const NavWorld::Span* s = in_way ? in_way : below; s && !built && s->slope < 0.99) nature[i] = 1;
+            }
+        });
+        // Weights of a wide brush: how much ground and how much landscape is around a place.
+        Grid ground(count), wild(count);
+        for (std::size_t i = 0; i < count; ++i) ground[i] = kind_[i] == nothing ? 0.0f : 1.0f, wild[i] = nature[i];
+        for (int n = 0; n < 3; ++n) blur(ground, 6 * fine), blur(wild, 6 * fine);
+        // A narrow way between two hills stays: empty on both sides, and it goes on in both directions.
+        const auto narrow_way = [&](std::size_t i) {
+            const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+            const auto far_to = [&](int d, int sign, int most) {
+                for (int n = 1; n <= most; ++n) {
+                    const int u = x + sign * n * beside[d][0], v = y + sign * n * beside[d][1];
+                    if (!inside(u, v) || kind_[at(u, v)] == nothing) return n;
+                }
+                return most + 1;
+            };
+            constexpr int wide = 24 * fine;
+            for (const auto& [across, on] : {std::pair{0, 2}, {2, 0}, {4, 5}, {5, 4}}) {
+                if (far_to(across, 1, wide) + far_to(across, -1, wide) > wide) continue;
+                if (far_to(on, 1, wide) > wide && far_to(on, -1, wide) > wide) return true;
             }
             return false;
         };
-        part.clear();
-        for (std::size_t i = 0; i < count; ++i) if (kind_[i] == wall) part.push_back(static_cast<std::uint32_t>(i));
+        std::vector<std::uint8_t> keep(count, 0);
+        rows([&](int y) {
+            for (int x = 0; x < side; ++x) if (const std::size_t i = at(x, y); kind_[i] != nothing && ground[i] < 0.5f) keep[i] = narrow_way(i);
+        });
+        for (std::size_t i = 0; i < count; ++i) {
+            if (kind_[i] == nothing) {
+                if (nature[i] && ground[i] > 0.5f) kind_[i] = path, top_[i] = top_[from[i]], steep_[i] = 0.8f, below_[i] = none, rise_[i] = 0;
+            } else if (!keep[i] && ground[i] < 0.5f && wild[i] > 0.8f * (1 - ground[i])) kind_[i] = nothing, top_[i] = below_[i] = none, rise_[i] = 0, steep_[i] = 1;
+        }
+    }
+    void blur(Grid& g, int r) { // the mean of a square
+        Grid sums(count);
+        const float part = 1.0f / static_cast<float>(2 * r + 1);
+        rows([&](int y) {
+            float sum = 0;
+            for (int x = -r; x < side; ++x) {
+                if (x + r < side) sum += g[at(x + r, y)];
+                if (x - r - 1 >= 0) sum -= g[at(x - r - 1, y)];
+                if (x >= 0) sums[at(x, y)] = sum * part;
+            }
+        });
+        rows([&](int x) {
+            float sum = 0;
+            for (int y = -r; y < side; ++y) {
+                if (y + r < side) sum += sums[at(x, y + r)];
+                if (y - r - 1 >= 0) sum -= sums[at(x, y - r - 1)];
+                if (y >= 0) g[at(x, y)] = sum * part;
+            }
+        });
+    }
+
+    // What nobody can stand on is no cover when it is part of the edge: rocks, and large blocks. Ground without a way is nothing.
+    void slabs() {
+        std::vector<std::uint32_t> part;
+        std::vector<std::uint8_t> seen(count, 0);
+        const auto erase = [&] { for (const std::uint32_t i : part) kind_[i] = nothing, top_[i] = below_[i] = none, rise_[i] = 0, steep_[i] = 1; };
+        for (std::size_t s = 0; s < count; ++s) {
+            if (seen[s] || kind_[s] != cover) continue;
+            std::size_t open = 0, ways = 0, sloping = 0;
+            fill_part(s, part, seen, [&](std::size_t i) { return kind_[i] == cover; }, [&](std::size_t to) { open += kind_[to] == nothing, ways += kind_[to] == path; });
+            std::size_t roof = 0;
+            for (const std::uint32_t i : part) sloping += bank_[i], roof += !std::isnan(under_[i]);
+            const bool rock = sloping * 2 > part.size(), large = part.size() > 900 * fine * fine;
+            // A large thing over a way is a roof, and one sees the way.
+            if (large && roof * 2 > part.size()) {
+                for (const std::uint32_t i : part) {
+                    if (std::isnan(under_[i])) kind_[i] = nothing, top_[i] = none, rise_[i] = 0;
+                    else kind_[i] = path, top_[i] = under_[i], rise_[i] = 0;
+                }
+            } else if (ways == 0 || ((rock || large) && open * 6 > open + ways)) erase();
+        }
+        std::fill(seen.begin(), seen.end(), std::uint8_t{0});
+        for (std::size_t s = 0; s < count; ++s) {
+            if (seen[s] || kind_[s] == nothing) continue;
+            fill_part(s, part, seen, [&](std::size_t i) { return kind_[i] != nothing; }, [](std::size_t) {});
+            if (part.size() < 350 * fine * fine) erase();
+        }
+    }
+
+    // All cells that hang together with this one.
+
+    template <class Same, class Border>
+    void fill_part(std::size_t start, std::vector<std::uint32_t>& part, std::vector<std::uint8_t>& seen, Same same, Border border) const {
+        part.assign(1, static_cast<std::uint32_t>(start));
+        seen[start] = 1;
         for (std::size_t n = 0; n < part.size(); ++n) {
             const int x = static_cast<int>(part[n] % side), y = static_cast<int>(part[n] / side);
-            for (int b = 0; b < 4; ++b) {
-                const int u = x + beside[b][0], v = y + beside[b][1];
-                if (!inside(u, v) || kind_[at(u, v)] != nothing || !held(u, v)) continue;
-                const std::size_t j = at(u, v), i = part[n];
-                kind_[j] = wall, top_[j] = top_[i], rise_[j] = rise_[i], below_[j] = none, steep_[j] = 1;
-                part.push_back(static_cast<std::uint32_t>(j));
+            for (int d = 0; d < 4; ++d) {
+                if (!inside(x + beside[d][0], y + beside[d][1])) continue;
+                const std::size_t to = at(x + beside[d][0], y + beside[d][1]);
+                if (!same(to)) border(to);
+                else if (!seen[to]) seen[to] = 1, part.push_back(static_cast<std::uint32_t>(to));
             }
         }
-        // Fences and the ground that is shut in between two walls: at least two pixels wide.
-        for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == path ? far_away : 0;
+    }
+    // The parts of a kind where a circle of this size (its radius) finds no room.
+    std::vector<std::uint8_t> thinner(std::uint8_t kind, float radius) const {
+        Grid d(count), wide(count);
+        for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == kind ? far_away : 0;
         distances(d);
-        for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > 1.5f * fine ? 0 : far_away;
+        for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > radius ? 0 : far_away;
         distances(wide);
-        for (std::size_t i = 0; i < count; ++i) {
-            if (kind_[i] != path || wide[i] <= 2.5f * fine) continue;
-            const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
-            for (const auto& b : beside) {
-                const int u = std::clamp(x + b[0] * 2, 0, side - 1), v = std::clamp(y + b[1] * 2, 0, side - 1);
-                if (const std::size_t j = at(u, v); kind_[j] == wall) {
-                    kind_[i] = wall, top_[i] = top_[j], rise_[i] = rise_[j], below_[i] = none, steep_[i] = 1;
-                    break;
-                }
+        std::vector<std::uint8_t> out(count, 0);
+        for (std::size_t i = 0; i < count; ++i) out[i] = kind_[i] == kind && wide[i] > radius + 1;
+        return out;
+    }
+
+    // A wall between two ways is a gap, as in the originals, and at least two pixels wide.
+    void thin_walls() {
+        std::vector<std::uint32_t> part;
+        std::vector<std::uint8_t> seen(count, 0);
+        const std::vector<std::uint8_t> thin = thinner(nothing, 1.0f * fine);
+        std::vector<std::uint32_t> wider;
+        for (std::size_t s = 0; s < count; ++s) {
+            if (seen[s] || !thin[s]) continue;
+            fill_part(s, part, seen, [&](std::size_t i) { return thin[i] != 0; }, [](std::size_t) {});
+            if (part.size() < 12 * fine * fine) continue;
+            for (const std::uint32_t i : part) {
+                const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+                for (int d = 0; d < 4; ++d) if (inside(x + beside[d][0], y + beside[d][1]) && kind_[at(x + beside[d][0], y + beside[d][1])] != nothing) wider.push_back(static_cast<std::uint32_t>(at(x + beside[d][0], y + beside[d][1])));
             }
         }
+        for (const std::uint32_t i : wider) kind_[i] = nothing, top_[i] = below_[i] = none, rise_[i] = 0, steep_[i] = 1;
+        // Ground that is only a seam between a wall and something else.
+        for (int round = 0; round < 2; ++round) {
+            Grid d(count), wide(count);
+            for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == nothing ? 0 : far_away;
+            distances(d);
+            for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > 1.5f * fine ? 0 : far_away;
+            distances(wide);
+            std::fill(seen.begin(), seen.end(), std::uint8_t{0});
+            const auto spur = [&](std::size_t i) { return kind_[i] != nothing && wide[i] > 1.5f * fine + 1; };
+            for (std::size_t s = 0; s < count; ++s) {
+                if (seen[s] || !spur(s)) continue;
+                fill_part(s, part, seen, spur, [](std::size_t) {});
+                for (const std::uint32_t i : part) kind_[i] = nothing, top_[i] = below_[i] = none, rise_[i] = 0, steep_[i] = 1;
+            }
+        }
+        Grid d(count), wide(count);
+        // Fences: at least two pixels wide.
         for (std::size_t i = 0; i < count; ++i) d[i] = kind_[i] == cover ? far_away : 0;
         distances(d);
         for (std::size_t i = 0; i < count; ++i) wide[i] = d[i] > 1.2f * fine ? 0 : far_away;
@@ -626,6 +799,26 @@ private:
         });
         parts([&](std::size_t i) { return kind_[i] != nothing; }, [&] {
             if (static_cast<double>(part.size()) < 4 * speck) for (const std::uint32_t i : part) kind_[i] = nothing;
+        });
+        // Posts and crumbs. The originals have hardly a hole or a thing below 5 pixels.
+        const auto beside_part = [&](std::uint8_t kind) {
+            for (const std::uint32_t i : part) {
+                const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+                for (int d = 0; d < 4; ++d) if (inside(x + beside[d][0], y + beside[d][1])) if (const std::size_t to = at(x + beside[d][0], y + beside[d][1]); kind_[to] == kind) return to;
+            }
+            return count;
+        };
+        parts([&](std::size_t i) { return kind_[i] == nothing; }, [&] {
+            if (part.size() >= 24 * fine * fine) return;
+            const std::size_t from = beside_part(path);
+            if (from == count) return;
+            const bool post = part.size() >= 14 * fine * fine;
+            for (const std::uint32_t i : part) kind_[i] = post ? cover : path, rise_[i] = post ? 96.0f : 0.0f, top_[i] = top_[from] + rise_[i], below_[i] = none, steep_[i] = 1;
+        });
+        parts([&](std::size_t i) { return kind_[i] == cover; }, [&] {
+            if (part.size() >= 14 * fine * fine) return;
+            const std::size_t from = beside_part(path);
+            if (from != count) for (const std::uint32_t i : part) kind_[i] = path, top_[i] = top_[from], rise_[i] = 0, below_[i] = below_[from], steep_[i] = 1;
         });
         small_.assign(count, 0);
         parts([&](std::size_t i) { return kind_[i] == nothing; }, [&] {
@@ -733,7 +926,7 @@ private:
                     c = times(c, 1 - shade_[i]);
                     if (rim_[i]) c = times(c, 1.05f);
                 } else {
-                    c = times(kind_[i] == wall ? wall_colour : mix(low_cover, high_cover, std::clamp((rise_[i] - 24) / 48, 0.0f, 1.0f)), 1 - shade_[i]);
+                    c = times(mix(low_cover, high_cover, std::clamp((rise_[i] - 24) / 48, 0.0f, 1.0f)), 1 - shade_[i]);
                     if (rim_[i]) c = lighter(c, 6);
                 }
                 c = in_[i] <= fine ? times(c, outline_shade) : times(c, 1 + along(rim_light, static_cast<int>(std::size(rim_light)), in_[i] / fine - 1));
@@ -850,8 +1043,10 @@ private:
     Job* job_;
     double unit_; // of the map, for one cell
     std::vector<std::uint8_t> kind_, rim_, small_;
+    std::vector<std::uint8_t> bank_; // steep ground, or something sloping that stands on it
     Grid top_, below_; // heights: what one sees from above, and a way below it
     Grid steep_;       // z of the normal
+    Grid under_;       // a way below cover
     Grid rise_;        // of cover, above the ground
     Grid in_, out_;    // to the end of the ground, from inside and from outside
     Grid edge_;        // from inside, past small holes
