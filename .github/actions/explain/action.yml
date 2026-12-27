@@ -6,7 +6,8 @@ runs:
     - shell: bash
       run: |
         say() { echo "::error title=$1::$(tail -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r//g;s/\n/%0A/g')"; }
-        { grep -iE "error|fatal|failed|\*\*\*|not found|apt" out/log.txt || true; } | head -40 | say Errors
+        { grep -E "[*]{3}(Failed|Timeout|Exception|Not Run)" out/log.txt || true; grep -A14 "FAILED:" out/log.txt || true; } | head -70 | cut -c1-300 | say "Tests that failed"
+        { grep -iE "error|fatal|failed|not found|apt-get" <(grep -v "Skipped" out/log.txt) || true; } | head -40 | say Errors
         tail -40 out/log.txt | say "End of the log"
         { grep -A40 "WARNING: ThreadSanitizer\|ERROR: AddressSanitizer\|runtime error" out/log.txt || true; } | head -45 | cut -c1-200 | say "What the sanitizer found"
         for log in $(find .vcpkg/buildtrees -name "*-err.log" -size +0 -mmin -30 2>/dev/null | head -3); do tail -30 "$log" | say "$(basename "$log")"; done
