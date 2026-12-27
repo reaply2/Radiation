@@ -128,7 +128,7 @@ void ReleasePanel::save_objectives() {
 }
 
 ReleasePanel::~ReleasePanel() {
-    if (radar_) gl::DeleteTextures(1, &radar_);
+    if (shown_) gl::DeleteTextures(1, &shown_);
 }
 void ReleasePanel::save_picture(const std::string& file, Image image, std::string shader, bool transparent) {
     ++pictures_;
@@ -216,7 +216,10 @@ void ReleasePanel::take_command_map() {
     DrawOptions o = views_.options(0);
     o.mode = DrawMode::game;
     o.sky = false;
-    save_picture(name() + "_cc", views_.picture(above.view(size, size), o), command_map_shader(name()));
+    Image seen = views_.picture(above.view(size, size), o);
+    for (std::size_t i = 3; i < seen.rgba.size(); i += 4) seen.rgba[i] = 255; // the file has no transparency either
+    show_map(seen, false);
+    save_picture(name() + "_cc", std::move(seen), command_map_shader(name()));
     has_map_ = true;
     set_map_area(area);
 }
@@ -246,19 +249,19 @@ void ReleasePanel::make_radar() {
                 return;
             }
             for (const std::string& n : (*made)->notes) editor_.report(Severity::info, n);
-            show_radar((*made)->image);
+            show_map((*made)->image, true);
             save_picture(name() + "_cc", std::move((*made)->image), command_map_shader(name()), true);
             has_map_ = true;
             set_map_area((*made)->area);
         });
     });
 }
-void ReleasePanel::show_radar(const Image& image) {
-    if (radar_) gl::DeleteTextures(1, &radar_);
-    gl::CreateTextures(GL_TEXTURE_2D, 1, &radar_);
-    radar_of_ = editor_.document_version;
-    gl::TextureStorage2D(radar_, 1, GL_RGBA8, image.width, image.height);
-    gl::TextureSubImage2D(radar_, 0, 0, 0, image.width, image.height, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
+void ReleasePanel::show_map(const Image& image, bool styled) {
+    if (shown_) gl::DeleteTextures(1, &shown_);
+    gl::CreateTextures(GL_TEXTURE_2D, 1, &shown_);
+    shown_of_ = editor_.document_version, shown_styled_ = styled;
+    gl::TextureStorage2D(shown_, 1, GL_RGBA8, image.width, image.height);
+    gl::TextureSubImage2D(shown_, 0, 0, 0, image.width, image.height, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
 }
 
 void ReleasePanel::make_package() {
@@ -436,17 +439,18 @@ void ReleasePanel::draw() {
         if (ImGui::Button("Make the command map")) make_command_map();
         tooltip("The whole map from above. It also writes into the map which area the picture shows, so that players and objectives appear in the right place.");
         ImGui::SameLine();
-        if (ImGui::Button("Command map like Counter-Strike 2")) make_radar();
-        tooltip("Draws the command map in the style of Counter-Strike 2: the ground coloured by its height, walls left out, cover in grey, green zones where teams begin, and orange zones at the objectives. It needs no compiled map.");
+        if (ImGui::Button("Make the styled command map")) make_radar();
+        tooltip("A drawing of the map from above, as in Counter-Strike 2: the ground coloured by its height, walls left out, cover in grey, green zones where teams begin, and orange zones at the objectives. It needs no compiled map.");
         ImGui::SameLine();
         ImGui::TextColored(has_map_ ? colors::good : colors::warning, has_map_ ? "There is one." : "There is none yet.");
         ImGui::EndDisabled();
         if (shooting_) ImGui::TextDisabled("Compiling the map for the picture...");
-        if (radar_ && radar_of_ == editor_.document_version) {
-            ImGui::Image(static_cast<ImTextureID>(radar_), {unit * 12, unit * 12});
+        if (shown_ && shown_of_ == editor_.document_version) {
+            ImGui::TextDisabled("%s", shown_styled_ ? "The command map now: styled" : "The command map now: from above");
+            ImGui::Image(static_cast<ImTextureID>(shown_), {unit * 12, unit * 12});
             if (ImGui::BeginItemTooltip()) {
                 const float side = std::min(1024.0f, ImGui::GetMainViewport()->Size.y * 0.9f);
-                ImGui::Image(static_cast<ImTextureID>(radar_), {side, side});
+                ImGui::Image(static_cast<ImTextureID>(shown_), {side, side});
                 ImGui::EndTooltip();
             }
         }

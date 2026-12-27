@@ -1,7 +1,7 @@
 # Release your map
 group: Windows
 text: Makes one file for players, with everything that your map needs.
-also: Release..., Import a picture..., Own loading picture, Levelshot, Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Command map like Counter-Strike 2, Radar, Overview, CS2, Compile and make the pk3, pk3
+also: Release..., Import a picture..., Own loading picture, Levelshot, Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Make the styled command map, Radar, Overview, CS2, Compile and make the pk3, pk3
 
 ![The four steps of a release.](release-window.png)
 
@@ -46,7 +46,9 @@ If a new objective has no field yet, see [Objectives](objectives).
 2. Press **Take the loading picture**. It shows the compiled map, without markers. If something changed, the map is compiled first.
 3. Or press **Import a picture...** and choose a PNG, JPG or TGA file of your own. It replaces the loading picture.
 4. Press **Make the command map**. This is the map from above that players open with G. It also writes into the map which area the picture shows, so that players are drawn in the right place.
-5. Or press **Command map like Counter-Strike 2** for a drawn one. It needs no compiled map, and you see it below the buttons. Put the mouse on it to see it large.
+5. Or press **Make the styled command map** for a drawn one, in the style of Counter-Strike 2. It needs no compiled map.
+
+The last one that you made is the one in the game. You see it below the buttons, with its kind. Put the mouse on it to see it large.
 
 The game shows the loading picture 4 wide and 3 high. **Imported picture** says what happens to one with another shape. You can change it after the import too:
 
@@ -56,7 +58,7 @@ The game shows the loading picture 4 wide and 3 high. **Imported picture** says 
 | Show all of it | Black bars fill the rest |
 | Stretch | It is pulled into shape. Choose it for pictures that were made for the game, which are often square |
 
-### The command map like Counter-Strike 2
+### The styled command map
 
 ![A made-up town with one of everything.](radar.png)
 

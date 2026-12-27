@@ -5232,11 +5232,14 @@ TEST_CASE("The buttons for pictures and Play work on a real map", "[.][realbutto
     const std::filesystem::path shots = play.output() / "etmain" / "levelshots";
     const std::string name = map_name(source);
     release.make_radar();
-    wait("Command map like Counter-Strike 2");
+    wait("Styled command map");
     CHECK(std::filesystem::exists(shots / (name + "_cc.tga")));
     std::filesystem::copy_file(shots / (name + "_cc.tga"), path_from_utf8(folder) / "radar.tga", std::filesystem::copy_options::overwrite_existing);
     release.make_command_map();
     wait("Command map");
+    w.run("file.release");
+    w.app->settle(1);
+    w.keep((std::string(folder) + "/release_map.png").c_str());
     const auto map = read_file(shots / (name + "_cc.tga"), 64u << 20);
     REQUIRE(map);
     CHECK(static_cast<int>((*map)[16]) == 24); // not the one from before
@@ -5259,7 +5262,7 @@ TEST_CASE("The buttons for pictures and Play work on a real map", "[.][realbutto
     a.insert(a.begin(), {"+set", "dedicated", "1", "+set", "net_ip", "127.0.0.1", "+set", "net_enabled", "1", "+set", "sv_advert", "0", "+set", "g_gametype", "2"});
     std::string output;
     // This server often crashes when a program reads its output, also with maps of the game (docs/STATUS.md).
-    for (int run = 0; run < 6 && (run == 0 || output.find("signal 11") != std::string::npos); ++run) {
+    for (int run = 0; run < 6 && (output.find("signal 11") != std::string::npos || output.find("Game Initialization completed") == std::string::npos); ++run) {
         output.clear();
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
         static_cast<void>(run_process(*command, [&](std::string_view text) { output += text; }, [&] { return std::chrono::steady_clock::now() > end; }));
@@ -5269,7 +5272,7 @@ TEST_CASE("The buttons for pictures and Play work on a real map", "[.][realbutto
     CHECK(output.find("Game Initialization completed") != std::string::npos);
 }
 
-TEST_CASE("The command map in the style of Counter-Strike 2 needs one click", "[window][release]") {
+TEST_CASE("The styled command map needs one click", "[window][release]") {
     Window w;
     Editor& editor = w.app->editor();
     editor.save(w.dir / "style.map", true);
