@@ -1,0 +1,3 @@
+# SDL asks libdbus on Linux for the desktop. The library takes two of its own locks in both
+# orders when it starts and ends on one thread. None of our code or locks are part of it.
+deadlock:libdbus-1.so

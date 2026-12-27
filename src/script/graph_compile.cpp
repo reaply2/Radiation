@@ -289,7 +289,7 @@ private:
         } else if (kind == "every") {
             // Another script counts the time, so that this one may wait too.
             const std::string time = ms(seconds_of(id, arg(0), 0.5, 36000)), watcher = holder(id, name + "_time");
-            watchers_.emplace_back(watcher, [this, extra, time, name] {
+            watchers_.emplace_back(watcher, [extra, time, name] {
                 extra("spawn", "", {{"wait", {time}}, {"trigger", {"self", "_sp_next"}}});
                 extra("trigger", "_sp_next", {{"trigger", {name, holder_trigger}}, {"wait", {time}}, {"trigger", {"self", "_sp_next"}}});
             });

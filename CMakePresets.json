@@ -49,7 +49,7 @@
     { "name": "linux-debug", "configurePreset": "linux-debug" },
     { "name": "linux-release", "configurePreset": "linux-release" },
     { "name": "linux-asan", "configurePreset": "linux-asan" },
-    { "name": "linux-tsan", "configurePreset": "linux-tsan" },
+    { "name": "linux-tsan", "configurePreset": "linux-tsan", "environment": { "TSAN_OPTIONS": "suppressions=${sourceDir}/tests/tsan.supp" } },
     { "name": "linux-fuzz", "configurePreset": "linux-fuzz" }
   ]
 }
