@@ -1331,6 +1331,8 @@ TEST_CASE("Pictures of the panels for the manual", "[.][manual-pictures][panels]
     bench.release().make_command_map();
     w.app->settle(120);
     w.shot("release");
+    bench.release().make_radar();
+    w.app->settle(20);
     w.window("release-window", "Release");
     w.key(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
 }

@@ -45,7 +45,6 @@ private:
     Vec3 base_;                    // when a field became active
     double change_[4] = {0, 0, 0, 100}; // shift x y, turn, scale in percent
     double repeat_[2] = {1, 1};
-    bool shifting_ = false;
     ImVec2 drag_start_;
     std::string opened_key_;
 

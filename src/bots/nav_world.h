@@ -47,6 +47,7 @@ public:
         std::uint32_t first = 0, count = 0; // planes
         Aabb box;
         SolidKind kind = SolidKind::solid;
+        bool hidden = false; // a brush with caulk on top, which only closes the map below a landscape
         ObjectId entity = 0, object = 0;
     };
     static NavWorld build(const MapContent& map, const SurfaceLookup& surfaces);
@@ -58,7 +59,8 @@ public:
         double slope; // z of the normal on top
         std::uint32_t solid;
     };
-    void column(double x, double y, std::vector<Span>& out) const;
+    // With a width of 0 it is about the point itself, and not about a player there.
+    void column(double x, double y, std::vector<Span>& out, double half_width = player::half_width) const;
 
     enum Mark : std::uint8_t { door = 1, wall = 2, built = 4, water = 8, deep_water = 16, hurt = 32 };
     struct Floor {
@@ -68,7 +70,7 @@ public:
     };
     // All places to stand above one point, from below. Doors, walls and things
     // to build do not count as in the way, but leave a mark.
-    void floors(const std::vector<Span>& column, std::vector<Floor>& out) const;
+    void floors(const std::vector<Span>& column, std::vector<Floor>& out, bool on_walls = false) const; // also on what can be blown up
 
     // The changes of the map that the caller wants to see: walls that are gone
     // and things that are built, by entity.

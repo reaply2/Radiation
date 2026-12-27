@@ -131,7 +131,7 @@ TEST_CASE("Tools stay inside the configured folders", "[mcp][security]") {
     CHECK(ws->readable(path_to_utf8(dir / "assets/a.map")));
     CHECK(ws->writable("maps/new.map", ".map"));
     CHECK(ws->writable("maps/../b.map", ".map"));
-    for (const char* bad : {"../project-other/secret.map", "maps/../../x.map", "", "C:/Windows/win.ini", "/etc/passwd", "a\nb.map"}) {
+    for (const char* bad : {"../project-other/secret.map", "maps/../../x.map", "", "/etc/passwd", "a\nb.map"}) {
         INFO(bad);
         CHECK_FALSE(ws->readable(bad));
         CHECK_FALSE(ws->writable(bad, ".map"));
@@ -140,6 +140,7 @@ TEST_CASE("Tools stay inside the configured folders", "[mcp][security]") {
     CHECK_FALSE(ws->writable("maps/ok.txt", ".map"));
     CHECK_FALSE(ws->writable("game/etmain/maps/x.map", ".map")); // the install is read-only
 #if defined(_WIN32)
+    CHECK_FALSE(ws->readable("C:/Windows/win.ini")); // elsewhere this is a name inside of the project
     CHECK_FALSE(ws->readable("maps/ok.map:stream"));
     CHECK_FALSE(ws->readable("//server/share/a.map"));
     CHECK_FALSE(ws->readable("\\\\?\\C:\\a.map"));

@@ -111,13 +111,17 @@ NavWorld NavWorld::build(const MapContent& map, const SurfaceLookup& surfaces) {
                 for (const Face& f : b->faces) ladder = ladder || kinds[f.shader].ladder;
                 const SurfaceKind first = kinds[b->faces.front().shader];
                 planes.clear();
+                double up = 0.5;
+                bool hidden = false;
                 for (std::size_t i = 0; i < b->faces.size(); ++i) {
-                    if (shape.sides[i].size() >= 3) planes.push_back(Plane::from_points(b->faces[i].points[0], b->faces[i].points[1], b->faces[i].points[2]));
+                    if (shape.sides[i].size() < 3) continue;
+                    planes.push_back(Plane::from_points(b->faces[i].points[0], b->faces[i].points[1], b->faces[i].points[2]));
+                    if (planes.back().normal.z > up) up = planes.back().normal.z, hidden = lower(map.shaders.name(b->faces[i].shader)).ends_with("common/caulk");
                 }
                 if (ladder) out.add(planes, shape.bounds, SolidKind::ladder, e.id, p->id);
                 if (kind == SolidKind::hurt) out.add(planes, shape.bounds, kind, e.id, p->id);
                 else if (first.water) out.add(planes, shape.bounds, SolidKind::water, e.id, p->id);
-                else if (first.solid) out.add(planes, shape.bounds, kind, e.id, p->id);
+                else if (first.solid) out.add(planes, shape.bounds, kind, e.id, p->id), out.solids_.back().hidden = hidden;
             } else if (const Patch* patch = p->patch()) {
                 if (!kinds[patch->shader].solid || kind == SolidKind::hurt) continue;
                 build_mesh(*p, mesh);
@@ -188,11 +192,10 @@ void NavWorld::around(double x0, double y0, double x1, double y1, F&& f) const {
     }
 }
 
-void NavWorld::column(double x, double y, std::vector<Span>& out) const {
+void NavWorld::column(double x, double y, std::vector<Span>& out, double w) const {
     out.clear();
     around(x, y, x, y, [&](std::uint32_t index) {
         const Solid& s = solids_[index];
-        constexpr double w = player::half_width;
         if (x <= s.box.min.x - w || x >= s.box.max.x + w || y <= s.box.min.y - w || y >= s.box.max.y + w) return;
         Span span{{-Aabb::inf, -Aabb::inf, -Aabb::inf}, Aabb::inf, 0, index};
         for (std::uint32_t i = s.first; i < s.first + s.count; ++i) {
@@ -215,11 +218,11 @@ void NavWorld::column(double x, double y, std::vector<Span>& out) const {
     });
 }
 
-void NavWorld::floors(const std::vector<Span>& column, std::vector<Floor>& out) const {
+void NavWorld::floors(const std::vector<Span>& column, std::vector<Floor>& out, bool on_walls) const {
     out.clear();
     for (const Span& s : column) {
         const SolidKind kind = solids_[s.solid].kind;
-        if (s.slope < player::walkable || (kind != SolidKind::solid && kind != SolidKind::built)) continue;
+        if (s.slope < player::walkable || (kind != SolidKind::solid && kind != SolidKind::built && !(on_walls && kind == SolidKind::wall))) continue;
         Floor f;
         f.z = static_cast<float>(s.high);
         if (kind == SolidKind::built) f.marks = built;

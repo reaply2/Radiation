@@ -1,7 +1,7 @@
 # Release your map
 group: Windows
 text: Makes one file for players, with everything that your map needs.
-also: Release..., Import a picture..., Own loading picture, Levelshot, Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Compile and make the pk3, pk3
+also: Release..., Import a picture..., Own loading picture, Levelshot, Objectives in the limbo screen, Limbo screen, Limbo menu, Objective texts, objdata, Make a release..., Take the loading picture, Make the command map, Command map like Counter-Strike 2, Radar, Overview, CS2, Compile and make the pk3, pk3
 
 ![The four steps of a release.](release-window.png)
 
@@ -46,6 +46,7 @@ If a new objective has no field yet, see [Objectives](objectives).
 2. Press **Take the loading picture**. It shows the compiled map, without markers. If something changed, the map is compiled first.
 3. Or press **Import a picture...** and choose a PNG, JPG or TGA file of your own. It replaces the loading picture.
 4. Press **Make the command map**. This is the map from above that players open with G. It also writes into the map which area the picture shows, so that players are drawn in the right place.
+5. Or press **Command map like Counter-Strike 2** for a drawn one. It needs no compiled map, and you see it below the buttons. Put the mouse on it to see it large.
 
 The game shows the loading picture 4 wide and 3 high. **Imported picture** says what happens to one with another shape. You can change it after the import too:
 
@@ -54,6 +55,22 @@ The game shows the loading picture 4 wide and 3 high. **Imported picture** says 
 | Fill | What is too wide or too high is cut off at both sides |
 | Show all of it | Black bars fill the rest |
 | Stretch | It is pulled into shape. Choose it for pictures that were made for the game, which are often square |
+
+### The command map like Counter-Strike 2
+
+![A made-up town with one of everything.](radar.png)
+
+| In the picture | What it is in your map |
+|---|---|
+| Dark blue to olive | Ground that players reach from a spawn point. Blue is low, olive is high |
+| Empty | Buildings, walls higher than 144 units, and everything that nobody reaches |
+| Grey | Things to hide behind, such as crates and low walls. Lighter ones are higher |
+| Stripes | A way above another one, such as a bridge |
+| Green line | Where a team begins. Spawn points close together share a zone |
+| Orange line | An objective: its `trigger_objective_info` |
+| Black line | A door |
+
+If it says that nobody can stand anywhere, place Allies or Axis on the ground first. If something is missing, players cannot get there on foot, on a ladder or with a jump. Press the button again after you changed the map.
 
 ## 4. The file for players
 

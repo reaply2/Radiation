@@ -1,8 +1,10 @@
 #include "ui/release_panel.h"
 
+#include "bots/radar.h"
 #include "core/file_io.h"
 #include "core/platform.h"
 #include "map/sky_flight.h"
+#include "map/solid.h"
 #include "ui/game_setup.h"
 #include "ui/theme.h"
 
@@ -125,13 +127,16 @@ void ReleasePanel::save_objectives() {
     });
 }
 
-void ReleasePanel::save_picture(const std::string& file, Image image, std::string shader) {
+ReleasePanel::~ReleasePanel() {
+    if (radar_) gl::DeleteTextures(1, &radar_);
+}
+void ReleasePanel::save_picture(const std::string& file, Image image, std::string shader, bool transparent) {
     ++pictures_;
-    editor_.jobs.submit("Save picture", [this, folder = play_.output() / "etmain", file, image = std::move(image), shader = std::move(shader), map = name(), &back = editor_.jobs](Job&) {
+    editor_.jobs.submit("Save picture", [this, folder = play_.output() / "etmain", file, transparent, image = std::move(image), shader = std::move(shader), map = name(), &back = editor_.jobs](Job&) {
         std::error_code ec;
         fs::create_directories(folder / "levelshots", ec);
         fs::create_directories(folder / "scripts", ec);
-        Status s = save_file(folder / "levelshots" / (file + ".tga"), encode_tga(image), {.backups = 2});
+        Status s = save_file(folder / "levelshots" / (file + ".tga"), encode_tga(image, transparent), {.backups = 2});
         if (s && !shader.empty()) s = save_file(folder / "scripts" / ("levelshots_" + map + ".shader"), shader, {.backups = 1});
         back.post_to_main([this, s, shown = path_to_utf8(folder / "levelshots" / (file + ".tga"))] {
             --pictures_;
@@ -213,15 +218,47 @@ void ReleasePanel::take_command_map() {
     o.sky = false;
     save_picture(name() + "_cc", views_.picture(above.view(size, size), o), command_map_shader(name()));
     has_map_ = true;
+    set_map_area(area);
+}
+void ReleasePanel::set_map_area(const MapArea& area) {
     // The upper left and the lower right corner. CG_ParseServerinfo and friends turn places into dots with them.
     const auto [low, high] = keys_of(area);
     const Entity& world = editor_.document().content().entities.front();
     const std::string *old_low = world.find("mapcoordsmins"), *old_high = world.find("mapcoordsmaxs");
     if (old_low && *old_low == low && old_high && *old_high == high) return;
-    editor_.edit("Set area of command map", [&, low = low, high = high](MapEdit& e) -> Status {
-        if (auto s = e.set_key(world.id, "mapcoordsmins", low); !s) return s;
-        return e.set_key(world.id, "mapcoordsmaxs", high);
+    editor_.edit("Set area of command map", [&, first = low, second = high](MapEdit& e) -> Status {
+        if (auto s = e.set_key(world.id, "mapcoordsmins", first); !s) return s;
+        return e.set_key(world.id, "mapcoordsmaxs", second);
     });
+}
+void ReleasePanel::make_radar() {
+    if (busy() || play_.busy()) return;
+    ++pictures_;
+    editor_.jobs.submit("Draw the command map", [this, map = editor_.document().content(), files = editor_.assets, version = editor_.document_version, &back = editor_.jobs](Job& job) mutable {
+        if (files) add_solids(map, *files->vfs, files->shaders);
+        const NavWorld world = NavWorld::build(map, files ? surfaces_of({files, &files->shaders}) : SurfaceLookup(surface_by_name));
+        auto made = std::make_shared<Result<Radar>>(draw_radar(world, map, back, &job));
+        back.post_to_main([this, made, version] {
+            --pictures_;
+            if (version != editor_.document_version) return; // another map is open now
+            if (!*made) {
+                if (made->error().code != ErrorCode::cancelled) editor_.report(made->error());
+                return;
+            }
+            for (const std::string& n : (*made)->notes) editor_.report(Severity::info, n);
+            show_radar((*made)->image);
+            save_picture(name() + "_cc", std::move((*made)->image), command_map_shader(name()), true);
+            has_map_ = true;
+            set_map_area((*made)->area);
+        });
+    });
+}
+void ReleasePanel::show_radar(const Image& image) {
+    if (radar_) gl::DeleteTextures(1, &radar_);
+    gl::CreateTextures(GL_TEXTURE_2D, 1, &radar_);
+    radar_of_ = editor_.document_version;
+    gl::TextureStorage2D(radar_, 1, GL_RGBA8, image.width, image.height);
+    gl::TextureSubImage2D(radar_, 0, 0, 0, image.width, image.height, GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
 }
 
 void ReleasePanel::make_package() {
@@ -399,9 +436,20 @@ void ReleasePanel::draw() {
         if (ImGui::Button("Make the command map")) make_command_map();
         tooltip("The whole map from above. It also writes into the map which area the picture shows, so that players and objectives appear in the right place.");
         ImGui::SameLine();
+        if (ImGui::Button("Command map like Counter-Strike 2")) make_radar();
+        tooltip("Draws the command map in the style of Counter-Strike 2: the ground coloured by its height, walls left out, cover in grey, green zones where teams begin, and orange zones at the objectives. It needs no compiled map.");
+        ImGui::SameLine();
         ImGui::TextColored(has_map_ ? colors::good : colors::warning, has_map_ ? "There is one." : "There is none yet.");
         ImGui::EndDisabled();
         if (shooting_) ImGui::TextDisabled("Compiling the map for the picture...");
+        if (radar_ && radar_of_ == editor_.document_version) {
+            ImGui::Image(static_cast<ImTextureID>(radar_), {unit * 12, unit * 12});
+            if (ImGui::BeginItemTooltip()) {
+                const float side = std::min(1024.0f, ImGui::GetMainViewport()->Size.y * 0.9f);
+                ImGui::Image(static_cast<ImTextureID>(radar_), {side, side});
+                ImGui::EndTooltip();
+            }
+        }
 
         ImGui::SeparatorText("4. The file for players");
         ImGui::BeginDisabled(busy() || play_.busy());

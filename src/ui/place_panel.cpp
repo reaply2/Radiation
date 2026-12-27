@@ -112,7 +112,7 @@ void PlacePanel::search(bool only_find) {
     // The server allows one question per second.
     if (std::chrono::steady_clock::now() - last_search_ < std::chrono::milliseconds(1100)) return;
     last_search_ = std::chrono::steady_clock::now();
-    start("Search a place", [this, alive = std::weak_ptr<bool>(alive_), f = fetch(), text = text, folder = executable_path().parent_path() / "data", &jobs = editor_.jobs](Job& job) mutable {
+    start("Search a place", [this, alive = std::weak_ptr<bool>(alive_), f = fetch(), query = text, folder = executable_path().parent_path() / "data", &jobs = editor_.jobs](Job& job) mutable {
         auto servers = read_place_servers(folder);
         Result<std::vector<PlaceFound>> found = servers ? Result<std::vector<PlaceFound>>(std::vector<PlaceFound>{}) : Result<std::vector<PlaceFound>>(servers.error());
         if (servers) f.servers = *servers, found = search_place(f, text, [&] { return job.cancel_requested(); });

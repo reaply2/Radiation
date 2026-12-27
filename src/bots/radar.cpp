@@ -1,0 +1,778 @@
+#include "bots/radar.h"
+
+#include "bots/nav_generate.h"
+#include "map/brush_geometry.h"
+#include "core/platform.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <unordered_map>
+#include <utility>
+
+namespace spline {
+namespace {
+
+// Measured in de_dust2_radar_psd, 1024 pixels wide.
+struct Colour {
+    float r, g, b;
+};
+constexpr Colour heights[4] = {{44, 76, 85}, {64, 85, 87}, {80, 89, 78}, {91, 102, 73}}; // lowest to highest, evenly apart
+constexpr double usual_range = 330;            // of the heights in Dust II
+constexpr Colour outline{69, 69, 69}, low_cover{89, 89, 89}, high_cover{124, 124, 124}, door_colour{18, 18, 20};
+constexpr Colour base_line{25, 176, 23}, objective_line{228, 83, 0}; // where one buys, and where the bomb goes
+constexpr float outline_width = 2.2f;          // pixels
+constexpr float glow_inside[] = {.44f, .42f, .36f, .29f, .24f, .18f, .13f, .09f, .045f, .03f, 0};
+constexpr float glow_outside[] = {.40f, .27f, .18f, .14f, .08f, .04f, 0};
+constexpr float shadow[] = {.28f, .14f, .09f, .05f, .025f, .01f, 0}; // beside something higher
+constexpr double hatch_x = 17, hatch_y = 13.5; // from one stripe to the next, along each axis
+constexpr float dash = 8, dash_gap = 9;
+
+constexpr int size = 1024, fine = 2, side = size * fine; // drawn twice as large, for smooth edges
+constexpr double fill = 0.92;                  // how much of the picture the map takes
+constexpr double highest_cover = 144;          // above the ground around it. What is higher is a wall
+constexpr double widest_thing = 256;           // with sloping sides. A wider one is ground
+constexpr double seam = 0.5;                    // closes the joints between parts of a landscape
+constexpr double platform = 256.0 * 256.0;     // one that players must jump onto is ground from this size on
+
+constexpr float none = std::numeric_limits<float>::quiet_NaN(), far_away = 1e9f;
+constexpr int beside[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+
+struct Cancelled {};
+
+float along(const float* curve, int count, float at) { // pixels from the line
+    if (at <= 0) return curve[0];
+    const int i = static_cast<int>(at);
+    return i + 1 >= count ? 0 : curve[i] + (curve[i + 1] - curve[i]) * (at - static_cast<float>(i));
+}
+Colour mix(Colour a, Colour b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
+Colour times(Colour a, float f) { return {a.r * f, a.g * f, a.b * f}; }
+Colour lighter(Colour a, float by) { return {a.r + by, a.g + by, a.b + by}; }
+
+// Where players get to, on a coarse grid with the box of a player.
+class Reach {
+public:
+    struct Node {
+        std::uint32_t cell;
+        NavWorld::Floor floor;
+        std::uint8_t state = 0; // 1 reached, 2 on top of something small
+    };
+    Reach(const NavWorld& world, JobSystem& jobs, Job* job) : world_(world), jobs_(jobs), job_(job) {}
+
+    bool run(const std::vector<SpawnPlace>& spawns) {
+        sample();
+        for (const SpawnPlace& s : spawns) {
+            for (int dy = -2; dy <= 2; ++dy) {
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const int x = column_of(s.feet.x) + dx, y = row_of(s.feet.y) + dy;
+                    if (!inside(x, y)) continue;
+                    std::uint32_t best = UINT32_MAX;
+                    for (std::uint32_t n = first_[cell(x, y)]; n < first_[cell(x, y) + 1]; ++n) {
+                        if (nodes_[n].floor.z <= s.feet.z + player::step) best = n;
+                    }
+                    if (best != UINT32_MAX && nodes_[best].floor.z > s.feet.z - 256) add(best, 1);
+                }
+            }
+        }
+        if (queue_.empty()) return false;
+        walk(1);
+        for (bool more = true; more;) {
+            if (job_ && job_->cancel_requested()) throw Cancelled{};
+            more = climb();
+            more = jump() || more;
+        }
+        return true;
+    }
+
+    Aabb bounds() const {
+        Aabb out;
+        for (const Node& n : nodes_) {
+            if (n.state != 1) continue;
+            const Vec3 p = feet(n);
+            out.add(p - Vec3{player::half_width, player::half_width, 0}), out.add(p + Vec3{player::half_width, player::half_width, 0});
+        }
+        return out;
+    }
+
+    // The heights of the reached places around each cell, sorted.
+    void spread() {
+        const int r = static_cast<int>(std::ceil((player::half_width + grid_) / grid_)) - 1;
+        const auto cells = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_);
+        near_.assign(cells, {});
+        jobs_.parallel_for(static_cast<std::size_t>(height_), 8, [&](std::size_t from, std::size_t to) {
+            for (int y = static_cast<int>(from); y < static_cast<int>(to); ++y) {
+                for (int x = 0; x < width_; ++x) {
+                    std::vector<float>& all = near_[cell(x, y)];
+                    for (int v = std::max(y - r, 0); v <= std::min(y + r, height_ - 1); ++v) {
+                        for (int u = std::max(x - r, 0); u <= std::min(x + r, width_ - 1); ++u) {
+                            for (std::uint32_t n = first_[cell(u, v)]; n < first_[cell(u, v) + 1]; ++n) if (nodes_[n].state == 1) all.push_back(nodes_[n].floor.z);
+                        }
+                    }
+                    std::sort(all.begin(), all.end());
+                    all.erase(std::unique(all.begin(), all.end(), [](float a, float b) { return b - a < 2; }), all.end());
+                    all.shrink_to_fit();
+                }
+            }
+        });
+    }
+    // The box of a player stands on the highest thing below it, so the ground at a point may be lower.
+    bool reached(double x, double y, float z, float above) const { // `above`: the next floor there
+        const int u = column_of(x), v = row_of(y);
+        if (!inside(u, v)) return false;
+        const std::vector<float>& all = near_[cell(u, v)];
+        const auto at = std::lower_bound(all.begin(), all.end(), z - 10);
+        return at != all.end() && *at <= z + 48 && *at < above - 10;
+    }
+
+private:
+    std::size_t cell(int x, int y) const { return static_cast<std::size_t>(y) * static_cast<std::size_t>(width_) + static_cast<std::size_t>(x); }
+    bool inside(int x, int y) const { return x >= 0 && y >= 0 && x < width_ && y < height_; }
+    int column_of(double x) const { return static_cast<int>(std::floor((x - x0_) / grid_ + 0.5)); }
+    int row_of(double y) const { return static_cast<int>(std::floor((y - y0_) / grid_ + 0.5)); }
+    Vec3 feet(const Node& n) const {
+        const auto w = static_cast<std::uint32_t>(width_);
+        return {x0_ + grid_ * (n.cell % w), y0_ + grid_ * (n.cell / w), n.floor.z};
+    }
+    void add(std::uint32_t n, std::uint8_t state) {
+        if (nodes_[n].state == 1 || nodes_[n].state == state) return;
+        nodes_[n].state = state;
+        queue_.push_back(n);
+    }
+
+    void sample() {
+        const Aabb& b = world_.bounds();
+        grid_ = std::clamp(std::max(b.size().x, b.size().y) / 1024, 8.0, 16.0);
+        x0_ = b.min.x, y0_ = b.min.y;
+        // At most 4096 cells along a side, for maps with something very far away.
+        grid_ = std::max(grid_, std::max(b.size().x, b.size().y) / 4096);
+        width_ = static_cast<int>(b.size().x / grid_) + 2, height_ = static_cast<int>(b.size().y / grid_) + 2;
+        std::vector<std::vector<Node>> rows(static_cast<std::size_t>(height_));
+        jobs_.parallel_for(rows.size(), 4, [&](std::size_t from, std::size_t to) {
+            std::vector<NavWorld::Span> spans;
+            std::vector<NavWorld::Floor> floors;
+            for (std::size_t y = from; y < to; ++y) {
+                if (job_ && job_->cancel_requested()) return;
+                for (int x = 0; x < width_; ++x) {
+                    world_.column(x0_ + grid_ * x, y0_ + grid_ * static_cast<double>(y), spans);
+                    if (spans.empty()) continue;
+                    world_.floors(spans, floors, true);
+                    for (const NavWorld::Floor& f : floors) rows[y].push_back({static_cast<std::uint32_t>(cell(x, static_cast<int>(y))), f});
+                }
+            }
+        });
+        if (job_ && job_->cancel_requested()) throw Cancelled{};
+        first_.assign(static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) + 1, 0);
+        for (const auto& row : rows) {
+            for (const Node& n : row) ++first_[n.cell + 1];
+            nodes_.insert(nodes_.end(), row.begin(), row.end());
+        }
+        for (std::size_t i = 1; i < first_.size(); ++i) first_[i] += first_[i - 1];
+    }
+
+    // The place where one ends up in the cell beside, or nothing.
+    std::uint32_t next(const Node& from, std::size_t to, double up) {
+        std::uint32_t best = UINT32_MAX;
+        for (std::uint32_t n = first_[to]; n < first_[to + 1]; ++n) if (nodes_[n].floor.z <= from.floor.z + up) best = n;
+        if (best == UINT32_MAX || nodes_[best].floor.z >= from.floor.z - player::step) return best;
+        // A fall. Something may be in the way, such as the wall above a room.
+        const Vec3 p = feet(nodes_[best]);
+        world_.column(p.x, p.y, spans_);
+        for (const NavWorld::Span& s : spans_) {
+            if (world_.solids()[s.solid].kind == SolidKind::solid && s.high > p.z + 0.5 && s.low[2] < from.floor.z) return UINT32_MAX;
+        }
+        return best;
+    }
+
+    void walk(std::uint8_t state, std::vector<std::uint32_t>* visited = nullptr) {
+        while (!queue_.empty()) {
+            const std::uint32_t n = queue_.back();
+            queue_.pop_back();
+            if (visited) visited->push_back(n);
+            const Node at = nodes_[n];
+            const int x = static_cast<int>(at.cell % static_cast<std::uint32_t>(width_)), y = static_cast<int>(at.cell / static_cast<std::uint32_t>(width_));
+            const double up = at.floor.marks & NavWorld::deep_water ? 128 : player::step;
+            for (const auto& d : beside) {
+                if (!inside(x + d[0], y + d[1])) continue;
+                const std::uint32_t to = next(at, cell(x + d[0], y + d[1]), up);
+                if (to != UINT32_MAX) add(to, state);
+            }
+        }
+    }
+
+    bool climb() {
+        bool more = false;
+        for (const NavWorld::Solid& s : world_.solids()) {
+            if (s.kind != SolidKind::ladder) continue;
+            const double r = player::half_width + grid_;
+            std::vector<std::uint32_t> all;
+            bool any = false;
+            for (int y = std::max(row_of(s.box.min.y - r), 0); y <= std::min(row_of(s.box.max.y + r), height_ - 1); ++y) {
+                for (int x = std::max(column_of(s.box.min.x - r), 0); x <= std::min(column_of(s.box.max.x + r), width_ - 1); ++x) {
+                    for (std::uint32_t n = first_[cell(x, y)]; n < first_[cell(x, y) + 1]; ++n) {
+                        if (nodes_[n].floor.z < s.box.min.z - 32 || nodes_[n].floor.z > s.box.max.z + 32) continue;
+                        any |= nodes_[n].state == 1;
+                        if (nodes_[n].state != 1) all.push_back(n);
+                    }
+                }
+            }
+            if (!any || all.empty()) continue;
+            more = true;
+            for (const std::uint32_t n : all) add(n, 1);
+            walk(1);
+        }
+        return more;
+    }
+
+    // Onto things that are too high for a step. A crate stays a thing, and a large platform is ground.
+    bool jump() {
+        bool more = false;
+        std::vector<std::uint32_t> island;
+        for (std::uint32_t n = 0; n < nodes_.size(); ++n) {
+            if (nodes_[n].state == 0) continue;
+            const Node at = nodes_[n];
+            const int x = static_cast<int>(at.cell % static_cast<std::uint32_t>(width_)), y = static_cast<int>(at.cell / static_cast<std::uint32_t>(width_));
+            for (const auto& d : beside) {
+                if (!inside(x + d[0], y + d[1])) continue;
+                const std::uint32_t to = next(at, cell(x + d[0], y + d[1]), player::jump);
+                if (to == UINT32_MAX || nodes_[to].state != 0) continue;
+                more = true;
+                island.clear();
+                add(to, 2);
+                walk(2, &island);
+                if (static_cast<double>(island.size()) * grid_ * grid_ < platform) continue;
+                for (const std::uint32_t i : island) nodes_[i].state = 1;
+            }
+        }
+        return more;
+    }
+
+    const NavWorld& world_;
+    JobSystem& jobs_;
+    Job* job_;
+    double grid_ = 16, x0_ = 0, y0_ = 0;
+    int width_ = 0, height_ = 0;
+    std::vector<Node> nodes_; // by cell, and from below
+    std::vector<std::uint32_t> first_, queue_;
+    std::vector<std::vector<float>> near_;
+    std::vector<NavWorld::Span> spans_;
+};
+
+// A zone with a coloured line: where a team begins, or an objective.
+struct Zone {
+    std::vector<Plane> planes; // upright sides
+    double low = 0, high = 0;
+    bool objective = false;
+};
+
+double number_of(const Entity& e, const char* key) {
+    const std::string* text = e.find(key);
+    return text ? std::atof(text->c_str()) : 0;
+}
+
+std::vector<Zone> zones_of(const MapContent& map, const std::vector<SpawnPlace>& spawns) {
+    std::vector<Zone> out;
+    // Spawn points of one team that are close together share a zone.
+    std::vector<int> group(spawns.size(), -1);
+    int groups = 0;
+    for (std::size_t i = 0; i < spawns.size(); ++i) {
+        if (group[i] >= 0) continue;
+        std::vector<std::size_t> open{i};
+        group[i] = groups;
+        Aabb box;
+        while (!open.empty()) {
+            const std::size_t a = open.back();
+            open.pop_back();
+            box.add(spawns[a].feet);
+            for (std::size_t b = 0; b < spawns.size(); ++b) {
+                const Vec3 d = spawns[b].feet - spawns[a].feet;
+                if (group[b] >= 0 || spawns[b].teams != spawns[a].teams || std::hypot(d.x, d.y) > 320 || std::abs(d.z) > 96) continue;
+                group[b] = groups;
+                open.push_back(b);
+            }
+        }
+        ++groups;
+        Zone z;
+        constexpr double room = 64;
+        z.planes = {{{1, 0, 0}, box.max.x + room}, {{-1, 0, 0}, -box.min.x + room}, {{0, 1, 0}, box.max.y + room}, {{0, -1, 0}, -box.min.y + room}};
+        z.low = box.min.z - 72, z.high = box.max.z + 72;
+        out.push_back(std::move(z));
+    }
+    std::unordered_map<std::string, const Entity*> names;
+    for (const Entity& e : map.entities) {
+        if (const std::string* name = e.find("targetname")) names.emplace(ascii_lower(*name), &e);
+    }
+    for (const Entity& e : map.entities) {
+        if (!iequals(e.classname(), "trigger_objective_info")) continue;
+        // TANK 8, IS_HEALTHAMMOCABINET 32 and IS_COMMANDPOST 64, see SP_trigger_objective_info in g_trigger.c.
+        if (static_cast<int>(number_of(e, "spawnflags")) & (8 | 32 | 64)) continue;
+        // Small things to build, such as a nest for a machine gun, are no goal of the attack.
+        if (const std::string* target = e.find("target")) {
+            const auto to = names.find(ascii_lower(*target));
+            if (to != names.end() && iequals(to->second->classname(), "func_constructible") && number_of(*to->second, "constructible_class") < 2) continue;
+        }
+        for (const PrimitivePtr& p : e.primitives) {
+            const Brush* b = p->brush();
+            if (!b) continue;
+            const BrushShape shape = build_shape(*b);
+            if (!shape.usable()) continue;
+            Zone z;
+            z.objective = true;
+            z.low = shape.bounds.min.z - 32, z.high = shape.bounds.max.z;
+            for (std::size_t i = 0; i < b->faces.size(); ++i) {
+                if (shape.sides[i].size() < 3) continue;
+                const Plane plane = Plane::from_points(b->faces[i].points[0], b->faces[i].points[1], b->faces[i].points[2]);
+                if (std::abs(plane.normal.z) < 0.01) z.planes.push_back(plane);
+            }
+            out.push_back(std::move(z));
+        }
+    }
+    return out;
+}
+
+using Grid = std::vector<float>;
+
+class Painter {
+public:
+    Painter(const NavWorld& world, const Reach& reach, const MapArea& area, JobSystem& jobs, Job* job) : world_(world), reach_(reach), area_(area), jobs_(jobs), job_(job), unit_((area.right - area.left) / side) {}
+
+    void run(const std::vector<Zone>& zones, Radar& out) {
+        find_ground();
+        close_joints();
+        find_cover();
+        clean();
+        measure();
+        choose_heights();
+        paint();
+        for (const Zone& z : zones) {
+            if (draw_zone(z)) ++(z.objective ? out.objectives : out.bases);
+        }
+        doors();
+        finish(out.image);
+    }
+
+private:
+    enum Kind : std::uint8_t { nothing, path, cover, wall };
+    static constexpr std::size_t count = static_cast<std::size_t>(side) * side;
+    static std::size_t at(int x, int y) { return static_cast<std::size_t>(y) * side + static_cast<std::size_t>(x); }
+    static bool inside(int x, int y) { return x >= 0 && y >= 0 && x < side && y < side; }
+    double world_x(int x) const { return area_.left + (x + 0.5) * unit_; }
+    double world_y(int y) const { return area_.top - (y + 0.5) * unit_; }
+    void rows(const std::function<void(int)>& body) {
+        if (job_ && job_->cancel_requested()) throw Cancelled{};
+        jobs_.parallel_for(side, 16, [&](std::size_t from, std::size_t to) {
+            for (std::size_t y = from; y < to; ++y) body(static_cast<int>(y));
+        });
+    }
+
+    void find_ground() {
+        kind_.assign(count, nothing), top_.assign(count, none), below_.assign(count, none), steep_.assign(count, 1), rise_.assign(count, 0);
+        jobs_.parallel_for(side, 16, [&](std::size_t from, std::size_t to) {
+            std::vector<NavWorld::Span> spans;
+            std::vector<NavWorld::Floor> floors;
+            for (int y = static_cast<int>(from); y < static_cast<int>(to); ++y) {
+                if (job_ && job_->cancel_requested()) return;
+                for (int x = 0; x < side; ++x) {
+                    const double wx = world_x(x), wy = world_y(y);
+                    world_.column(wx, wy, spans, seam);
+                    if (spans.empty()) continue;
+                    world_.floors(spans, floors, true);
+                    const std::size_t i = at(x, y);
+                    float above = far_away;
+                    for (auto f = floors.rbegin(); f != floors.rend(); ++f) {
+                        if (!reach_.reached(wx, wy, f->z, std::exchange(above, f->z))) continue;
+                        if (std::isnan(top_[i])) {
+                            top_[i] = f->z, kind_[i] = path;
+                            // A wall that can be blown up stands on the ground, and a landscape that can be is above another one.
+                            for (const NavWorld::Span& s : spans) {
+                                if (world_.solids()[s.solid].kind == SolidKind::wall && s.high > f->z + 8 && s.low[0] + player::heights[0] < f->z + 24) kind_[i] = cover, rise_[i] = static_cast<float>(s.high) - f->z;
+                            }
+                            for (const NavWorld::Span& s : spans) if (std::abs(s.high - f->z) < 1 && s.slope > 0) steep_[i] = static_cast<float>(s.slope);
+                        } else if (top_[i] - f->z > 56 && f->stance == 0 && std::none_of(spans.begin(), spans.end(), [&](const NavWorld::Span& s) { return world_.solids()[s.solid].hidden && std::abs(s.high - f->z) < 1; })) {
+                            // No low space below a floor, and nothing that players should not see.
+                            below_[i] = f->z;
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        if (job_ && job_->cancel_requested()) throw Cancelled{};
+    }
+
+    // The joints between the parts of a landscape, which are steep for a cell or two.
+    void close_joints() {
+        std::vector<std::pair<std::size_t, std::size_t>> found; // and the ground beside
+        std::vector<NavWorld::Span> spans;
+        for (int y = 2; y < side - 2; ++y) {
+            for (int x = 2; x < side - 2; ++x) {
+                if (kind_[at(x, y)] == path) continue;
+                for (int d = 0; d < 8; d += 2) {
+                    const auto beside_it = [&](int sign) {
+                        for (int n = 1; n <= 2; ++n) {
+                            const std::size_t i = at(x + sign * n * beside[d][0], y + sign * n * beside[d][1]);
+                            if (kind_[i] == path) return i;
+                        }
+                        return count;
+                    };
+                    const std::size_t a = beside_it(1), b = beside_it(-1);
+                    if (a == count || b == count || std::abs(top_[a] - top_[b]) > 24) continue;
+                    const double z = std::max(top_[a], top_[b]);
+                    world_.column(world_x(x), world_y(y), spans, 0);
+                    // A thin wall stays.
+                    if (std::none_of(spans.begin(), spans.end(), [&](const NavWorld::Span& s) { return s.high > z + 8 && s.low[0] + player::heights[0] < z + 40 && world_.solids()[s.solid].kind != SolidKind::water; })) found.emplace_back(at(x, y), a);
+                    break;
+                }
+            }
+        }
+        for (const auto& [i, a] : found) kind_[i] = path, top_[i] = top_[a], below_[i] = below_[a], steep_[i] = steep_[a];
+    }
+
+    // From the ground outwards: what stands on it and is not too high.
+    void find_cover() {
+        std::unordered_map<ObjectId, Aabb> objects;
+        for (const NavWorld::Solid& s : world_.solids()) objects[s.object].add(s.box);
+        struct Open {
+            std::uint32_t cell;
+            float ground, beside; // where it began, and the height of the cell before
+        };
+        std::vector<Open> open;
+        std::vector<NavWorld::Span> spans;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                if (kind_[at(x, y)] != path) continue;
+                const float z = top_[at(x, y)];
+                for (const auto& d : beside) {
+                    if (!inside(x + d[0], y + d[1])) continue;
+                    const std::size_t to = at(x + d[0], y + d[1]);
+                    if (kind_[to] == nothing || top_[to] < z - 40) open.push_back({static_cast<std::uint32_t>(to), z, z});
+                }
+            }
+        }
+        for (std::size_t next = 0; next < open.size(); ++next) {
+            const auto [i, z, last] = open[next];
+            if (kind_[i] == cover || (kind_[i] == path && top_[i] >= z - 40)) continue;
+            const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+            world_.column(world_x(x), world_y(y), spans, seam);
+            const auto go_on = [&, ground = z](double height) {
+                for (const auto& d : beside) {
+                    if (inside(x + d[0], y + d[1])) open.push_back({static_cast<std::uint32_t>(at(x + d[0], y + d[1])), ground, static_cast<float>(height)});
+                }
+            };
+            // The ground itself goes on, only too steep to walk on.
+            const NavWorld::Span* hill = nullptr;
+            for (const NavWorld::Span& s : spans) {
+                const NavWorld::Solid& solid = world_.solids()[s.solid];
+                if ((solid.kind != SolidKind::solid && solid.kind != SolidKind::wall) || s.slope < 0.2 || (hill && s.high <= hill->high)) continue;
+                const Vec3 extent = objects[solid.object].size();
+                if (std::max(extent.x, extent.y) >= 128) hill = &s;
+            }
+            if (hill && hill->slope < player::walkable && std::abs(hill->high - z) <= highest_cover &&
+                std::abs(hill->high - last) <= 4 + 1.5 * unit_ * std::sqrt(1 / (hill->slope * hill->slope) - 1)) {
+                below_[i] = kind_[i] == path && hill->high - top_[i] > player::heights[0] ? top_[i] : none;
+                kind_[i] = path, top_[i] = static_cast<float>(hill->high), steep_[i] = static_cast<float>(hill->slope);
+                go_on(hill->high);
+                continue;
+            }
+            double top = z;
+            double slope = 1;
+            ObjectId object = 0;
+            bool found = false;
+            for (bool more = true; more;) {
+                more = false;
+                for (const NavWorld::Span& s : spans) {
+                    const SolidKind kind = world_.solids()[s.solid].kind;
+                    if (kind != SolidKind::solid && kind != SolidKind::wall) continue;
+                    // Something that hangs above the head is no cover, and small gaps between parts do not count.
+                    const double bottom = s.low[0] + player::heights[0], under = found ? top + 8 : z + 40;
+                    if (s.high <= top + 4 || bottom > under) continue;
+                    top = s.high, slope = s.slope, object = world_.solids()[s.solid].object, found = more = true;
+                }
+            }
+            if (!found || top - z > highest_cover) continue;
+            const Vec3 extent = objects[object].size();
+            if (slope < player::walkable && std::max(extent.x, extent.y) > widest_thing) continue;
+            kind_[i] = cover, top_[i] = static_cast<float>(top), below_[i] = none, steep_[i] = 1, rise_[i] = static_cast<float>(top - z);
+            go_on(top);
+        }
+    }
+
+    // Specks go, and long thin things are walls, which are darker.
+    void clean() {
+        std::vector<std::uint8_t> seen(count, 0);
+        std::vector<std::uint32_t> part;
+        const auto parts = [&](auto same, auto then) {
+            std::fill(seen.begin(), seen.end(), std::uint8_t{0});
+            for (std::size_t s = 0; s < count; ++s) {
+                if (seen[s] || !same(s)) continue;
+                part.assign(1, static_cast<std::uint32_t>(s));
+                seen[s] = 1;
+                int x0 = side, x1 = 0, y0 = side, y1 = 0;
+                for (std::size_t n = 0; n < part.size(); ++n) {
+                    const int x = static_cast<int>(part[n] % side), y = static_cast<int>(part[n] / side);
+                    x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+                    for (int d = 0; d < 4; ++d) {
+                        if (!inside(x + beside[d][0], y + beside[d][1])) continue;
+                        const std::size_t to = at(x + beside[d][0], y + beside[d][1]);
+                        if (seen[to] || !same(to)) continue;
+                        seen[to] = 1;
+                        part.push_back(static_cast<std::uint32_t>(to));
+                    }
+                }
+                then(std::hypot(x1 - x0 + 1, y1 - y0 + 1));
+            }
+        };
+        const double speck = 24 * 24 / (unit_ * unit_);
+        parts([&](std::size_t i) { return !std::isnan(below_[i]); }, [&](double) {
+            if (static_cast<double>(part.size()) < 2 * speck) for (const std::uint32_t i : part) below_[i] = none;
+        });
+        parts([&](std::size_t i) { return kind_[i] != nothing; }, [&](double) {
+            if (static_cast<double>(part.size()) < 4 * speck) for (const std::uint32_t i : part) kind_[i] = nothing;
+        });
+        small_.assign(count, 0);
+        parts([&](std::size_t i) { return kind_[i] == nothing; }, [&](double) {
+            if (static_cast<double>(part.size()) < 16 * speck) for (const std::uint32_t i : part) small_[i] = 1;
+        });
+        parts([&](std::size_t i) { return kind_[i] == cover; }, [&](double length) {
+            if (length * unit_ > 160 && static_cast<double>(part.size()) < 0.14 * length * length) for (const std::uint32_t i : part) kind_[i] = wall;
+        });
+    }
+
+    // Two passes over the picture, for the distance to the nearest zero, in cells.
+    static void distances(Grid& d) {
+        const auto take = [&](int x, int y, int u, int v, float cost) {
+            if (inside(u, v)) d[at(x, y)] = std::min(d[at(x, y)], d[at(u, v)] + cost);
+        };
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) take(x, y, x - 1, y, 1), take(x, y, x, y - 1, 1), take(x, y, x - 1, y - 1, 1.414f), take(x, y, x + 1, y - 1, 1.414f);
+        }
+        for (int y = side - 1; y >= 0; --y) {
+            for (int x = side - 1; x >= 0; --x) take(x, y, x + 1, y, 1), take(x, y, x, y + 1, 1), take(x, y, x + 1, y + 1, 1.414f), take(x, y, x - 1, y + 1, 1.414f);
+        }
+    }
+
+    // How much higher one cell is than the slope of the ground explains.
+    float edge(std::size_t low, std::size_t high) const {
+        const float up = top_[high] - top_[low], s = std::min(steep_[low], steep_[high]);
+        const float slope = static_cast<float>(unit_) * std::sqrt(std::max(0.0f, 1 / (s * s) - 1)) * 1.5f;
+        return up > 4 + slope ? up : 0;
+    }
+
+    void measure() {
+        out_.assign(count, 0), in_.assign(count, 0);
+        for (std::size_t i = 0; i < count; ++i) out_[i] = kind_[i] == nothing ? far_away : 0, in_[i] = kind_[i] == nothing ? 0 : far_away;
+        distances(out_), distances(in_);
+        edge_.assign(count, 0);
+        for (std::size_t i = 0; i < count; ++i) edge_[i] = kind_[i] == nothing && !small_[i] ? 0 : far_away;
+        distances(edge_);
+        // Shadows start beside something higher and stop at the next edge.
+        shade_.assign(count, 0), rim_.assign(count, 0);
+        std::vector<std::uint32_t> now, then;
+        std::vector<float> strength(count, 0);
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const std::size_t i = at(x, y);
+                if (kind_[i] == nothing) continue;
+                for (int d = 0; d < 4; ++d) {
+                    if (!inside(x + beside[d][0], y + beside[d][1])) continue;
+                    const std::size_t j = at(x + beside[d][0], y + beside[d][1]);
+                    if (kind_[j] == nothing) continue;
+                    if (const float up = edge(i, j); up > 0) strength[i] = std::max(strength[i], std::clamp(0.55f + up / 60, 0.0f, up > 96 ? 1.3f : 1.0f));
+                    if (edge(j, i) > 0) rim_[i] = 1;
+                }
+                if (strength[i] > 0) now.push_back(static_cast<std::uint32_t>(i));
+            }
+        }
+        constexpr int length = static_cast<int>(std::size(shadow));
+        for (int step = 0; step < (length - 1) * fine && !now.empty(); ++step) {
+            for (const std::uint32_t i : now) shade_[i] = std::max(shade_[i], strength[i] * along(shadow, length, static_cast<float>(step) / fine));
+            then.clear();
+            for (const std::uint32_t i : now) {
+                const int x = static_cast<int>(i % side), y = static_cast<int>(i / side);
+                // Straight and slanted in turn, so that it becomes round.
+                for (int d = 0; d < (step % 2 ? 8 : 4); ++d) {
+                    if (!inside(x + beside[d][0], y + beside[d][1])) continue;
+                    const std::size_t j = at(x + beside[d][0], y + beside[d][1]);
+                    if (kind_[j] == nothing || strength[j] > 0 || edge(i, j) > 0 || edge(j, i) > 0) continue;
+                    strength[j] = strength[i];
+                    then.push_back(static_cast<std::uint32_t>(j));
+                }
+            }
+            now.swap(then);
+        }
+    }
+
+    void choose_heights() {
+        std::vector<float> all;
+        for (std::size_t i = 0; i < count; i += 7) if (kind_[i] == path) all.push_back(top_[i]);
+        if (all.empty()) return;
+        std::sort(all.begin(), all.end());
+        const auto part = [&](double t) { return all[static_cast<std::size_t>(t * static_cast<double>(all.size() - 1))]; };
+        const double low = part(0.02), high = part(0.98), middle = part(0.5);
+        range_ = std::max(usual_range, high - low);
+        // The usual height gets the second colour, as in Dust II, when all others still fit.
+        lowest_ = std::clamp(middle - range_ / 3, high - range_, low);
+    }
+    Colour of_height(float z) const {
+        const double t = std::clamp((z - lowest_) / range_, 0.0, 1.0) * 3;
+        const int i = std::min(static_cast<int>(t), 2);
+        return mix(heights[i], heights[i + 1], static_cast<float>(t - i));
+    }
+
+    void paint() {
+        colour_.assign(count, {0, 0, 0}), alpha_.assign(count, 0);
+        rows([&](int y) {
+            for (int x = 0; x < side; ++x) {
+                const std::size_t i = at(x, y);
+                // Half of the line is outside of the ground, so that narrow ways stay as wide as they are.
+                constexpr float half = outline_width / 2 * fine;
+                if (out_[i] > half) continue;
+                alpha_[i] = 1;
+                if (kind_[i] == nothing || in_[i] <= half) {
+                    colour_[i] = outline;
+                    continue;
+                }
+                Colour c = of_height(top_[i]);
+                if (kind_[i] == path) {
+                    if (!std::isnan(below_[i])) {
+                        // Stripes of the way below. They rise to the right.
+                        const double t = x / (hatch_x * fine) + y / (hatch_y * fine), s = t - std::floor(t);
+                        constexpr double line = 0.09;
+                        if (s < 0.5) c = lighter(of_height(below_[i]), s > 0.5 - line ? -4.0f : 0.0f);
+                        else c = lighter(c, s < 0.5 + line ? 5.0f : 0.0f);
+                    }
+                    c = times(c, 1 - shade_[i]);
+                    if (rim_[i]) c = lighter(c, 3);
+                } else {
+                    c = times(kind_[i] == wall ? low_cover : mix(low_cover, high_cover, std::clamp((rise_[i] - 24) / 40, 0.0f, 1.0f)), 1 - shade_[i] * 0.5f);
+                    if (rim_[i]) c = lighter(c, 9);
+                }
+                if (in_[i] <= half + fine) c = lighter(c, 6); // a light edge along the line
+                colour_[i] = c;
+            }
+        });
+    }
+
+    // On the ground and not on the line around it. Small holes, such as posts, do not count.
+    bool filled(int x, int y) const { return edge_[at(x, y)] > (outline_width / 2 + 0.5f) * fine; }
+    bool draw_zone(const Zone& zone) {
+        const auto fits = [&](float z) { return z >= zone.low - 64 && z <= zone.high + 64; };
+        Grid in(count, 0), out(count, far_away);
+        std::size_t cells = 0;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const std::size_t i = at(x, y);
+                if (!filled(x, y)) continue;
+                const bool on = kind_[i] == nothing || in_[i] <= outline_width * fine || fits(top_[i]) || (kind_[i] != path && top_[i] - highest_cover <= zone.high && top_[i] >= zone.low) || fits(below_[i]);
+                const Vec3 p{world_x(x), world_y(y), 0};
+                if (!on || !std::all_of(zone.planes.begin(), zone.planes.end(), [&](const Plane& side_of) { return side_of.distance_to(p) <= 0; })) continue;
+                in[i] = far_away, out[i] = 0;
+                ++cells;
+            }
+        }
+        if (static_cast<double>(cells) < 16) return false;
+        distances(in), distances(out);
+        const Colour line = zone.objective ? objective_line : base_line;
+        rows([&](int y) {
+            for (int x = 0; x < side; ++x) {
+                const std::size_t i = at(x, y);
+                // Things to hide behind stand on it.
+                if (kind_[i] != path || in_[i] <= outline_width / 2 * fine) continue;
+                const bool within = in[i] > 0;
+                const float d = (within ? in[i] : out[i]) / fine;
+                const float width = zone.objective ? 1.5f : 2.0f, glow = zone.objective ? 0.75f : 1.0f; // the orange one is finer
+                float t = 0;
+                if (!within) t = along(glow_outside, static_cast<int>(std::size(glow_outside)), d - 0.5f) * glow;
+                else if (d > width) t = along(glow_inside, static_cast<int>(std::size(glow_inside)), d - width) * glow;
+                else t = 1;
+                // The zone of a lower way below a higher one has a dashed line.
+                if (t == 1 && !fits(top_[i]) && std::fmod(static_cast<float>(x + y) / fine, dash + dash_gap) > dash) t = glow_inside[0];
+                if (t > 0) colour_[i] = mix(colour_[i], line, t);
+            }
+        });
+        return true;
+    }
+
+    void doors() {
+        for (const NavWorld::Solid& s : world_.solids()) {
+            const Vec3 e = s.box.size();
+            if (s.kind != SolidKind::door || std::min(e.x, e.y) > 32) continue;
+            const auto column = [&](double x) { return static_cast<int>(std::floor((x - area_.left) / unit_)); };
+            const auto row = [&](double y) { return static_cast<int>(std::floor((area_.top - y) / unit_)); };
+            std::vector<NavWorld::Span> spans;
+            for (int y = std::max(row(s.box.max.y) - 1, 0); y <= std::min(row(s.box.min.y) + 1, side - 1); ++y) {
+                for (int x = std::max(column(s.box.min.x) - 1, 0); x <= std::min(column(s.box.max.x) + 1, side - 1); ++x) {
+                    const std::size_t i = at(x, y);
+                    if (kind_[i] != path || top_[i] < s.box.min.z - 40 || top_[i] > s.box.max.z) continue;
+                    // At least one pixel wide
+                    world_.column(world_x(x), world_y(y), spans, std::max(0.0, fine * unit_ / 2 - std::min(e.x, e.y) / 2));
+                    if (std::any_of(spans.begin(), spans.end(), [&](const NavWorld::Span& p) { return &world_.solids()[p.solid] == &s; })) colour_[i] = door_colour;
+                }
+            }
+        }
+    }
+
+    void finish(Image& out) const {
+        out.width = out.height = size;
+        out.has_alpha = true;
+        out.rgba.assign(static_cast<std::size_t>(size) * size * 4, 0);
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                Colour sum{0, 0, 0};
+                float a = 0;
+                for (int v = 0; v < fine; ++v) {
+                    for (int u = 0; u < fine; ++u) {
+                        const std::size_t i = at(x * fine + u, y * fine + v);
+                        sum = {sum.r + colour_[i].r * alpha_[i], sum.g + colour_[i].g * alpha_[i], sum.b + colour_[i].b * alpha_[i]}, a += alpha_[i];
+                    }
+                }
+                if (a <= 0) continue;
+                std::uint8_t* p = out.rgba.data() + (static_cast<std::size_t>(y) * size + static_cast<std::size_t>(x)) * 4;
+                const auto byte = [](float v) { return static_cast<std::uint8_t>(std::clamp(v + 0.5f, 0.0f, 255.0f)); };
+                p[0] = byte(sum.r / a), p[1] = byte(sum.g / a), p[2] = byte(sum.b / a), p[3] = byte(a / (fine * fine) * 255);
+            }
+        }
+    }
+
+    const NavWorld& world_;
+    const Reach& reach_;
+    MapArea area_;
+    JobSystem& jobs_;
+    Job* job_;
+    double unit_; // of the map, for one cell
+    std::vector<std::uint8_t> kind_, rim_, small_;
+    Grid top_, below_; // heights: what one sees from above, and a way below it
+    Grid steep_;       // z of the normal
+    Grid rise_;        // of cover, above the ground
+    Grid in_, out_;    // to the end of the ground, from inside and from outside
+    Grid edge_;        // from inside, past small holes
+    Grid shade_, alpha_;
+    std::vector<Colour> colour_;
+    double lowest_ = 0, range_ = usual_range;
+};
+
+} // namespace
+
+Result<Radar> draw_radar(const NavWorld& world, const MapContent& map, JobSystem& jobs, Job* job) {
+    try {
+        if (world.solids().empty()) return Error{ErrorCode::invalid_argument, "the map has no solid brushes yet.", "", "Build a room first."};
+        const std::vector<SpawnPlace> spawns = spawn_places(map);
+        if (spawns.empty()) return Error{ErrorCode::invalid_argument, "the map has no spawn point.", "", "Place Allies or Axis first. The picture shows what players reach from there."};
+        Reach reach(world, jobs, job);
+        if (!reach.run(spawns)) return Error{ErrorCode::invalid_argument, "no spawn point has a floor below.", "", "Move the spawn points onto the ground."};
+        if (job) job->report(0.3f, "Drawing");
+        const Aabb box = reach.bounds();
+        Radar out;
+        const double half = std::ceil(std::max({box.size().x, box.size().y, 256.0}) / fill / 2 / 8) * 8, x = std::round(box.center().x / 8) * 8, y = std::round(box.center().y / 8) * 8;
+        out.area = {x - half, y + half, x + half, y - half};
+        reach.spread();
+        Painter painter(world, reach, out.area, jobs, job);
+        painter.run(zones_of(map, spawns), out);
+        if (out.objectives == 0) out.notes.push_back("The map has no objectives with a trigger_objective_info, so no orange zone is drawn.");
+        return out;
+    } catch (const Cancelled&) {
+        return Error{ErrorCode::cancelled, "the picture was cancelled.", "", ""};
+    }
+}
+
+} // namespace spline

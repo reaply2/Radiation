@@ -5205,6 +5205,56 @@ TEST_CASE("The Release window writes what the limbo screen says", "[window][rele
     CHECK(w.dir.read("beach.objdata") == "wm_objective_axis_desc nine \"a\"\n");
 }
 
+TEST_CASE("The command map in the style of Counter-Strike 2 needs one click", "[window][release]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    editor.save(w.dir / "style.map", true);
+    w.app->settle(5);
+    ReleasePanel& release = w.app->workbench().release();
+    w.run("file.release");
+    w.app->settle(2);
+    const auto wait = [&] {
+        for (int i = 0; i < 400 && release.busy(); ++i) w.app->settle(0.05);
+        w.app->settle(0.2);
+    };
+    const Entity& world = editor.document().content().entities.front();
+    const auto file = [&] {
+        for (const auto& e : std::filesystem::recursive_directory_iterator(w.app->workbench().play().output())) {
+            if (e.path().filename() == "style_cc.tga") return e.path();
+        }
+        return std::filesystem::path();
+    };
+    // Without a spawn point it says why, and changes nothing.
+    std::error_code ec;
+    if (const auto old = file(); !old.empty()) std::filesystem::remove(old, ec);
+    release.make_radar();
+    wait();
+    CHECK(file().empty());
+    CHECK_FALSE(world.find("mapcoordsmins"));
+    REQUIRE(editor.edit("Add", [](MapEdit& e) -> Status {
+        for (const char* name : {"team_CTF_redspawn", "team_CTF_bluespawn"}) {
+            const auto id = e.add_entity(name);
+            if (!id) return id.error();
+            if (auto s = e.set_key(*id, "origin", name[9] == 'r' ? "-30 64 96" : "30 64 96"); !s) return s;
+        }
+        return {};
+    }));
+    release.make_radar();
+    wait();
+    const auto made = file();
+    REQUIRE_FALSE(made.empty());
+    const auto data = read_file(made, 16u << 20);
+    REQUIRE(data);
+    CHECK(static_cast<int>((*data)[16]) == 32); // bits for one pixel, so with transparency
+    CHECK(std::filesystem::exists(made.parent_path().parent_path() / "scripts/levelshots_style.shader"));
+    const Entity& now = editor.document().content().entities.front();
+    CHECK(now.find("mapcoordsmins"));
+    CHECK(now.find("mapcoordsmaxs"));
+    if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/release_radar.png").c_str());
+    editor.undo();
+    CHECK_FALSE(editor.document().content().entities.front().find("mapcoordsmins"));
+}
+
 TEST_CASE("The window opens where it was, if that is still on a screen", "[window][place]") {
     const std::vector<ScreenArea> two{{0, 0, 1920, 1040}, {-1280, 200, 1280, 984}};
     const auto place = [&](WindowPlace p) { return place_on_screens(p, two); };

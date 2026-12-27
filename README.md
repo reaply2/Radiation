@@ -38,7 +38,7 @@
 ### Finish and play
 - **Play** compiles the map and starts the game in it.
 - **Problems** finds holes, missing textures and limits of the game, and a click goes to the place.
-- **Release** writes the text for the limbo screen, makes the loading picture and the command map, and packs one pk3 with everything it needs.
+- **Release** writes the text for the limbo screen, makes the loading picture and the command map (also in the style of Counter-Strike 2), and packs one pk3 with everything it needs.
 - See the compiled light, and what the game draws, inside of the editor.
 
 ### Assets

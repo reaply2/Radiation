@@ -2380,7 +2380,7 @@ void ScriptPanel::draw_names(float width) {
                 if (ImGui::Selectable("shared by all scripts", v.owner.empty())) change([&](GraphVariable& x) { x.owner.clear(); });
                 std::set<std::string> owners;
                 for (const auto& [name, events] : blocks) {
-                    if (!name.empty() && owners.insert(ascii_lower(name)).second && ImGui::Selectable(name.c_str(), iequals(name, v.owner))) change([&, name = name](GraphVariable& x) { x.owner = name; });
+                    if (!name.empty() && owners.insert(ascii_lower(name)).second && ImGui::Selectable(name.c_str(), iequals(name, v.owner))) change([&, owner = name](GraphVariable& x) { x.owner = owner; });
                 }
                 ImGui::EndCombo();
             }
