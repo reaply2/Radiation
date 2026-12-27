@@ -71,6 +71,9 @@ file(COPY_FILE ${zlib}/zlib.h ${CMAKE_BINARY_DIR}/zlib/zlib.h ONLY_IF_DIFFERENT)
 file(GLOB zlib_files ${zlib}/*.c)
 add_library(zlib STATIC ${zlib_files})
 target_include_directories(zlib PUBLIC ${CMAKE_BINARY_DIR}/zlib PRIVATE ${zlib})
+if(NOT WIN32)
+    target_compile_options(zlib PRIVATE -include unistd.h) # its own configure script would find that
+endif()
 
 set(assimp ${NETRADIANT}/libs/assimp)
 add_library(assimp STATIC ${assimp_files})
