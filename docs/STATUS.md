@@ -119,7 +119,8 @@ Last update: 2026-12-26. Milestones 1 (Foundation), 2 (See a map), 3 (Edit a map
 - **Pasting into NetRadiant** and its shortcuts were not tried in NetRadiant. The shortcuts come from its source.
 - **A crash of the real program:** recovery is tested with a copy left behind by a made-up program, not by ending the editor by force.
 - **Sound output, OGG with a real file, a real large ET map, Intel graphics:** as in milestone 2.
-- **Linux:** nothing was built or run there, so the thread sanitizer was not used either. GCC 15 on Windows compiles the files without warnings.
+- **Linux:** GitHub builds it in debug and release, and the tests that need no screen pass there. Nobody has started the editor on Linux, and the tests in the hidden window were skipped there. The builds with sanitizers are not all green yet.
+- **A test that failed once:** one check of the window tests for assets, the Release window and the tools failed in one of 20 runs on Windows, right after a build. Which one is not known, because it did not happen again.
 - **Original game:** no 2.60b install was available.
 - **`SPLINE_EDITOR=OFF`** and the Tracy profiling option were not tried.
 
