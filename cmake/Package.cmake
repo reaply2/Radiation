@@ -26,6 +26,7 @@ set(CPACK_PACKAGE_DIRECTORY ${PROJECT_BINARY_DIR}/packages)
 set(CPACK_COMPONENTS_ALL app)
 set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)
 set(CPACK_COMPONENTS_GROUPING ALL_COMPONENTS_IN_ONE)
+set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON) # an archive unpacks into one folder
 if(WIN32)
     set(CPACK_GENERATOR ZIP)
     # The C++ runtime of Microsoft beside the programs, as their licence allows.
