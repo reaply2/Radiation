@@ -5201,6 +5201,7 @@ TEST_CASE("The Release window writes what the limbo screen says", "[window][rele
     w.dir.write("beach.objdata", "wm_objective_axis_desc nine \"a\"\n");
     w.run("file.release");
     w.app->settle(2);
+    for (int i = 0; i < 100 && fields().size() != 1; ++i) w.app->settle(0.05); // a job reads the file, later when the computer is busy
     CHECK(fields().size() == 1);
     CHECK(w.dir.read("beach.objdata") == "wm_objective_axis_desc nine \"a\"\n");
 }

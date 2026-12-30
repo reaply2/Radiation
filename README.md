@@ -8,7 +8,7 @@
 
 [Download](https://github.com/reaply2/Radiation/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [System requirements](#system-requirements) · [Compile it](#compile-it) · [Guide](docs/editor.md) · [Licence](#licence)
 
-> **State of the project:** version 0.8.0. It is built and tested on Windows 11. The Linux version has not been used by anyone yet, so expect problems there and please report them. [docs/STATUS.md](docs/STATUS.md) says exactly what was checked and what was not.
+> **State of the project:** version 0.8.1. It is built and tested on Windows 11. The Linux version has not been used by anyone yet, so expect problems there and please report them. [docs/STATUS.md](docs/STATUS.md) says exactly what was checked and what was not.
 
 ## Download
 
@@ -27,6 +27,7 @@ The map compiler `q3map2` is included. Windows may warn about an unknown program
 ### Build
 - Rooms, blocks, doors, windows, stairs, spiral stairs, arches, curves, cylinders and fences, each with its own button. Drag them out in the map.
 - Stairs get new steps when you change their size. Fences follow the ground, and can be a little uneven or have missing planks.
+- Classic and Valve 220 `.map` files, as in NetRadiant-custom. **File > Map format...** converts a classic map to Valve 220 with every texture in place.
 - Four views or one, a grid, layers, groups, prefabs, and undo for everything.
 - **Invisible** draws blocks that stop players, bullets or grenades, as you choose.
 

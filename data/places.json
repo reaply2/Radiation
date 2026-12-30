@@ -1,6 +1,6 @@
 {
   "about": "Where the World tab and the window Real place get their data from. {z}, {x} and {y} are the tile, {q} is what was typed.",
-  "client": "Radiation/0.8.0 (map editor for Enemy Territory)",
+  "client": "Radiation/0.8.1 (map editor for Enemy Territory)",
   "search": "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q={q}",
   "map": "https://overpass-api.de/api/interpreter",
   "heights": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
