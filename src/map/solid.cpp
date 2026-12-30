@@ -322,6 +322,11 @@ std::size_t add_solids(MapContent& map, const Vfs& vfs, const ShaderIndex& shade
             p->id = map.next_id++;
             Brush brush = part;
             transform(brush, place, false);
+            if (brush.format != map.brush_format) {
+                // q3map2 reads all blocks in one format. Nobody sees the textures of these.
+                for (Face& f : brush.faces) f.tex = make_face(f.points[0], f.points[1], f.points[2], f.shader, map.brush_format).tex;
+                brush.format = map.brush_format;
+            }
             for (Face& f : brush.faces) f.flags[0] |= contents_detail, f.has_flags = true;
             p->data = std::move(brush);
             fresh.emplace_back(owner, std::move(p));

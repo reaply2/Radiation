@@ -32,6 +32,7 @@ struct Settings {
     std::map<std::string, std::string> tags; // asset name to words
     std::map<std::string, std::string> shortcuts; // action id to keys, only changed ones
     WindowPlace window;                // of the whole program on the screen
+    std::string map_format = "classic"; // of new maps, or "valve220"
     std::string picture_fit = "cut";   // of an imported loading picture, or "whole", or "stretch"
     std::string layout;                // of the panels, in Dear ImGui's own format
     std::string view_mode = "textured";

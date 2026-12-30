@@ -14,6 +14,8 @@ struct TextureSize { // in pixels
 
 // Gives a side this projection. The old quake format cannot store a sheared
 // texture, so there the anchor, a point on the side, is what stays exact.
+// From the classic format, with the texture in exactly the same place.
+void to_valve220(Face& face);
 void set_projection(Face& face, FaceFormat format, const TextureProjection& projection, Vec3 anchor);
 
 // The projection that shows the same picture on a surface that was moved.

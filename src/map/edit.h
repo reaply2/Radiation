@@ -80,6 +80,10 @@ public:
     using Change = std::function<Status(Primitive&)>;
     Status change(std::span<const ObjectId> ids, const Change& change); // brushes and patches, one by one
 
+    // The way that brushes store their textures. A map with brushes can only go
+    // from classic to Valve 220, where nothing moves. An empty one can have any.
+    Status set_brush_format(FaceFormat format);
+
     int add_layer(std::string name, std::array<int, 3> color); // its number
     Status edit_layer(int layer, Layer value);
     Status remove_layer(int layer); // its objects go to the first layer

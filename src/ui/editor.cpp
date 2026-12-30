@@ -93,6 +93,7 @@ std::string to_text(ObjectId id, const MapDocument& document) {
 Editor::Editor(JobSystem& job_system, fs::path folder, Settings loaded) : jobs(job_system), data_folder(std::move(folder)), library(data_folder), settings(std::move(loaded)) {
     const SettingsFiles files = write_settings(settings);
     last_settings_ = files.settings + files.profiles;
+    document_ = empty_document();
     scene_.sync(document_->content());
     if (data_folder.empty()) return;
     jobs.submit("Look for unsaved maps", [this, folder = data_folder / "autosave", &system = jobs](Job&) {
@@ -344,11 +345,19 @@ void Editor::use_document(std::unique_ptr<MapDocument> document, Scene scene, fs
     check_soon();
 }
 
+FaceFormat Editor::new_format() const { return settings.map_format == "valve220" ? FaceFormat::valve220 : FaceFormat::quake; }
+
+std::unique_ptr<MapDocument> Editor::empty_document() const {
+    MapContent empty = MapDocument().content();
+    empty.brush_format = new_format();
+    return std::make_unique<MapDocument>(std::move(empty));
+}
+
 void Editor::new_map() {
     parse_problems_.clear();
     Scene scene;
     set_sizes(scene);
-    auto document = std::make_unique<MapDocument>();
+    auto document = empty_document();
     scene.sync(document->content());
     use_document(std::move(document), std::move(scene), {}, std::nullopt);
     script.clear();
@@ -376,7 +385,7 @@ void Editor::open(const fs::path& path) { open_file(path, std::nullopt); }
 
 void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
     if (load_job_) load_job_->cancel();
-    load_job_ = jobs.submit("Open map", [this, path, copy, scripts = script.catalogue, kind = game(), &system = jobs](Job& job) {
+    load_job_ = jobs.submit("Open map", [this, path, copy, format = new_format(), scripts = script.catalogue, kind = game(), &system = jobs](Job& job) {
         job.report(0.1f, "Opening " + file_name(path));
         auto loaded = load_map_file(path);
         if (!loaded) {
@@ -399,6 +408,8 @@ void Editor::open_file(const fs::path& path, std::optional<Recovered> copy) {
         auto ready = std::make_shared<Ready>();
         ready->stamp = loaded->stamp;
         ready->problems = std::move(loaded->parsed.diagnostics);
+        // A file without brushes does not say its format.
+        if (count_objects(loaded->parsed.map).brushes == 0) loaded->parsed.map.brush_format = format;
         ready->document = std::make_unique<MapDocument>(std::move(loaded->parsed.map));
         if (auto opened = open_script(script_file_of(path), *scripts, kind)) ready->script = std::move(*opened);
         else ready->no_script = opened.error();

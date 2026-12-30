@@ -77,6 +77,7 @@ private:
     void draw_dialogs();
     void draw_preferences();
     void draw_about();
+    void draw_format();
     void draw_error_toast();
     void default_layout(ImGuiID dock);
     void when_saved(std::function<void()> then); // offers to save first
@@ -121,7 +122,7 @@ private:
     bool was_playing_ = false;
 
     bool quit_ = false, reset_layout_ = false;
-    bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false;
+    bool show_shortcuts_ = false, show_preferences_ = false, show_about_ = false, show_format_ = false;
     bool show_inspector_ = true, show_assets_ = true, show_problems_ = true, show_messages_ = true, show_compile_ = true, show_tools_ = true, show_outliner_ = true, show_history_ = true, show_script_ = true, focus_script_ = false, show_bots_ = true, focus_bots_ = false, show_learn_ = false, focus_learn_ = false, show_world_ = false, focus_world_ = false;
     bool map_focused_ = false, open_menu_ = false, offered_recovery_ = false, focus_map_ = true;
     std::function<void()> after_save_; // waiting for the unsaved-changes dialog

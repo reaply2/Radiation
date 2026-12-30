@@ -82,6 +82,14 @@ void set_projection(Face& face, FaceFormat format, const TextureProjection& want
     face.tex[1] = tidy(v - dot(now.t, anchor));
 }
 
+void to_valve220(Face& face) {
+    const TextureProjection p = texture_projection(face, FaceFormat::quake);
+    // The classic axes are never without length, because a scale of 0 counts as 1.
+    // They stay as they are and not flat on the side, so the numbers of a straight wall stay short.
+    const double s = 1 / length(p.s), t = 1 / length(p.t);
+    face.tex = {p.s.x * s + 0.0, p.s.y * s + 0.0, p.s.z * s + 0.0, p.s0, p.t.x * t + 0.0, p.t.y * t + 0.0, p.t.z * t + 0.0, p.t0, 0, s, t};
+}
+
 TextureProjection moved(const TextureProjection& p, const Transform& transform) {
     TextureProjection out = p;
     out.s = transposed_inverse(transform, p.s);

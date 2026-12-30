@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <map>
 #include <random>
 
 using namespace spline;
@@ -624,4 +625,76 @@ TEST_CASE("A real map is compiled", "[.][realcompile]") {
     if (!(*out)->leak_line.empty()) for (const Vec3 p : {(*out)->leak_line.front(), (*out)->leak_line.back()}) WARN("hole line " << p.x << " " << p.y << " " << p.z);
     CHECK((*out)->too_much == "");
     WARN((*out)->seconds << " s, leaked " << (*out)->leaked << ", " << path_to_utf8((*out)->bsp));
+}
+
+// SPLINE_REAL_MAP=<map file> SPLINE_GAME=<folder with etmain> spline_tests "[realconvert]"
+TEST_CASE("A real map compiles to the same surfaces after converting to Valve 220", "[.][realconvert]") {
+    const char *file = std::getenv("SPLINE_REAL_MAP"), *game = std::getenv("SPLINE_GAME");
+    if (!file || !game) SKIP("Set SPLINE_REAL_MAP and SPLINE_GAME.");
+    TempDir dir;
+    const std::filesystem::path source = path_from_utf8(file);
+    const auto text = read_file(source, 256u << 20);
+    REQUIRE(text);
+    auto map = parse_map(*text);
+    REQUIRE(map);
+    REQUIRE(map->map.brush_format == FaceFormat::quake);
+    MapDocument document(map->map);
+    MapEdit edit(document, "Convert");
+    REQUIRE(edit.set_brush_format(FaceFormat::valve220));
+    edit.commit();
+    JobSystem jobs(4);
+    const auto compiled = [&](const MapContent& content, const char* folder) {
+        CompileRequest r;
+        r.map = content;
+        r.name = map_name(source);
+        r.source_folder = source.parent_path();
+        r.compiler = test_program.parent_path().parent_path().parent_path() / "q3map2" / "q3map2.exe";
+        r.profile.base_path = path_from_utf8(game);
+        r.work_folder = dir / folder;
+        r.preset = standard_presets()[0];
+        for (const std::string& note : add_blends(r)) WARN(note);
+        std::string printed;
+        std::optional<Result<CompileResult>> out;
+        jobs.submit("compile", [&](Job& own) { out = compile_map(r, own, [&](std::string_view t) { printed += t; }); })->wait();
+        if (!*out) FAIL(out->error().text() << printed.substr(printed.size() > 1500 ? printed.size() - 1500 : 0));
+        const auto data = read_file((*out)->bsp, 512u << 20);
+        REQUIRE(data);
+        auto bsp = parse_bsp(*data);
+        REQUIRE(bsp);
+        WARN(folder << ": " << bsp->surfaces.size() << " surfaces, " << bsp->vertices.size() << " corners, " << (*out)->items.size() << " messages, leaked " << (*out)->leaked);
+        return std::move(*bsp);
+    };
+    const BspMap a = compiled(document.content(), "valve"), b = compiled(map->map, "classic");
+    // By texture and place. The classic format drops whole repeats of a texture, which nobody sees.
+    using Key = std::pair<std::string, std::array<long, 3>>;
+    const auto corners = [](const BspMap& bsp) {
+        std::map<Key, std::vector<std::array<float, 2>>> out;
+        for (const BspSurface& s : bsp.surfaces) {
+            for (std::uint32_t i = s.first; i < s.first + s.count; ++i) {
+                const BspVertex& v = bsp.vertices[bsp.indices[i]];
+                out[{bsp.shaders[s.shader], {std::lround(v.position[0] * 4), std::lround(v.position[1] * 4), std::lround(v.position[2] * 4)}}].push_back({v.st[0], v.st[1]});
+            }
+        }
+        return out;
+    };
+    const auto now = corners(a), before = corners(b);
+    std::size_t same = 0, other = 0, missing = 0;
+    for (const auto& [key, places] : before) {
+        const auto found = now.find(key);
+        for (const auto& st : places) {
+            if (found == now.end()) {
+                ++missing;
+                continue;
+            }
+            const bool good = std::any_of(found->second.begin(), found->second.end(), [&](const auto& q) {
+                const float s = q[0] - st[0], t = q[1] - st[1];
+                return std::abs(s - std::round(s)) < 0.02f && std::abs(t - std::round(t)) < 0.02f;
+            });
+            if (good) ++same;
+            else if (++other < 6) WARN(key.first << " at " << key.second[0] / 4 << " " << key.second[1] / 4 << " " << key.second[2] / 4 << ": " << st[0] << " " << st[1] << ", now " << found->second[0][0] << " " << found->second[0][1]);
+        }
+    }
+    WARN(same << " corners the same, " << other << " with another place in the texture, " << missing << " not found");
+    CHECK(other == 0);
+    CHECK(missing == 0);
 }

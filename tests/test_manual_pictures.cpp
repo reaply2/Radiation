@@ -1353,6 +1353,7 @@ TEST_CASE("Pictures of the windows and the settings for the manual", "[.][manual
     };
     each("first-map", nullptr, [](Demo& w) { w.run("help.first_map"); });
     each("preferences", "Preferences", [](Demo& w) { w.run("edit.preferences"); });
+    each("map-format", "Map format", [](Demo& w) { w.run("file.format"); });
     each("shortcuts", "Keyboard shortcuts", [](Demo& w) { w.run("edit.shortcuts"); });
     each("palette", nullptr, [](Demo& w) { w.run("edit.palette"); });
     each("setup", nullptr, [](Demo& w) { w.bench().setup().open(); });

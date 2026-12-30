@@ -1,5 +1,7 @@
 #include "map/edit.h"
+#include "map/generate.h"
 #include "map/io.h"
+#include "map/mesh.h"
 #include "map/scene.h"
 #include "map/shapes.h"
 #include "map/texture.h"
@@ -437,4 +439,76 @@ TEST_CASE("Hidden objects leave the scene and come back", "[map][scene]") {
     hidden.layers.clear();
     CHECK(scene.sync(doc.content(), &hidden).updated.size() == 3);
     CHECK(scene.pick({{32, 32, 200}, {0, 0, -1}}).size() == 1);
+}
+
+TEST_CASE("Converting a map to Valve 220 leaves every texture in its place", "[shapes][texture][format]") {
+    MapContent map = generate_test_map({300, 10, 20, 7});
+    std::mt19937 random(3);
+    const auto pick = [&](double low, double high) { return low + (high - low) * static_cast<double>(random() % 10000) / 10000; };
+    for (Entity& entity : map.entities) {
+        for (PrimitivePtr& p : entity.primitives) {
+            if (!p->brush()) continue;
+            auto copy = std::make_shared<Primitive>(*p);
+            for (Face& f : std::get<Brush>(copy->data).faces) {
+                for (Vec3& at : f.points) at = at + Vec3{pick(-9, 9), pick(-9, 9), pick(-9, 9)}; // slopes
+                f.tex = {pick(-900, 900), pick(-900, 900), pick(-360, 360), pick(0.1, 3) * (random() % 4 ? 1 : -1), random() % 20 ? pick(-3, -0.1) : 0};
+                f.has_flags = true, f.flags = {134217728, 0, 0};
+            }
+            copy->raw = {};
+            p = std::move(copy);
+        }
+    }
+    MapDocument document(std::move(map));
+    const MapContent before = document.content();
+    const std::string text = write_map(before);
+    {
+        MapEdit edit(document, "Convert");
+        REQUIRE(edit.set_brush_format(FaceFormat::valve220));
+        edit.commit();
+    }
+    const auto again = parse_map(write_map(document.content()));
+    REQUIRE(again);
+    CHECK(again->map.brush_format == FaceFormat::valve220);
+    std::size_t sides = 0;
+    double worst = 0;
+    for (std::size_t e = 0; e < before.entities.size(); ++e) {
+        REQUIRE(again->map.entities[e].primitives.size() == before.entities[e].primitives.size());
+        for (std::size_t i = 0; i < before.entities[e].primitives.size(); ++i) {
+            const Brush *a = before.entities[e].primitives[i]->brush(), *b = again->map.entities[e].primitives[i]->brush();
+            REQUIRE(!a == !b);
+            if (!a) continue;
+            REQUIRE(a->faces.size() == b->faces.size());
+            for (std::size_t f = 0; f < a->faces.size(); ++f, ++sides) {
+                CHECK(a->faces[f].points == b->faces[f].points);
+                CHECK(b->faces[f].flags == a->faces[f].flags);
+                const TextureProjection p = texture_projection(a->faces[f], a->format), q = texture_projection(b->faces[f], b->format);
+                for (const Vec3 at : {Vec3{0, 0, 0}, Vec3{8192, -8192, 4096}, a->faces[f].points[1]}) {
+                    worst = std::max({worst, std::abs(dot(p.s, at) + p.s0 - dot(q.s, at) - q.s0), std::abs(dot(p.t, at) + p.t0 - dot(q.t, at) - q.t0)});
+                }
+            }
+        }
+    }
+    CHECK(sides > 1000);
+    CHECK(worst < 1e-6); // pixels
+    document.history().undo();
+    CHECK(document.content().brush_format == FaceFormat::quake);
+    CHECK(write_map(document.content()) == text);
+    document.history().redo();
+    CHECK(document.content().brush_format == FaceFormat::valve220);
+    MapEdit back(document, "Back");
+    CHECK_FALSE(back.set_brush_format(FaceFormat::quake));
+    CHECK_FALSE(back.set_brush_format(FaceFormat::brush_primitives));
+}
+
+TEST_CASE("An empty map takes any format, and a straight wall keeps short numbers", "[shapes][format]") {
+    MapDocument document;
+    MapEdit edit(document, "Format");
+    REQUIRE(edit.set_brush_format(FaceFormat::valve220));
+    CHECK(edit.add_primitive(document.content().entities[0].id, make_box({0, 0, 0}, {8, 8, 8}, 0, FaceFormat::valve220)));
+    CHECK_FALSE(edit.add_primitive(document.content().entities[0].id, make_box({0, 0, 0}, {8, 8, 8}, 0)));
+    for (Face face : make_box({0, 0, 0}, {64, 64, 64}, 0).faces) {
+        const Face fresh = make_face(face.points[0], face.points[1], face.points[2], 0, FaceFormat::valve220);
+        to_valve220(face);
+        CHECK(face.tex == fresh.tex);
+    }
 }

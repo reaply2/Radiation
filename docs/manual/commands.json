@@ -1026,6 +1026,12 @@
   "name": "Reset layout"
  },
  {
+  "help": "How the file stores the textures of blocks: classic or Valve 220.",
+  "id": "file.format",
+  "keys": "",
+  "name": "Map format..."
+ },
+ {
   "help": "",
   "id": "help.about",
   "keys": "",

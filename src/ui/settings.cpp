@@ -39,7 +39,7 @@ SettingsFiles write_settings(const Settings& s) {
     const auto spot = [](const Settings::Spot& p) { return json{{"name", p.name}, {"lon", p.lon}, {"lat", p.lat}, {"zoom", p.zoom}}; };
     json spots = json::array();
     for (const Settings::Spot& p : s.world_saved) spots.push_back(spot(p));
-    const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"used_assets", s.used_assets}, {"asset_order", s.asset_order}, {"picture_size", s.picture_size}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout}, {"picture_fit", s.picture_fit},
+    const json out{{"version", 1}, {"profile", s.profile}, {"recent", s.recent}, {"favourites", s.favourites}, {"used_assets", s.used_assets}, {"asset_order", s.asset_order}, {"picture_size", s.picture_size}, {"lessons_done", s.lessons_done}, {"tags", s.tags}, {"shortcuts", s.shortcuts}, {"layout", s.layout}, {"picture_fit", s.picture_fit}, {"map_format", s.map_format},
                    {"window", {{"x", s.window.x}, {"y", s.window.y}, {"width", s.window.width}, {"height", s.window.height}, {"maximized", s.window.maximized}}},
                    {"view_mode", s.view_mode}, {"four_views", s.four_views}, {"grid", s.grid}, {"edges", s.edges}, {"tool_surfaces", s.tool_surfaces}, {"entities", s.entities},
                    {"animate", s.animate}, {"grid_size", s.grid_size}, {"fly_speed", s.fly_speed}, {"mouse_speed", s.mouse_speed}, {"text_size", s.text_size}, {"high_contrast", s.high_contrast}, {"safe_colors", s.safe_colors}, {"calm", s.calm}, {"brightness", s.brightness},
@@ -101,6 +101,7 @@ Result<Settings> load_settings(const fs::path& folder) {
     get("shortcuts", s.shortcuts);
     get("layout", s.layout);
     get("picture_fit", s.picture_fit);
+    get("map_format", s.map_format);
     if (const auto w = in.find("window"); w != in.end() && w->is_object()) {
         const auto whole = [&](const char* key) {
             const auto it = w->find(key);

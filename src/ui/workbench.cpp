@@ -317,6 +317,7 @@ void Workbench::add_actions() {
     }
     panel("window.messages", "Messages", &show_messages_);
     actions_.add({"window.reset", "Reset layout", "Puts all panels back where they were at the first start.", 0, 0, [this] { reset_layout_ = true; }, {}, {}});
+    actions_.add({"file.format", "Map format...", "How the file stores the textures of blocks: classic or Valve 220.", 0, 0, [this] { show_format_ = true; }, {}, {}});
     actions_.add({"help.about", "About Radiation", "", 0, 0, [this] { show_about_ = true; }, {}, {}});
 }
 
@@ -327,7 +328,7 @@ std::string Workbench::manual_page_in_hand() const {
     }
     if (bots_.focused()) return "bots";
     if (show_world_ && world_.focused()) return "world";
-    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Balance check", "balance"}, {"Show and hide", "kinds"}};
+    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Map format", "map-format"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Balance check", "balance"}, {"Show and hide", "kinds"}};
     if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
         const std::string name = window->RootWindow->Name;
         for (const auto& [begin, page] : windows) if (name.starts_with(begin)) return page;
@@ -410,7 +411,7 @@ void Workbench::draw_menus() {
             }
             ImGui::EndMenu();
         }
-        items({"file.save", "file.save_as", "file.release", "file.import", "file.import_assets", "", "file.games", "file.reload_assets", "", "file.quit"});
+        items({"file.save", "file.save_as", "file.release", "file.import", "file.import_assets", "file.format", "", "file.games", "file.reload_assets", "", "file.quit"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
@@ -1323,6 +1324,36 @@ void Workbench::draw_about() {
     ImGui::End();
 }
 
+void Workbench::draw_format() {
+    if (!show_format_) return;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (ImGui::Begin("Map format", &show_format_, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize)) {
+        const auto name_of = [](FaceFormat f) { return f == FaceFormat::quake ? "Classic Quake 3" : f == FaceFormat::valve220 ? "Valve 220" : "Brush primitives"; };
+        const FaceFormat now = editor_.document().content().brush_format;
+        ImGui::TextUnformatted("Both are .map files that NetRadiant-custom and q3map2 read.");
+        ImGui::SeparatorText("This map");
+        ImGui::Text("Format: %s", name_of(now));
+        ImGui::BeginDisabled(now != FaceFormat::quake || editor_.loading());
+        if (ImGui::Button("Convert to Valve 220")) {
+            if (editor_.edit("Convert to Valve 220", [](MapEdit& e) { return e.set_brush_format(FaceFormat::valve220); })) editor_.report(Severity::info, "The map is in the format Valve 220 now. Undo brings the old one back. The file changes when you save.");
+        }
+        ImGui::EndDisabled();
+        if (now == FaceFormat::quake) tooltip("Every texture stays where it is. Undo takes it back.");
+        if (now == FaceFormat::brush_primitives) ImGui::TextDisabled("Maps with brush primitives stay as they are.");
+        ImGui::SeparatorText("New maps");
+        for (const auto& [value, format, help] : {std::tuple("classic", FaceFormat::quake, "Shift, turn and scale. Every Radiant reads it."), std::tuple("valve220", FaceFormat::valve220, "Two directions for each side, so textures also stay exact on slopes after turning. NetRadiant-custom reads it, older programs may not.")}) {
+            if (ImGui::RadioButton(name_of(format), editor_.new_format() == format)) {
+                editor_.settings.map_format = value;
+                editor_.save_settings_soon();
+                // The empty map that is open is a new one too.
+                if (editor_.path().empty() && now != format && count_objects(editor_.document().content()).brushes == 0) editor_.edit("Map format", [f = format](MapEdit& e) { return e.set_brush_format(f); });
+            }
+            tooltip(help);
+        }
+    }
+    ImGui::End();
+}
+
 void Workbench::draw_error_toast() {
     if (seen_notes_ != editor_.notes_version) {
         const std::size_t fresh = std::min<std::size_t>(editor_.notes().size(), editor_.notes_version - seen_notes_);
@@ -1509,6 +1540,7 @@ void Workbench::draw(double seconds, float seconds_passed) {
     }
     draw_preferences();
     draw_about();
+    draw_format();
     if (show_shortcuts_) {
         bool changed = false;
         actions_.draw_shortcut_editor(&show_shortcuts_, changed);

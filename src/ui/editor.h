@@ -120,6 +120,8 @@ public:
     std::uint64_t document_version = 0;
 
     void new_map();
+    FaceFormat new_format() const; // of the brushes in a new map
+    std::unique_ptr<MapDocument> empty_document() const;
     void open(const std::filesystem::path& path);
     // An empty path means the current one. Without replace it stops when the
     // file changed on disk, and calls on_conflict.

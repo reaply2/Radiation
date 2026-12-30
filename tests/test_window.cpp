@@ -5389,3 +5389,39 @@ TEST_CASE("A picture from a file becomes the loading picture", "[window][release
     CHECK(corner() == 0);
     if (const char* folder = std::getenv("SPLINE_KEEP_PICTURES")) w.keep((std::string(folder) + "/release_picture.png").c_str());
 }
+
+TEST_CASE("New maps can be Valve 220, and a map can be converted and undone", "[window][format]") {
+    Window w;
+    Editor& editor = w.app->editor();
+    const auto format = [&] { return editor.document().content().brush_format; };
+    CHECK(format() == FaceFormat::quake);
+    w.run("file.format");
+    w.app->settle(1);
+    REQUIRE(count_objects(editor.document().content()).brushes > 0);
+    const std::string before = write_map(editor.document().content());
+    REQUIRE(editor.edit("Convert to Valve 220", [](MapEdit& e) { return e.set_brush_format(FaceFormat::valve220); }));
+    w.app->settle(1);
+    CHECK(format() == FaceFormat::valve220);
+    w.run("edit.undo");
+    CHECK(format() == FaceFormat::quake);
+    CHECK(write_map(editor.document().content()) == before);
+    editor.settings.map_format = "valve220";
+    editor.new_map();
+    CHECK(format() == FaceFormat::valve220);
+    // An empty file does not say its format, so it is one of the new maps too.
+    const auto save_and_open = [&](const char* name) {
+        editor.save(w.dir / name, true);
+        w.app->settle(5);
+        editor.new_map();
+        editor.open(w.dir / name);
+        w.app->settle(5);
+        CHECK(editor.path() == w.dir / name);
+    };
+    save_and_open("empty.map");
+    CHECK(format() == FaceFormat::valve220);
+    w.run("build.ready_room");
+    CHECK(count_objects(editor.document().content()).brushes > 5);
+    editor.settings.map_format = "classic";
+    save_and_open("room.map");
+    CHECK(format() == FaceFormat::valve220); // that of the file
+}

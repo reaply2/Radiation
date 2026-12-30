@@ -52,7 +52,10 @@ public:
         std::vector<Layer> before, after;
         bool changed_before;
     };
-    using Op = std::variant<Replace, Splice, Keys, LayerChange, EntityChange, Layers>;
+    struct Format {
+        FaceFormat before, after;
+    };
+    using Op = std::variant<Replace, Splice, Keys, LayerChange, EntityChange, Layers, Format>;
 
     void run(Op op) {
         apply(op, true);
@@ -96,6 +99,8 @@ private:
         } else if (const auto* layers = std::get_if<Layers>(&op)) {
             map.layers = forward ? layers->after : layers->before;
             map.layers_changed = forward || layers->changed_before;
+        } else if (const auto* format = std::get_if<Format>(&op)) {
+            map.brush_format = forward ? format->after : format->before;
         }
     }
 
@@ -294,6 +299,33 @@ Status MapEdit::remove_key(ObjectId id, std::string_view key) {
     }
     document_.content_.renumber = true; // also makes the writer keep neighbours apart
     command_->run(MapCommand::Keys{at->entity, entity.keys, std::move(keys)});
+    return {};
+}
+
+Status MapEdit::set_brush_format(FaceFormat format) {
+    const MapContent& map = document_.content_;
+    const FaceFormat before = map.brush_format;
+    if (format == before) return {};
+    std::vector<MapCommand::Replace> changes;
+    for (std::size_t e = 0; e < map.entities.size(); ++e) {
+        MapCommand::Replace change{e, {}};
+        const auto& primitives = map.entities[e].primitives;
+        for (std::size_t i = 0; i < primitives.size(); ++i) {
+            const Primitive& p = *primitives[i];
+            if (std::holds_alternative<RawBlock>(p.data)) return Error{ErrorCode::unsupported, "a block in this map cannot be read, so its textures cannot be converted.", "object " + std::to_string(p.id), "Look for it in Problems, and repair or delete it first."};
+            const Brush* old = p.brush();
+            if (!old) continue;
+            if (old->format != FaceFormat::quake || format != FaceFormat::valve220) return Error{ErrorCode::unsupported, "only a map in the classic format can be converted, and only to Valve 220.", "object " + std::to_string(p.id), ""};
+            auto fresh = std::make_shared<Primitive>(p);
+            fresh->raw = {};
+            for (Face& face : std::get<Brush>(fresh->data).faces) to_valve220(face);
+            std::get<Brush>(fresh->data).format = format;
+            change.items.push_back({i, primitives[i], std::move(fresh)});
+        }
+        if (!change.items.empty()) changes.push_back(std::move(change));
+    }
+    for (MapCommand::Replace& change : changes) command_->run(std::move(change));
+    command_->run(MapCommand::Format{before, format});
     return {};
 }
 
@@ -802,7 +834,8 @@ Result<std::vector<ObjectId>> MapEdit::insert(const MapContent& other, Vec3 offs
                 if (brush.format != map.brush_format) {
                     // Both of these count in pixels, so one can become the other.
                     if (brush.format == FaceFormat::brush_primitives || map.brush_format == FaceFormat::brush_primitives) return Error{ErrorCode::unsupported, "these brushes store their textures in another way than this map.", "", "Copy them between maps of the same format."};
-                    for (Face& face : brush.faces) set_projection(face, map.brush_format, texture_projection(face, brush.format), face.points[0]);
+                    if (map.brush_format == FaceFormat::valve220) for (Face& face : brush.faces) to_valve220(face);
+                    else for (Face& face : brush.faces) set_projection(face, map.brush_format, texture_projection(face, brush.format), face.points[0]);
                     brush.format = map.brush_format;
                 }
                 data.emplace_back(std::move(brush));
