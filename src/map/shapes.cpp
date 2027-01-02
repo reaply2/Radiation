@@ -1,5 +1,6 @@
 #include "map/shapes.h"
 
+#include "map/terrain.h"
 #include "map/texture.h"
 
 #include <algorithm>
@@ -542,6 +543,11 @@ void transform(Patch& patch, const Transform& change) {
 }
 
 void turn_inside_out(Patch& patch) {
+    // What is painted on the ground turns along.
+    if (auto blend = blend_of(patch); blend && patch.height > 0) {
+        for (std::size_t x = 0; x + static_cast<std::size_t>(patch.height) <= blend->on.size(); x += static_cast<std::size_t>(patch.height)) std::reverse(blend->on.begin() + static_cast<std::ptrdiff_t>(x), blend->on.begin() + static_cast<std::ptrdiff_t>(x) + patch.height);
+        set_blend(patch, blend);
+    }
     for (int x = 0; x < patch.width; ++x) std::reverse(&at(patch, x, 0), &at(patch, x, 0) + patch.height);
 }
 

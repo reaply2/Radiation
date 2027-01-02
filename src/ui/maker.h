@@ -8,20 +8,23 @@
 #include "map/landform.h"
 #include "script/mission.h"
 #include "script/names.h"
+#include "script/symmetry.h"
 #include "ui/editor.h"
 #include "ui/place_panel.h"
 
 struct SDL_Window;
+struct ImDrawList;
 
 namespace spline {
 
 class Viewports;
+struct PaneInput;
 
 class Maker {
 public:
     Maker(Editor& editor, Viewports& views, SDL_Window* window);
 
-    enum class Page { none, breaking, landscape, place, plan, behaviour, scale, replace, rename, recipes, numbers, kinds, balance };
+    enum class Page { none, breaking, landscape, place, plan, behaviour, symmetry, scale, replace, rename, recipes, numbers, kinds, balance };
     void open(Page page);
     void close(); // takes back what was not kept
     Page page() const { return page_; }
@@ -57,13 +60,16 @@ public:
     bool add_recipe_now();
     Vec3 factor{1, 1, 1};
     void change() { changed_ = begun_ = true; }
+    void draw_middle(const PaneInput& pane, ImDrawList* list) const; // the line of the page Symmetry, in the map
+    const std::optional<SymmetryResult>& mirrored() const { return made_half_; }
+    SymmetrySpec half;
     bool keep(); // makes one undo step of what is shown
 
 private:
     bool show(); // what the settings say, in the map
     void use_theme();
     void begin_plan();
-    void draw_breaking(), draw_landscape(), draw_place(), draw_plan(), draw_behaviour(), draw_scale(), draw_replace(), draw_rename(), draw_recipes(), draw_numbers(), draw_kinds(), draw_balance();
+    void draw_breaking(), draw_landscape(), draw_place(), draw_plan(), draw_behaviour(), draw_symmetry(), draw_scale(), draw_replace(), draw_rename(), draw_recipes(), draw_numbers(), draw_kinds(), draw_balance();
     void check_balance_now();
     bool slider(const char* name, double& value, double low, double high, const char* help, const char* format = "%.0f", bool curved = false);
     bool texture(const char* name, std::string& value);
@@ -83,6 +89,9 @@ private:
     double seconds_ = 0;         // that the last preview took
     std::optional<LandResult> made_land_;
     std::optional<PlaceResult> made_place_;
+    std::optional<SymmetryResult> made_half_;
+    std::uint64_t half_map_ = UINT64_MAX; // the map that `half` is for
+    ModelOf model_of() const;
     std::vector<ObjectId> made_;
     std::string note_;
     std::optional<std::array<Vec3, 2>> bases_; // of the last landscape

@@ -1678,6 +1678,23 @@ TEST_CASE("Pictures of the windows that do a lot in one step, for the manual", "
     maker.factor = {1.5, 1.5, 1.5}, maker.change();
     show("scale");
 
+    // One half becomes both
+    fresh();
+    box({-900, -450, -16}, {0, 450, 0}, "temperate_sd/dirt3");
+    box({-760, 60, 0}, {-460, 300, 150}, "egypt_walls_sd/roughbrick01");
+    box({-780, 40, 150}, {-440, 320, 166}, "metal_sd/plate_01");
+    box({-330, -380, 0}, {-180, -40, 64}, "temperate_sd/rock_grayvar");
+    box({-230, 200, 0}, {-60, 232, 110}, "egypt_walls_sd/roughbrick01");
+    REQUIRE(editor.edit("Spawns", [&](MapEdit& e) -> Status {
+        for (const double y : {-250.0, -170.0, -90.0}) if (auto made = add_point_entity(e, *editor.catalogue, "team_CTF_redspawn", {-700, y, 32}); !made) return made.error();
+        return {};
+    }));
+    w.look({-290, -1180, 860}, 90, -40);
+    w.run("edit.deselect");
+    maker.open(Page::symmetry);
+    show("symmetry");
+    maker.close();
+
     // Balls and rocks
     fresh();
     box({-400, -400, -16}, {700, 700, 0}, "temperate_sd/dirt3");

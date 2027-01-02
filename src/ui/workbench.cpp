@@ -90,6 +90,7 @@ Workbench::Workbench(Editor& editor, MapRenderer& renderer, Materials& materials
     maker_.on_node = [this](NodeId id) { show_script(), script_.show_node(id); };
     script_.on_rename = [this](const std::string& name) { maker_.rename(name); };
     script_.on_recipes = [this] { maker_.open(Maker::Page::recipes); };
+    views_.tools().draw_more = [this](const PaneInput& pane, ImDrawList* list) { maker_.draw_middle(pane, list); };
     views_.tools().on_make = [this](const char* id) { actions_.run(id); };
     views_.tools().terrain.on_landscape = [this] { maker_.open(Maker::Page::landscape); };
     views_.tools().terrain.draw_model = [this](const std::string& name, float side, bool on) {
@@ -184,6 +185,7 @@ void Workbench::add_actions() {
     change("edit.drop", "Drop to the ground", "Everything selected falls down until it stands on something.", ImGuiKey_End, [this] { editor_.drop_to_ground(); }, some, true);
     change("edit.repeat", "Repeat...", "Many copies in a row, as stairs, or in a circle, such as fence posts or columns.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_D, [this] { show_repeat_ = true; }, some);
     change("edit.scale", "Scale...", "Larger or smaller, by a factor or to an exact size.", 0, [this] { maker_.open(Maker::Page::scale); }, some);
+    change("build.symmetry", "Mirror the map...", "Build one half, and get the other one as its mirror image or turned around, with the other team. Shows it before you keep it.", ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_M, [this] { maker_.open(Maker::Page::symmetry); }, {});
     actions_.add({"edit.replace", "Find and replace...", "Finds a texture, a name or any other value in the whole map, and puts another one there.", ImGuiMod_Ctrl | ImGuiKey_F, 0, [this] { maker_.open(Maker::Page::replace); }, {}, {}});
     change("edit.alike", "Select all of this kind", "All doors, all lights, or all blocks with the same texture, like the selected one.", 0, [this] { editor_.select_alike(); }, some);
     change("edit.inside", "Select what is inside", "Everything inside the box around the selection.", 0, [this] { editor_.select_in_box(false); }, some);
@@ -328,7 +330,7 @@ std::string Workbench::manual_page_in_hand() const {
     }
     if (bots_.focused()) return "bots";
     if (show_world_ && world_.focused()) return "world";
-    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Map format", "map-format"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Balance check", "balance"}, {"Show and hide", "kinds"}};
+    static const std::map<std::string, std::string> windows{{"Inspector", "inspector"}, {"Outliner", "outliner"}, {"History", "undo"}, {"Assets", "assets"}, {"Problems", "problems"}, {"Compile", "compile"}, {"Messages", "problems"}, {"Learn", "lessons"}, {"Release", "release"}, {"Sky and sun", "sky"}, {"Repeat", "repeat"}, {"Preferences", "preferences"}, {"Map format", "map-format"}, {"Keyboard shortcuts", "shortcuts"}, {"Game folders", "setup"}, {"Your first map", "first-map"}, {"Add objective", "objectives"}, {"Make it break", "breaking"}, {"Landscape", "landscape"}, {"Real place", "real-place"}, {"Plan the match", "plan"}, {"Behaviour", "behaviours"}, {"Mirror the map", "symmetry"}, {"Scale", "scale"}, {"Find and replace", "replace"}, {"Rename everywhere", "names"}, {"Ready-made scripts", "recipes"}, {"What the map holds", "numbers"}, {"Balance check", "balance"}, {"Show and hide", "kinds"}};
     if (const ImGuiWindow* window = ImGui::GetCurrentContext()->NavWindow) {
         const std::string name = window->RootWindow->Name;
         for (const auto& [begin, page] : windows) if (name.starts_with(begin)) return page;
@@ -423,7 +425,7 @@ void Workbench::draw_menus() {
             if (t.tool == Tool::room || t.tool == Tool::entity) ImGui::Separator();
             actions_.menu_item(t.id);
         }
-        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.landscape", "build.place", "build.fit_ground", "build.height_picture", "", "script.text", "script.objective", "script.plan", "script.recipes", "bots.generate"});
+        items({"build.ready_room", "", "place.allies", "place.axis", "place.light", "place.model", "place.sound", "", "build.symmetry", "build.landscape", "build.place", "build.fit_ground", "build.height_picture", "", "script.text", "script.objective", "script.plan", "script.recipes", "bots.generate"});
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Change")) {
@@ -643,6 +645,8 @@ void Workbench::draw_tools() {
     tooltip("Several objectives in an order, with spawn points that move along and the whole script.");
     if (ImGui::Button("Balance check...", {room, 0})) actions_.run("view.balance");
     tooltip("How long each team needs to each objective, and which spawn points the enemy can see.");
+    if (ImGui::Button("Mirror the map...", {room, 0})) actions_.run("build.symmetry");
+    tooltip("Build one half, and get the other one as its mirror image or turned around, with the other team.");
     if (ImGui::Button("Landscape...", {room, 0})) actions_.run("build.landscape");
     tooltip("Hills, a path, water, plants and mountains around it in one step.");
     if (ImGui::Button("Real place...", {room, 0})) actions_.run("build.place");

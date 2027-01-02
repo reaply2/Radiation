@@ -104,6 +104,10 @@ private:
 // Does this key name another entity? Not targetname itself.
 bool is_link_key(std::string_view key);
 
+std::string format_vector(Vec3 v); // as in a key, without needless zeros
+// Pitch, yaw and roll of a rotation.
+Vec3 angles_of(const Transform& rotation);
+
 // These objects alone, as a small map. The clipboard uses it.
 MapContent copy_objects(const MapContent& map, std::span<const ObjectId> ids);
 

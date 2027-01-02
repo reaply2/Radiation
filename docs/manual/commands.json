@@ -228,6 +228,12 @@
   "name": "Scale..."
  },
  {
+  "help": "Build one half, and get the other one as its mirror image or turned around, with the other team. Shows it before you keep it.",
+  "id": "build.symmetry",
+  "keys": "Ctrl+Shift+M",
+  "name": "Mirror the map..."
+ },
+ {
   "help": "Finds a texture, a name or any other value in the whole map, and puts another one there.",
   "id": "edit.replace",
   "keys": "Ctrl+F",

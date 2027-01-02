@@ -1806,6 +1806,7 @@ void Tools::update_solids() {
 }
 
 void Tools::draw(const PaneInput& pane, ImDrawList* list) {
+    if (draw_more) draw_more(pane, list);
     if (tool_ == Tool::bots || editor_.settings.show_bots) bots.draw(pane, list, tool_ == Tool::bots);
     if (tool_ == Tool::bots) return;
     if (tool_ == Tool::terrain) return terrain.draw(pane, list);

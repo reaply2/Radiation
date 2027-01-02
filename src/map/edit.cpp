@@ -205,6 +205,8 @@ Status check_text(std::string_view text, const char* what, bool allow_empty) {
     return Error{ErrorCode::invalid_argument, std::string(what) + " " + problem + ".", "", ""};
 }
 
+} // namespace
+
 std::string format_vector(Vec3 v) {
     std::string out;
     for (int i = 0; i < 3; ++i) {
@@ -215,8 +217,6 @@ std::string format_vector(Vec3 v) {
     }
     return out;
 }
-
-} // namespace
 
 MapEdit::MapEdit(MapDocument& document, std::string label)
     : document_(document), command_(std::make_unique<MapCommand>(document, std::move(label))) {}
@@ -587,8 +587,6 @@ Status MapEdit::change(std::span<const ObjectId> ids, const Change& change) {
     });
 }
 
-namespace {
-
 // Pitch, yaw and roll of a rotation, the reverse of AngleVectors in q_math.c.
 Vec3 angles_of(const Transform& t) {
     const Vec3 forward = normalized(t.column(0)), left = normalized(t.column(1)), up = normalized(t.column(2));
@@ -609,8 +607,6 @@ Vec3 angles_of(const Transform& t) {
     }
     return out;
 }
-
-} // namespace
 
 Status MapEdit::transform(std::span<const ObjectId> ids, const Transform& change, bool lock) {
     SPLINE_ZONE("MapEdit::transform");

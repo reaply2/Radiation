@@ -439,4 +439,17 @@ Result<MadePost> change_post(const FoundPost& found, PostSpec wanted, MapDocumen
     return build(wanted, base, kept, document, edit, catalogue, graph);
 }
 
+bool remove_post_script(const FoundPost& found, const MapDocument& document, Graph& graph) {
+    if (found.base.empty()) return false;
+    std::set<NodeId> gone;
+    for (const char* team : {"_axis", "_allies"}) {
+        const std::string block = found.base + team;
+        const auto& all = document.content().entities;
+        if (std::any_of(all.begin(), all.end(), [&](const Entity& e) { return iequals(value(e, "scriptname"), block); })) continue;
+        for (const Graph::NodePtr& n : graph.nodes) if (is_event(*n, block)) for (const NodeId id : graph.chain(n->id)) gone.insert(id);
+    }
+    for (const NodeId id : gone) graph.remove(id);
+    return !gone.empty();
+}
+
 } // namespace spline

@@ -87,6 +87,7 @@ public:
     std::vector<ShownArrow> shown_arrows() const;
 
     // For the pickers in the options.
+    std::function<void(const PaneInput&, ImDrawList*)> draw_more; // on top of every tool
     std::function<void(const char* id)> on_make; // runs an action of this name
     std::function<void(const std::string& name, float side)> draw_texture;
     bool animating() const { return (play_path_ && !links_.empty()) || terrain.sculpting(); } // a path is played, or the ground moves

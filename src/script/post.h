@@ -49,4 +49,8 @@ Result<MadePost> add_post(const PostSpec& spec, MapDocument& document, MapEdit& 
 // script that are still needed stay as they are, with everything that was added to them.
 Result<MadePost> change_post(const FoundPost& found, PostSpec wanted, MapDocument& document, MapEdit& edit, const Catalogue& catalogue, Graph& graph);
 
+// After it was taken out of the map: what engineers did there leaves the script too.
+// False when there was nothing.
+bool remove_post_script(const FoundPost& found, const MapDocument& document, Graph& graph);
+
 } // namespace spline

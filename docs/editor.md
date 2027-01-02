@@ -102,6 +102,7 @@ Each tool shows what the mouse does in the bar at the bottom, and its settings a
 | Health and ammo | | Click a wall, or the floor beside one |
 | Command post | | Click a wall, or the floor beside one. Who can build it is above the map |
 | MG42 nest | | Press on the floor, drag to where it shoots, let go |
+| Mirror the map | Ctrl+Shift+M | Build one half, press **Mirror the map...**, say which half is finished and drag the middle line. The other half becomes its mirror image or the same turned around, for the other team |
 | Map format | | **File > Map format...** chooses classic or Valve 220 for new maps, and converts a classic map to Valve 220. Textures stay in place, and undo takes it back |
 | Import assets | | **Import...** in the Assets window, or drag files or a folder into the editor. They appear under **Imported Assets** |
 | Cylinder, Cone, Arch, Curve | | Drag on the ground. Curve makes pipes, corners and smooth sheets |

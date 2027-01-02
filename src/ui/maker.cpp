@@ -54,13 +54,13 @@ Maker::Maker(Editor& editor, Viewports& views, SDL_Window* window) : place(edito
 }
 
 const char* Maker::title(Page page) {
-    constexpr const char* names[] = {"", "Make it break", "Landscape", "Real place", "Plan the match", "Behaviour", "Scale", "Find and replace", "Rename everywhere", "Ready-made scripts", "What the map holds", "Show and hide", "Balance check"};
+    constexpr const char* names[] = {"", "Make it break", "Landscape", "Real place", "Plan the match", "Behaviour", "Mirror the map", "Scale", "Find and replace", "Rename everywhere", "Ready-made scripts", "What the map holds", "Show and hide", "Balance check"};
     return names[static_cast<std::size_t>(page)];
 }
 
 void Maker::open(Page page) {
     close();
-    page_ = page, fresh_ = true, changed_ = begun_ = false, note_.clear(), made_.clear(), made_land_.reset(), made_place_.reset();
+    page_ = page, fresh_ = true, changed_ = begun_ = false, note_.clear(), made_.clear(), made_land_.reset(), made_place_.reset(), made_half_.reset();
     from_ = editor_.selection();
     size_ = editor_.selection_bounds();
     switch (page) {
@@ -94,6 +94,20 @@ void Maker::open(Page page) {
         place.use_look(place.look);
         if (place.ready()) change(); // the place of the last time
         break;
+    case Page::symmetry: {
+        const MapContent& map = editor_.document().content();
+        size_ = {};
+        for (const Entity& e : map.entities) for (const PrimitivePtr& p : e.primitives) size_.add(bounds_of(*p));
+        if (size_.empty()) {
+            editor_.report(Severity::info, "Build one half of the map first. Then mirror it.");
+            page_ = Page::none;
+            return;
+        }
+        // The same line as the last time in this map, so that the other half can be made again.
+        if (half_map_ != editor_.document_version) half = guess_symmetry(map), half_map_ = editor_.document_version;
+        changed_ = true;
+        break;
+    }
     case Page::plan: begin_plan(); break;
     case Page::balance: check_balance_now(); break;
     case Page::rename:
@@ -195,6 +209,18 @@ bool Maker::show() {
             return {};
         });
         break;
+    case Page::symmetry: {
+        editor_.cancel_live();
+        made_half_.reset(), made_.clear();
+        Graph graph = editor_.script.graph(); // only to look at it
+        fine = editor_.live("Mirror the map", [&](MapEdit& e) -> Status {
+            auto made = make_symmetrical(half, map, e, *editor_.catalogue, graph, model_of());
+            if (!made) return made.error();
+            made_ = made->objects, made_half_ = std::move(*made);
+            return {};
+        });
+        break;
+    }
     case Page::scale:
         fine = editor_.live("Scale", [&](MapEdit& e) {
             // The foot stays on the floor.
@@ -230,6 +256,22 @@ bool Maker::keep() {
             })) return false;
         editor_.report(Severity::info, "The match is planned: " + std::to_string(plan.stages.size()) + " stages with their script. Move each part to where it belongs. The script window shows how one stage opens the next.");
         return end(made_);
+    }
+    if (page_ == Page::symmetry && made_half_) {
+        if (made_half_->script_changed) {
+            editor_.cancel_live();
+            if (!editor_.edit_both("Mirror the map", [&](MapEdit& e, Graph& g) -> Status {
+                    auto made = make_symmetrical(half, editor_.document(), e, *editor_.catalogue, g, model_of());
+                    if (!made) return made.error();
+                    made_ = made->objects, made_half_ = std::move(*made);
+                    return {};
+                })) return false;
+        } else if (!editor_.finish_live()) return false;
+        editor_.report(Severity::info, "The map is symmetrical now. When you change the finished half, open Mirror the map again and the other half follows.");
+        // What needs a look is selected, and otherwise nothing.
+        std::vector<ObjectId> look = made_half_->left;
+        look.insert(look.end(), made_half_->moved.begin(), made_half_->moved.end());
+        return end(std::move(look));
     }
     if (page_ == Page::breaking && objective) {
         editor_.cancel_live();
@@ -462,6 +504,7 @@ void Maker::draw() {
         case Page::place: draw_place(); break;
         case Page::plan: draw_plan(); break;
         case Page::behaviour: draw_behaviour(); break;
+        case Page::symmetry: draw_symmetry(); break;
         case Page::scale: draw_scale(); break;
         case Page::replace: draw_replace(); break;
         case Page::rename: draw_rename(); break;
@@ -709,6 +752,83 @@ void Maker::draw_behaviour() {
     ImGui::TextDisabled("%s", chosen->help);
     if (chosen->amount[0]) slider(chosen->amount, behaviour.amount, chosen->low, chosen->high, "In units, seconds or points.");
     if (chosen->speed[0]) slider(chosen->speed, behaviour.speed, chosen->slow, chosen->fast, "", chosen->fast < 100 ? "%.1f" : "%.0f");
+}
+
+ModelOf Maker::model_of() const {
+    return [this](ObjectId id) -> const Model* {
+        const auto slot = editor_.scene().find(id);
+        return slot ? editor_.scene().model(editor_.scene().objects()[*slot].model) : nullptr;
+    };
+}
+
+void Maker::draw_symmetry() {
+    const float unit = ImGui::GetFontSize();
+    ImGui::TextUnformatted("Which half is finished?");
+    ImGui::TextDisabled("Seen from above, as in the view Top.");
+    // Laid out like a compass.
+    struct Side { const char* name; int axis; bool high; float x; };
+    const auto choose = [&](const Side& s) {
+        ImGui::SetCursorPosX(ImGui::GetCursorStartPos().x + unit * s.x);
+        if (ImGui::RadioButton(s.name, half.axis == s.axis && half.keep_high == s.high)) half.axis = s.axis, half.keep_high = s.high, changed_ = true;
+    };
+    choose({"Top", 1, true, 6});
+    choose({"Left", 0, false, 1});
+    ImGui::SameLine();
+    choose({"Right", 0, true, 11});
+    choose({"Bottom", 1, false, 6});
+    ImGui::Spacing();
+    ImGui::TextUnformatted("The other half becomes");
+    if (ImGui::RadioButton("its mirror image", !half.turned)) half.turned = false, changed_ = true;
+    tooltip("As in a mirror that stands on the middle line.");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("the same, turned around", half.turned)) half.turned = true, changed_ = true;
+    tooltip("Turned by half a circle around the middle. Both teams then have the same things on their left and right.");
+    for (const int axis : {half.axis, 1 - half.axis}) {
+        if (axis != half.axis && !half.turned) continue;
+        double at = half.middle[axis];
+        if (slider(axis == half.axis ? "Middle line" : "Turns around", at, std::min(size_.min[axis], at), std::max(size_.max[axis], at), axis == half.axis ? "The orange line in the map. What is beyond it is replaced." : "Where the middle is along that line.")) at = std::round(at);
+        half.middle[axis] = std::round(at);
+    }
+    if (!from_.empty()) {
+        if (ImGui::Button("Middle at the selection")) {
+            editor_.cancel_live(); // the selection as it was
+            if (const Aabb box = bounds_of(editor_.document(), from_); !box.empty()) half.middle = box.center(), half.middle.z = 0;
+            changed_ = true;
+        }
+        tooltip("Through the middle of what was selected when this window opened, such as a bridge.");
+    }
+    changed_ |= ImGui::Checkbox("It belongs to the other team there", &half.swap_teams);
+    tooltip("Spawn points, areas, doors, command posts and gun nests for one team are for the other team on the other side.");
+    if (!made_half_) return;
+    const SymmetryResult& m = *made_half_;
+    ImGui::Separator();
+    if (m.removed) ImGui::TextColored(colors::warning, "%zu things in the other half are replaced.", m.removed);
+    if (m.cut) ImGui::TextDisabled("%zu blocks are cut at the middle.", m.cut);
+    if (!m.left.empty()) ImGui::TextColored(colors::warning, "%zu things over the middle stay as they are. Keep it selects them.", m.left.size());
+    if (!m.moved.empty()) ImGui::TextColored(colors::warning, "%zu cameras or markers would be outside now. They move into the finished half, and Keep it selects them.", m.moved.size());
+    if (m.vehicles) ImGui::TextDisabled("Trucks and tanks with their way stay alone.");
+    if (m.scripted) ImGui::TextColored(colors::warning, "%zu new things use the same script as their original. Give them one of their own if they should act alone.", m.scripted);
+    if (m.step > 4) ImGui::TextColored(colors::warning, "The ground has a step of %.0f units at the middle. Smooth it there with the tool Ground, or use the mirror image.", m.step);
+}
+
+void Maker::draw_middle(const PaneInput& pane, ImDrawList* list) const {
+    if (page_ != Page::symmetry || size_.empty()) return;
+    const int across = 1 - half.axis;
+    const double more = 64;
+    Vec3 a = half.middle, b = half.middle;
+    a[across] = size_.min[across] - more, b[across] = size_.max[across] + more;
+    if (half.turned) { // as long on both sides
+        const double away = std::max(half.middle[across] - a[across], b[across] - half.middle[across]);
+        a[across] = half.middle[across] - away, b[across] = half.middle[across] + away;
+    }
+    const ImU32 color = ImGui::GetColorU32(colors::selected);
+    a.z = b.z = size_.min.z;
+    const Vec3 up{0, 0, size_.size().z + more};
+    draw_map_line(pane, list, a, b, color, 2);
+    draw_map_line(pane, list, a + up, b + up, color, 2);
+    draw_map_line(pane, list, a, a + up, color, 2);
+    draw_map_line(pane, list, b, b + up, color, 2);
+    if (half.turned) draw_map_line(pane, list, {half.middle.x, half.middle.y, a.z}, {half.middle.x, half.middle.y, a.z + up.z}, color, 3);
 }
 
 void Maker::draw_scale() {

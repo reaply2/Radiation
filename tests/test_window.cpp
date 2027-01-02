@@ -5426,3 +5426,52 @@ TEST_CASE("New maps can be Valve 220, and a map can be converted and undone", "[
     save_and_open("room.map");
     CHECK(format() == FaceFormat::valve220); // that of the file
 }
+
+TEST_CASE("Mirror the map shows the other half, keeps it with its script, and one undo takes it back", "[window][symmetry]") {
+    Window w;
+    w.empty_map();
+    Editor& editor = w.app->editor();
+    Maker& maker = w.app->workbench().maker();
+    REQUIRE(editor.edit("Half", [&](MapEdit& e) -> Status {
+        for (const Aabb& b : {Aabb{{-600, -300, -16}, {0, 300, 0}}, Aabb{{-400, -100, 0}, {-300, 100, 128}}}) if (auto made = e.add_primitive(editor.document().content().entities[0].id, make_box(b.min, b.max, e.shader("test/red"))); !made) return made.error();
+        return {};
+    }));
+    REQUIRE(editor.edit_both("Post", [&](MapEdit& e, Graph& g) -> Status {
+        PostSpec p;
+        p.who = Builders::axis, p.place = {-500, 200, 0};
+        const auto made = add_post(p, editor.document(), e, *editor.catalogue, g);
+        return made ? Status() : Status(made.error());
+    }));
+    w.app->settle(2);
+    const std::string before = write_map(editor.document().content());
+    const std::size_t nodes = editor.script.graph().nodes.size();
+    w.run("build.symmetry");
+    w.app->settle(2);
+    REQUIRE(maker.page() == Maker::Page::symmetry);
+    CHECK(maker.half.axis == 0);
+    CHECK_FALSE(maker.half.keep_high);
+    CHECK(maker.half.middle.x == 0);
+    REQUIRE(maker.mirrored());
+    CHECK(maker.mirrored()->posts == 1);
+    CHECK(editor.live_active());
+    CHECK(editor.script.graph().nodes.size() == nodes); // only shown so far
+    maker.half.turned = true, maker.change();
+    w.app->settle(1);
+    maker.close();
+    w.app->settle(1);
+    CHECK(write_map(editor.document().content()) == before);
+    w.run("build.symmetry");
+    w.app->settle(2);
+    CHECK(maker.half.turned); // as the last time
+    maker.half.turned = false, maker.change();
+    REQUIRE(maker.keep());
+    w.app->settle(1);
+    CHECK(editor.script.graph().nodes.size() > nodes);
+    Aabb all;
+    for (const PrimitivePtr& p : editor.document().content().entities[0].primitives) all.add(bounds_of(*p));
+    CHECK(all.max.x == 600);
+    w.run("edit.undo");
+    w.app->settle(1);
+    CHECK(write_map(editor.document().content()) == before);
+    CHECK(editor.script.graph().nodes.size() == nodes);
+}
